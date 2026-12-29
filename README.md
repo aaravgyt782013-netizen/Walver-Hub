@@ -31,12 +31,13 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
-## Features (v2.0)
+## Features (v2.1)
 
+- **🌊 Sea-aware (new)** — detects First / Second / Third Sea (place ID → `LEVEL_CAP` → level fallback) and shows only what works there: sea-specific boss list, cake mobs in Sea 3 only, travel buttons, sea shown in the window title, Info tab and notifications.
 - **⭐ Info** (top tab)
   - Banner + logo, live **status of what the hub is doing right now** (Void-hub style)
   - **Player Profile** — name, level, bounty/honor, fragments, race
-  - **Server Info** — FPS, ping, players, session time, executor, Job ID
+  - **Server Info** — FPS, ping, players, **current sea**, session time, executor, Job ID
   - Discord invite card, copy loadstring / Job ID / invite
 - **⚔️ Main**
   - Auto Farm Level (quest-aware: accepts the right quest, farms, re-accepts per task count)
@@ -46,10 +47,11 @@ loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))
   - Teleport To Target Enemy
 - **💥 Combat**
   - Kill Aura (+ configurable range)
-  - Auto Farm Players (Bounty Hunter) + hover height
+  - Auto Farm Players (Bounty Hunter) + hover height + **friends guard**
   - Use Skills (Z X C V F picker), Auto Buso Haki
 - **💀 Boss**
-  - Auto Boss Farm (dropdown or auto-detect) + Refresh Bosses
+  - Auto Boss Farm with **per-sea boss lists** (16 Sea 1 / 9 Sea 2 / 11 Sea 3 bosses, mined from the game) + auto-detect via the game's own `IsBoss`/`RaidBoss` attributes + Refresh Bosses
+  - **🍰 Farm Cake Mobs** (Cake Prince spawn progress, Sea 3)
   - Auto Elite Hunter, Auto Sea Beast, Auto Kill Mob (any enemy by name)
 - **🏃 Player**
   - WalkSpeed, JumpPower, Fly (WASD + Space/Ctrl), Noclip, Infinite Jump
@@ -60,13 +62,21 @@ loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))
 - **🍒 Fruit**
   - Auto Collect Fruit, Auto Collect Chest, Collect Nearest Fruit Now
 - **🗺️ Teleport**
-  - All `_WorldOrigin` locations (instant or fly-to), Teleport To Quest NPC, Join Pirates / Marines
+  - All `_WorldOrigin` locations (instant or fly-to), Teleport To Quest NPC, **Teleport To Any NPC (+ refresh)**
+  - **🌊 Travel Between Seas** (TravelMain / TravelDressrosa / TravelZou remotes)
+  - Join Pirates / Marines
 - **🛒 Shop**
-  - Buy swords / guns / items, all fighting styles, Buso & Ken Haki, Race Reroll
+  - Buy swords / guns / items, all fighting styles, Buso & Ken Haki, Race Reroll, **Reset Stats**
   - Redeem All Codes
 - **🔧 Misc**
   - 🚀 FPS Boost (particles/trails/beams/shadows/water off — no-lag), 🖼️ Low Graphics
   - Server Hop, Rejoin, Copy Job ID
+- **🛡️ Safety (new tab)**
+  - **🚨 Staff Watch** — auto **leave** or auto **rejoin** when a listed staff name / user ID joins
+  - **🎲 Humanized Attacks** — ±30% random delay jitter + hover wobble (anti robotic pattern, on by default)
+  - **🤝 Don't Attack Friends**
+  - **🔄 Auto Rejoin Every X Hours** (session refresh)
+  - **🐌 Auto Hop On Low FPS** (FPS under limit for a minute → hop)
 - **⚙️ Settings**
   - Tween speed, attack delay, UI scale, Destroy UI
   - **Everything configurable — settings auto-save and reload on next execute**

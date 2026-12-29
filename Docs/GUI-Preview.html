@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Walver Hub — GUI Preview (mockup)</title>
+<title>Walver Hub — GUI Preview (mockup v2.1)</title>
 <style>
 	:root{
 		--bg:#0e0c17; --win:#14121f; --card:#191531; --card2:#1e1939; --stroke:#2a2444;
@@ -89,8 +89,8 @@
 			<div class="head">
 				<div class="row">
 					<div class="logo">⭐</div>
-					<div><div class="t1">WALVER HUB</div><div class="t2">Blox Fruits · v2.0 · Delta</div></div>
-					<div class="chip">v2.0</div>
+					<div><div class="t1">WALVER HUB</div><div class="t2">Blox Fruits · v2.1 · Third Sea · Delta</div></div>
+					<div class="chip">v2.1</div>
 				</div>
 			</div>
 			<div class="tabs" id="tabs"></div>
@@ -104,7 +104,7 @@
 <script>
 const TABS=[
 	["⭐","Info"],["⚔️","Main"],["💥","Combat"],["💀","Boss"],["🏃","Player"],["👁️","ESP"],
-	["🍒","Fruit"],["🗺️","Teleport"],["🛒","Shop"],["🔧","Misc"],["⚙️","Settings"]
+	["🍒","Fruit"],["🗺️","Teleport"],["🛒","Shop"],["🔧","Misc"],["🛡️","Safety"],["⚙️","Settings"]
 ];
 
 function sw(on){return `<div class="sw${on?" on":""}" onclick="this.classList.toggle('on')"></div>`}
@@ -168,6 +168,8 @@ P.Boss = `
 	${dp("💀 Boss","None")}
 	${tg("💀 Auto Boss Farm","Farms the selected boss (or any boss in the list)")}
 	${bt("🔄 Refresh Bosses")}
+	${sec("🍰 Cake Prince Progress")}
+	${tg("🍰 Farm Cake Mobs (Prince Progress)","Kills Head Baker / Baking Staff / Cake Guard / Cookie Crafter to fill the spawn bar")}
 	${sec("👾 Elite / Sea Beast")}
 	${tg("👾 Auto Elite Hunter","Farms elite enemies (name contains 'Elite')")}
 	${tg("🐙 Auto Sea Beast","Farms the nearest sea beast")}
@@ -215,8 +217,14 @@ P.Teleport = `
 	${sec("🗺️ Locations")}
 	${dp("🗺️ Location","Pirate Village")}
 	${bt("⚡ Teleport")}${bt("🕊️ Tween To Location")}${bt("📜 Teleport To Quest NPC")}
+	${sec("🧍 NPCs")}
+	${dp("🧍 NPC","Bandit Quest Giver")}
+	${bt("⚡ Teleport To NPC")}${bt("🔄 Refresh NPCs")}
 	${sec("⚓ Team")}
 	${bt("🏴‍☠️ Join Pirates")}${bt("🔫 Join Marines")}
+	${sec("🌊 Travel Between Seas")}
+	${para("📍 Current Sea","🌴 Third Sea (Zou) — the hub shows only what works here.")}
+	${bt("🌊 1️⃣ Travel To First Sea")}${bt("🏝️ 2️⃣ Travel To Second Sea")}${bt("🌴 3️⃣ Travel To Third Sea")}
 `;
 
 P.Shop = `
@@ -242,7 +250,25 @@ P.Settings = `
 	${sec("🎨 UI")}
 	${sl("🔍 UI Scale (%)",100,160)}
 	${bt("🗑️ Destroy UI")}
-	${para("ℹ️ About","Walver Hub v2.0 — Blox Fruits. Auto Farm, Kill Aura, Boss/Elite/Sea Beast, Bounty Hunter, 7x ESP, Fruits, Teleport, Shop, FPS Boost. Your settings save automatically and reload next execute. RightControl hides/shows the UI; the floating logo button also toggles it.")}
+	${para("ℹ️ About","Walver Hub v2.1 — Blox Fruits. Auto Farm, Kill Aura, Boss/Elite/Sea Beast, Bounty Hunter, 7x ESP, Fruits, Teleport, Shop, FPS Boost. Your settings save automatically and reload next execute. RightControl hides/shows the UI; the floating logo button also toggles it.")}
+`;
+
+P.Safety = `
+	${sec("🚨 Staff Watch")}
+	${para("🚨 How it works","List staff names / user IDs below (comma separated). When one joins, the hub notifies you and acts.")}
+	${tg("🚪 Auto Leave On Staff Join","Disconnects instantly when a listed name/user joins")}
+	${tg("🔁 Auto Rejoin On Staff Join","Hops to a fresh server instead of leaving (keeps farming)",true)}
+	${dp("👤 Staff Names","Name1, Name2")}
+	${dp("🆔 Staff User IDs","123456, 789012")}
+	${sec("🕵️ Anti-Ban (human-like)")}
+	${tg("🎲 Humanized Attacks","Random ±30% attack delay + small hover wobble so the pattern is not robotic",true)}
+	${tg("🤝 Don't Attack Friends","Bounty Hunter skips your Roblox friends",true)}
+	${sec("⏱️ Session Safety")}
+	${tg("🔄 Auto Rejoin Every X Hours","Refreshes your session; farming resumes automatically")}
+	${sl("⏱️ Rejoin After (hours)",6,12)}
+	${tg("🐌 Auto Hop On Low FPS","FPS below limit for a minute → hop to a better server")}
+	${sl("🐌 FPS Limit",25,60)}
+	${para("🛡️ Reminder","No script is 100% undetectable. Play smart: humanized attacks, moderate speeds, alt account.")}
 `;
 
 const tabsEl=document.getElementById("tabs"),contentEl=document.getElementById("content");

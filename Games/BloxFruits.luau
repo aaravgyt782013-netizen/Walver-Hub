@@ -1,19 +1,20 @@
 --// ============================================================================
---//  WALVER HUB  |  BLOX FRUITS  |  v2.0
+--//  WALVER HUB  |  BLOX FRUITS  |  v2.1
 --//  Standalone hub for Delta / any executor with HttpGet + loadstring.
 --//  Loaded by main.luau, which passes: (fetcher, Settings)
 --//  The loader auto-updates: it always fetches the latest version through
 --//  the website (https://walver-hub.vercel.app) with GitHub as fallback.
 --// ----------------------------------------------------------------------------
 --//  Tabs: ⭐ Info | ⚔️ Main | 💥 Combat | 💀 Boss | 🏃 Player | 👁️ ESP
---//        🍒 Fruit | 🗺️ Teleport | 🛒 Shop | 🔧 Misc | ⚙️ Settings
+--//        🍒 Fruit | 🗺️ Teleport | 🛒 Shop | 🔧 Misc | 🛡️ Safety | ⚙️ Settings
+--//  Sea-aware: only shows what works in your current sea (1 / 2 / 3).
 --// ============================================================================
 
 --// [1] Bootstrap ----------------------------------------------------------------
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.0"
+local VERSION = "v2.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -209,6 +210,19 @@ local Settings = {
 	TweenSpeed = 350,
 	AttackDelayTenths = 2,
 	AntiAFK = true,
+	-- Safety
+	AutoLeaveOnStaff = false,
+	AutoRejoinOnStaff = false,
+	StaffNames = "",
+	StaffUserIds = "",
+	DontAttackFriends = true,
+	HumanizeAttacks = true,
+	AutoRejoinHours = false,
+	RejoinHours = 6,
+	FPSWatch = false,
+	FPSLimit = 25,
+	-- Boss extras
+	CakeProgress = false,
 }
 
 --// [6] Game data ---------------------------------------------------------------
@@ -247,17 +261,73 @@ table.sort(QuestList, function(a, b)
 	return a.LevelReq < b.LevelReq
 end)
 
--- Bosses the hub knows about. "Refresh Bosses" adds whatever spawns in-server.
-local BossList = {
-	"Diamond", "Jeremy", "Fajita", "Deandre", "Diablo", "Darkbeard", "Core",
-	"Cake Prince", "Dough King", "Tide Keeper", "Flamingo", "Phoenix",
-	"Vice Admiral", "Greybeard", "Captain Elephant", "Saber Expert",
-	"Marine Lieutenant", "Elite Skeleton", "Elite Pirate", "Elite Marine",
+--// [5.5] Sea detection (only shows what works in the current sea) --------------
+local SEA_PLACE_IDS = {
+	[2753915549] = 1, -- Blox Fruits — First Sea
+	[4442272183] = 2, -- Second Sea
+	[7449423635] = 3, -- Third Sea
 }
+local SeaNames = {
+	[1] = "🌊 First Sea (Main)",
+	[2] = "🏝️ Second Sea (Dressrosa)",
+	[3] = "🌴 Third Sea (Zou)",
+}
+local SeaRemoteSuffix = { [1] = "Main", [2] = "Dressrosa", [3] = "Zou" }
+
+local CurrentSea = SEA_PLACE_IDS[game.PlaceId]
+if not CurrentSea then
+	pcall(function()
+		local cap = workspace:GetAttribute("LEVEL_CAP")
+		if cap == 700 then
+			CurrentSea = 1
+		elseif cap == 1500 then
+			CurrentSea = 2
+		elseif cap ~= nil then
+			CurrentSea = 3
+		end
+	end)
+end
+if not CurrentSea then
+	local data = Player:FindFirstChild("Data")
+	local lvl = data and data:FindFirstChild("Level")
+	lvl = lvl and lvl.Value or 0
+	CurrentSea = (lvl >= 1500 and 3) or (lvl >= 700 and 2) or 1
+end
+
+-- Bosses per sea (names + levels mined from the game's own module).
+local BossesBySea = {
+	[1] = {
+		"The Gorilla King", "Chef", "Yeti", "Vice Admiral", "Buggy", "Saber Expert",
+		"Warden", "Chief Warden", "Swan", "Greybeard", "Magma Admiral",
+		"Fishman Lord", "Wysper", "Thunder God", "Cyborg", "Ice Admiral",
+	},
+	[2] = {
+		"Diamond", "Jeremy", "Orbitus", "Fajita", "Smoke Admiral",
+		"Awakened Ice Admiral", "Tide Keeper", "Darkbeard", "Order",
+	},
+	[3] = {
+		"Stone", "Hydra Leader", "Kilo Admiral", "Captain Elephant",
+		"Beautiful Pirate", "Cake Queen", "Cake Prince", "Dough King",
+		"rip_indra", "Soul Reaper", "Blackbeard",
+	},
+}
+
+-- Bosses the hub knows about for THIS sea. "Refresh Bosses" adds whatever
+-- spawns in-server (including models flagged IsBoss / RaidBoss).
+local BossList = {}
 local BossSet = {}
-for _, name in ipairs(BossList) do
+for _, name in ipairs(BossesBySea[CurrentSea] or {}) do
+	table.insert(BossList, name)
 	BossSet[name] = true
 end
+
+-- Cake mobs (Sea 3): killing them progresses the Cake Prince spawn bar.
+local CakeMobSet = {
+	["Head Baker"] = true,
+	["Baking Staff"] = true,
+	["Cake Guard"] = true,
+	["Cookie Crafter"] = true,
+}
 
 --// [7] Core helpers ------------------------------------------------------------
 local function GetCharacter()
@@ -675,6 +745,36 @@ local function FindNearestFromSet(set)
 	return best
 end
 
+local function IsBossModel(model)
+	if not model then
+		return false
+	end
+	return model:GetAttribute("IsBoss") == true or model:GetAttribute("RaidBoss") == true
+end
+
+-- Nearest boss: known name list OR the game's own IsBoss/RaidBoss attribute
+-- (works for every sea and for raid bosses like Cake Prince / Soul Reaper).
+local function FindNearestBoss()
+	local folder = GetEnemiesFolder()
+	local hrp = GetRoot()
+	if not folder or not hrp then
+		return nil
+	end
+	local best, bestDist = nil, math.huge
+	for _, model in ipairs(folder:GetChildren()) do
+		if TargetAlive(model) and (BossSet[model.Name] or IsBossModel(model)) then
+			local root = EnemyRoot(model)
+			if root then
+				local dist = (root.Position - hrp.Position).Magnitude
+				if dist < bestDist then
+					best, bestDist = model, dist
+				end
+			end
+		end
+	end
+	return best
+end
+
 local function IsEliteName(name)
 	return string.find(string.lower(name), "elite", 1, true) ~= nil
 end
@@ -748,12 +848,20 @@ local function FindNearestPlayerCharacter()
 	end
 	local best, bestDist = nil, math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
+		local skip = false
 		if plr ~= Player and plr.Character and TargetAlive(plr.Character) then
-			local root = EnemyRoot(plr.Character)
-			if root then
-				local dist = (root.Position - hrp.Position).Magnitude
-				if dist < bestDist then
-					best, bestDist = plr.Character, dist
+			if Settings.DontAttackFriends then
+				pcall(function()
+					skip = plr:IsFriend() == true
+				end)
+			end
+			if not skip then
+				local root = EnemyRoot(plr.Character)
+				if root then
+					local dist = (root.Position - hrp.Position).Magnitude
+					if dist < bestDist then
+						best, bestDist = plr.Character, dist
+					end
 				end
 			end
 		end
@@ -868,6 +976,16 @@ local function AttackOnce(targetPos)
 	end
 end
 
+-- Humanized attack delay: random jitter around the base delay so the click
+-- pattern doesn't look robotic (safety feature, on by default).
+local function GetAttackDelay()
+	local base = math.max(0.05, Settings.AttackDelayTenths / 10)
+	if Settings.HumanizeAttacks then
+		return base * (0.7 + math.random() * 0.6) -- ±30% jitter
+	end
+	return base
+end
+
 --// [15] Farm loop --------------------------------------------------------------
 local lastEquipTry = 0
 
@@ -879,6 +997,8 @@ local function ModeActive(kind)
 		return Settings.AutoBoss
 	elseif kind == "elite" then
 		return Settings.AutoElite
+	elseif kind == "cake" then
+		return Settings.CakeProgress
 	elseif kind == "seabeast" then
 		return Settings.AutoSeaBeast
 	elseif kind == "quest" then
@@ -913,7 +1033,7 @@ local function FindTarget()
 				return nil, name, "boss"
 			end
 		else
-			local enemy = FindNearestFromSet(BossSet)
+			local enemy = FindNearestBoss()
 			if enemy then
 				return enemy, enemy.Name, "boss"
 			end
@@ -924,6 +1044,17 @@ local function FindTarget()
 		local enemy = FindNearestElite()
 		if enemy then
 			return enemy, enemy.Name, "elite"
+		end
+	end
+	-- 3.5) Cake mobs (Sea 3 — progresses the Cake Prince spawn bar)
+	if Settings.CakeProgress then
+		local enemy = FindNearestFromSet(CakeMobSet)
+		if enemy then
+			return enemy, enemy.Name, "cake"
+		end
+		local spawnPos = GetSpawnPos("Cake Guard") or GetSpawnPos("Cookie Crafter") or GetSpawnPos("Head Baker")
+		if spawnPos then
+			return nil, "Cake mobs", "cake"
 		end
 	end
 	-- 4) Sea beast
@@ -1015,7 +1146,11 @@ local function FarmStep()
 			break
 		end
 		BringMobsNear(enemy)
-		myHrp.CFrame = CFrame.lookAt(eRoot.Position + Vector3.new(0, height, 0), eRoot.Position)
+		local hoverOffset = Vector3.new(0, height, 0)
+		if Settings.HumanizeAttacks then
+			hoverOffset = hoverOffset + Vector3.new(math.random(-2, 2), math.random(-1, 1), math.random(-2, 2))
+		end
+		myHrp.CFrame = CFrame.lookAt(eRoot.Position + hoverOffset, eRoot.Position)
 		local killText = ""
 		if quest and quest.TaskCount and quest.TaskCount > 0 then
 			killText = " (kill " .. tostring(math.min(questKillCount + 1, quest.TaskCount)) .. "/" .. tostring(quest.TaskCount) .. ")"
@@ -1025,7 +1160,7 @@ local function FarmStep()
 			AttackOnce(eRoot.Position)
 		end
 		UseSkills()
-		task.wait(math.max(0.05, Settings.AttackDelayTenths / 10))
+		task.wait(GetAttackDelay())
 	end
 
 	-- Quest kill counting: once the task is done, re-accept the next round.
@@ -1088,7 +1223,7 @@ local function KillAuraLoop()
 					UseSkills()
 				end
 			end)
-			task.wait(math.max(0.05, Settings.AttackDelayTenths / 10))
+			task.wait(GetAttackDelay())
 		else
 			task.wait(0.25)
 		end
@@ -1121,7 +1256,7 @@ local function PlayerHunterLoop()
 				end
 				UseSkills()
 			end)
-			task.wait(math.max(0.05, Settings.AttackDelayTenths / 10))
+			task.wait(GetAttackDelay())
 		else
 			task.wait(0.25)
 		end
@@ -1824,6 +1959,7 @@ local ShopItems = {
 	{ "Buso Haki", "BuyHaki" },
 	{ "Ken Haki", "BuyKen" },
 	{ "Race Reroll", "BlackbeardReward", "Reroll" },
+	{ "Reset Stats", "BlackbeardReward", "Refund" },
 }
 local ShopLookup = {}
 for _, entry in ipairs(ShopItems) do
@@ -1904,7 +2040,7 @@ do
 		local ok, res = pcall(function()
 			return Library:MakeWindow({
 				Title = "Walver Hub",
-				SubTitle = "Blox Fruits  |  " .. VERSION .. "  |  " .. HubInfo.Executor,
+				SubTitle = "Blox Fruits  |  " .. VERSION .. "  |  " .. SeaNames[CurrentSea] .. "  |  " .. HubInfo.Executor,
 				ScriptFolder = "WalverHub",
 			})
 		end)
@@ -1941,10 +2077,109 @@ local function Bind(setting, flag, apply)
 	table.insert(Bindings, { setting = setting, flag = flag, apply = apply })
 end
 
+--// [29] Safety & watchdog loops -------------------------------------------------
+local function ParseList(text)
+	local out = {}
+	for _, item in string.gmatch(tostring(text or ""), "[^,%s]+") do
+		table.insert(out, string.lower(item))
+	end
+	return out
+end
+
+-- Staff = names / user IDs YOU configure (the game exposes no admin API).
+local function IsStaff(plr)
+	for _, needle in ipairs(ParseList(Settings.StaffNames)) do
+		if string.lower(plr.Name) == needle or string.lower(plr.DisplayName) == needle then
+			return true
+		end
+	end
+	for _, idText in ipairs(ParseList(Settings.StaffUserIds)) do
+		if tonumber(idText) == plr.UserId then
+			return true
+		end
+	end
+	return false
+end
+
+local function StaffWatchLoop()
+	while Alive() do
+		if Settings.AutoLeaveOnStaff or Settings.AutoRejoinOnStaff then
+			pcall(function()
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr ~= Player and IsStaff(plr) then
+						local action = Settings.AutoRejoinOnStaff and "rejoining..." or "leaving!"
+						SetStatus("🛡️ Staff detected: " .. plr.Name .. " — " .. action)
+						Notify("🛡️ Walver Safety", "Staff joined: " .. plr.Name .. ". " .. action, 5)
+						task.wait(1)
+						if Settings.AutoRejoinOnStaff then
+							Rejoin()
+						else
+							pcall(function()
+								Player:Kick("Walver Hub 🛡️: staff joined — auto-left to protect your account.")
+							end)
+						end
+						return
+					end
+				end
+			end)
+		end
+		task.wait(5)
+	end
+end
+
+-- Long sessions look suspicious: optionally rejoin after X hours (config is
+-- kept by the loader's queue-on-teleport, so farming continues).
+local function SessionRefreshLoop()
+	while Alive() do
+		if Settings.AutoRejoinHours then
+			local uptime = tick() - StartTick
+			if uptime >= Settings.RejoinHours * 3600 then
+				SetStatus("🔄 Session refresh: rejoining after " .. tostring(Settings.RejoinHours) .. "h of farming")
+				task.wait(1)
+				Rejoin()
+			end
+		end
+		task.wait(30)
+	end
+end
+
+-- FPS watchdog: if FPS stays under the limit for ~1 minute, hop servers.
+local function FPSWatchLoop()
+	local lowStreak = 0
+	while Alive() do
+		if Settings.FPSWatch then
+			if HubInfo.FPS > 0 and HubInfo.FPS < Settings.FPSLimit then
+				lowStreak = lowStreak + 1
+				if lowStreak >= 12 then
+					lowStreak = 0
+					SetStatus("🐌 FPS below " .. tostring(Settings.FPSLimit) .. " for a minute — hopping servers")
+					task.wait(1)
+					ServerHop()
+				end
+			else
+				lowStreak = 0
+			end
+		else
+			lowStreak = 0
+		end
+		task.wait(5)
+	end
+end
+
+-- Sea travel (remotes mined from the game: TravelMain / TravelDressrosa / TravelZou)
+local function TravelToSea(sea)
+	if sea == CurrentSea then
+		Notify("Walver Hub", "You are already in " .. SeaNames[sea], 3)
+		return
+	end
+	Notify("Walver Hub", "Traveling to " .. SeaNames[sea] .. "...", 4)
+	InvokeCommF("Travel" .. SeaRemoteSuffix[sea])
+end
+
 --// ---- ⭐ INFO TAB (top) ----
 local InfoTab = Window:MakeTab({ Name = "⭐ Info", Icon = "gem" })
 
-local infoTitle = InfoTab:AddParagraph("⭐ WALVER HUB " .. VERSION, "Blox Fruits | " .. HubInfo.Executor .. " | The script auto-updates every time you execute.")
+local infoTitle = InfoTab:AddParagraph("⭐ WALVER HUB " .. VERSION, SeaNames[CurrentSea] .. " | " .. HubInfo.Executor .. " | The script auto-updates every time you execute.")
 
 -- Banner image injected into the tab container (falls back silently).
 do
@@ -2328,6 +2563,22 @@ BossTab:AddButton({
 	end,
 })
 
+BossTab:AddSection("🍰 Cake Prince Progress")
+if CurrentSea == 3 then
+	BossTab:AddToggle({
+		Name = "🍰 Farm Cake Mobs (Prince Progress)",
+		Description = "Kills Head Baker / Baking Staff / Cake Guard / Cookie Crafter to fill the Cake Prince spawn bar",
+		Default = Settings.CakeProgress,
+		Flag = "Walver_CakeProgress",
+		Callback = function(v)
+			Settings.CakeProgress = v
+		end,
+	})
+	Bind("CakeProgress", "Walver_CakeProgress")
+else
+	BossTab:AddParagraph("🍰 Cake Prince Progress", "Cake mobs only exist in the Third Sea — this section activates automatically when you travel there.")
+end
+
 BossTab:AddSection("👾 Elite / Sea Beast")
 BossTab:AddToggle({
 	Name = "👾 Auto Elite Hunter",
@@ -2710,6 +2961,56 @@ TeleportTab:AddButton({
 	end,
 })
 
+TeleportTab:AddSection("🧍 NPCs")
+do
+	local npcNames = GetNPCList()
+	if #npcNames == 0 then
+		npcNames = { "None" }
+	end
+	local selectedNPC = npcNames[1]
+	local npcDropdown = TeleportTab:AddDropdown({
+		Name = "🧍 NPC",
+		Description = "Every quest giver / NPC in this sea",
+		Options = npcNames,
+		Default = npcNames[1],
+		Flag = "Walver_NPC",
+		Callback = function(v)
+			selectedNPC = v
+		end,
+	})
+	TeleportTab:AddButton({
+		Name = "⚡ Teleport To NPC",
+		Callback = function()
+			local npc = FindNPCByName(selectedNPC)
+			local root = npc and EnemyRoot(npc)
+			local hrp = GetRoot()
+			if root and hrp then
+				hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 3, 5))
+			else
+				Notify("Walver Hub", "NPC not found.", 3)
+			end
+		end,
+	})
+	TeleportTab:AddButton({
+		Name = "🔄 Refresh NPCs",
+		Callback = function()
+			task.spawn(function()
+				RefreshNPCCache()
+				pcall(function()
+					npcDropdown:Clear()
+				end)
+				local list = GetNPCList()
+				if #list > 0 then
+					pcall(function()
+						npcDropdown:Add(table.unpack(list))
+					end)
+				end
+				Notify("Walver Hub", "NPC list refreshed (" .. tostring(#list) .. ").", 3)
+			end)
+		end,
+	})
+end
+
 TeleportTab:AddSection("⚓ Team")
 TeleportTab:AddButton({
 	Name = "🏴‍☠️ Join Pirates",
@@ -2723,6 +3024,30 @@ TeleportTab:AddButton({
 	Callback = function()
 		JoinTeam("Marines")
 		Notify("Walver Hub", "Tried to join Marines.", 3)
+	end,
+})
+
+TeleportTab:AddSection("🌊 Travel Between Seas")
+TeleportTab:AddParagraph("📍 Current Sea", SeaNames[CurrentSea] .. " — the hub shows only what works here.")
+TeleportTab:AddButton({
+	Name = "🌊 1️⃣ Travel To First Sea",
+	Description = "Needs to be unlocked in-game (story progress)",
+	Callback = function()
+		TravelToSea(1)
+	end,
+})
+TeleportTab:AddButton({
+	Name = "🏝️ 2️⃣ Travel To Second Sea",
+	Description = "Needs Level 700 + story progress",
+	Callback = function()
+		TravelToSea(2)
+	end,
+})
+TeleportTab:AddButton({
+	Name = "🌴 3️⃣ Travel To Third Sea",
+	Description = "Needs Level 1500 + story progress",
+	Callback = function()
+		TravelToSea(3)
 	end,
 })
 
@@ -2820,6 +3145,123 @@ MiscTab:AddButton({
 		end
 	end,
 })
+
+--// ---- 🛡️ SAFETY TAB ----
+local SafetyTab = Window:MakeTab({ Name = "🛡️ Safety", Icon = "shield" })
+
+SafetyTab:AddSection("🚨 Staff Watch")
+SafetyTab:AddParagraph("🚨 How it works", "There is no public 'admin' API in Roblox, so you list the staff's names / user IDs here (comma separated). When one joins, the hub notifies you and acts.")
+SafetyTab:AddToggle({
+	Name = "🚪 Auto Leave On Staff Join",
+	Description = "Disconnects instantly when a listed name/user joins",
+	Default = Settings.AutoLeaveOnStaff,
+	Flag = "Walver_AutoLeaveOnStaff",
+	Callback = function(v)
+		Settings.AutoLeaveOnStaff = v
+	end,
+})
+Bind("AutoLeaveOnStaff", "Walver_AutoLeaveOnStaff")
+SafetyTab:AddToggle({
+	Name = "🔁 Auto Rejoin On Staff Join",
+	Description = "Hops to a fresh server instead of leaving (keeps farming)",
+	Default = Settings.AutoRejoinOnStaff,
+	Flag = "Walver_AutoRejoinOnStaff",
+	Callback = function(v)
+		Settings.AutoRejoinOnStaff = v
+	end,
+})
+Bind("AutoRejoinOnStaff", "Walver_AutoRejoinOnStaff")
+SafetyTab:AddTextBox({
+	Name = "👤 Staff Names",
+	Description = "Comma separated, e.g. SomeAdmin, AnotherMod",
+	Default = Settings.StaffNames,
+	Placeholder = "Name1, Name2",
+	Flag = "Walver_StaffNames",
+	Callback = function(v)
+		Settings.StaffNames = v
+	end,
+})
+Bind("StaffNames", "Walver_StaffNames")
+SafetyTab:AddTextBox({
+	Name = "🆔 Staff User IDs",
+	Description = "Comma separated Roblox user IDs",
+	Default = Settings.StaffUserIds,
+	Placeholder = "123456, 789012",
+	Flag = "Walver_StaffUserIds",
+	Callback = function(v)
+		Settings.StaffUserIds = v
+	end,
+})
+Bind("StaffUserIds", "Walver_StaffUserIds")
+
+SafetyTab:AddSection("🕵️ Anti-Ban (human-like)")
+SafetyTab:AddToggle({
+	Name = "🎲 Humanized Attacks",
+	Description = "Random ±30% attack delay + small hover wobble so the pattern is not robotic",
+	Default = Settings.HumanizeAttacks,
+	Flag = "Walver_HumanizeAttacks",
+	Callback = function(v)
+		Settings.HumanizeAttacks = v
+	end,
+})
+Bind("HumanizeAttacks", "Walver_HumanizeAttacks")
+SafetyTab:AddToggle({
+	Name = "🤝 Don't Attack Friends",
+	Description = "Bounty Hunter skips your Roblox friends",
+	Default = Settings.DontAttackFriends,
+	Flag = "Walver_DontAttackFriends",
+	Callback = function(v)
+		Settings.DontAttackFriends = v
+	end,
+})
+Bind("DontAttackFriends", "Walver_DontAttackFriends")
+
+SafetyTab:AddSection("⏱️ Session Safety")
+SafetyTab:AddToggle({
+	Name = "🔄 Auto Rejoin Every X Hours",
+	Description = "Refreshes your session to avoid ultra-long-session flags; farming resumes automatically",
+	Default = Settings.AutoRejoinHours,
+	Flag = "Walver_AutoRejoinHours",
+	Callback = function(v)
+		Settings.AutoRejoinHours = v
+	end,
+})
+Bind("AutoRejoinHours", "Walver_AutoRejoinHours")
+SafetyTab:AddSlider({
+	Name = "⏱️ Rejoin After (hours)",
+	Min = 1,
+	Max = 12,
+	Increment = 1,
+	Default = Settings.RejoinHours,
+	Flag = "Walver_RejoinHours",
+	Callback = function(v)
+		Settings.RejoinHours = v
+	end,
+})
+Bind("RejoinHours", "Walver_RejoinHours")
+SafetyTab:AddToggle({
+	Name = "🐌 Auto Hop On Low FPS",
+	Description = "If FPS stays below the limit for a minute, hop to a better server",
+	Default = Settings.FPSWatch,
+	Flag = "Walver_FPSWatch",
+	Callback = function(v)
+		Settings.FPSWatch = v
+	end,
+})
+Bind("FPSWatch", "Walver_FPSWatch")
+SafetyTab:AddSlider({
+	Name = "🐌 FPS Limit",
+	Min = 10,
+	Max = 60,
+	Increment = 5,
+	Default = Settings.FPSLimit,
+	Flag = "Walver_FPSLimit",
+	Callback = function(v)
+		Settings.FPSLimit = v
+	end,
+})
+Bind("FPSLimit", "Walver_FPSLimit")
+SafetyTab:AddParagraph("🛡️ Reminder", "No script is 100% undetectable. Play smart: use humanized attacks, moderate speeds, an alt account, and these safety toggles.")
 
 --// ---- ⚙️ SETTINGS TAB ----
 local SettingsTab = Window:MakeTab({ Name = "⚙️ Settings", Icon = "settings" })
@@ -3028,6 +3470,9 @@ task.spawn(FlyLoop)
 task.spawn(BoostLoop)
 task.spawn(AutoBusoLoop)
 task.spawn(AutoStatsLoop)
+task.spawn(StaffWatchLoop)
+task.spawn(SessionRefreshLoop)
+task.spawn(FPSWatchLoop)
 
 -- Live Info tab updater (status / profile / server) — Void-hub style.
 task.spawn(function()
@@ -3067,7 +3512,7 @@ task.spawn(function()
 			local uptimeText = string.format("%02d:%02d:%02d", hours, minutes, seconds)
 			local lines = {}
 			table.insert(lines, "🖥️ FPS: " .. tostring(HubInfo.FPS) .. "  |  📶 Ping: " .. tostring(HubInfo.Ping) .. " ms")
-			table.insert(lines, "👥 Players: " .. tostring(Players.NumPlayers) .. " / " .. tostring(HubInfo.MaxPlayers))
+			table.insert(lines, "👥 Players: " .. tostring(Players.NumPlayers) .. " / " .. tostring(HubInfo.MaxPlayers) .. "  |  🌊 " .. SeaNames[CurrentSea])
 			table.insert(lines, "⏱️ Session: " .. uptimeText .. "  |  🧩 " .. HubInfo.Executor)
 			table.insert(lines, "🆔 Job: " .. tostring(game.JobId))
 			serverPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
@@ -3096,8 +3541,8 @@ if LoaderSettings.JoinTeam == "Pirates" or LoaderSettings.JoinTeam == "Marines" 
 	end)
 end
 
-SetStatus("🌙 Idle — turn on Auto Farm in the ⚔️ Main tab")
-Notify("Walver Hub", "Loaded " .. VERSION .. "! Tap the floating logo or press RightControl to open/close.", 6)
-warn("[Walver Hub] Loaded " .. VERSION .. " for " .. Player.Name .. " via " .. HubInfo.Executor)
+SetStatus("🌙 Idle — turn on Auto Farm in the ⚔️ Main tab (" .. SeaNames[CurrentSea] .. ")")
+Notify("Walver Hub", "Loaded " .. VERSION .. " in " .. SeaNames[CurrentSea] .. "! Tap the floating logo to open/close.", 6)
+warn("[Walver Hub] Loaded " .. VERSION .. " for " .. Player.Name .. " via " .. HubInfo.Executor .. " | " .. SeaNames[CurrentSea])
 
 return Settings

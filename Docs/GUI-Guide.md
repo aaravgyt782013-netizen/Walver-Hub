@@ -194,3 +194,38 @@ Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everythin
 - **Tap** → opens/closes the whole hub window (same as RightControl).
 - **Drag** → moves anywhere on screen (a 8-pixel wiggle threshold separates tap from drag).
 - Lives outside your character, so respawning doesn't remove it.
+
+---
+
+## 🛡️ Safety tab (v2.1) — the anti-ban suite
+
+> Honest note: Roblox exposes **no public "admin/staff" API**, so "staff detection" means **you list the names / user IDs** you consider staff (e.g. server mods you know of, or anyone suspicious). Everything below is real, working behavior — no fake claims.
+
+| When ticked | Steps the script runs |
+|---|---|
+| ☑️ Auto Leave On Staff Join | Every **5s** scans the player list → if any player's **name or user ID matches your Staff lists** → notification "🛡️ Staff joined: X" → 1s later `player:Kick()` disconnects you instantly. |
+| ☑️ Auto Rejoin On Staff Join | Same detection, but instead of leaving it **server-hops to a fresh server** — farming continues (the loader auto-re-executes after teleport). If both toggles are on, rejoin wins (safer + keeps farm). |
+| 👤 Staff Names / 🆔 Staff User IDs | Comma-separated textboxes, saved in config. Match is exact on Name *or* DisplayName, and exact on UserId. |
+| ☑️ Humanized Attacks (on by default) | Every attack delay gets **random ±30% jitter** (0.2s base → 0.14–0.26s random) and your hover position gets a **random ±2 stud wobble** each tick — so the movement/click pattern doesn't look like a bot loop. |
+| ☑️ Don't Attack Friends | Bounty Hunter checks `IsFriend()` for every candidate target and skips friends entirely. |
+| ☑️ Auto Rejoin Every X Hours | Every 30s checks session uptime; past the slider value (default 6h) it rejoins — ultra-long sessions are a common flag; config + farm auto-resume via the loader's queue-on-teleport. |
+| ☑️ Auto Hop On Low FPS + 🐌 FPS Limit | Samples real FPS every 5s; 12 low samples in a row (~1 min under your limit) → automatic Server Hop. |
+
+## 🌊 Sea detection (v2.1)
+
+The moment the script executes it figures out **which sea you're in**, in this order:
+1. **Place ID** — Blox Fruits has one place per sea (2753915549 / 4442272183 / 7449423635) — exact.
+2. **`workspace.LEVEL_CAP` attribute** (700 / 1500 / 2800) — exact fallback.
+3. **Your level** (≥1500 → Sea 3, ≥700 → Sea 2, else Sea 1) — last resort.
+
+Then the hub adapts like Redz/Void hub:
+- **Boss dropdown** only lists bosses that exist in your sea (Sea 1: Gorilla King → Ice Admiral, Sea 2: Diamond → Tide Keeper, Sea 3: Stone → Blackbeard — names mined from the game's own module).
+- **🍰 Farm Cake Mobs** appears only in Sea 3 (kills Head Baker / Baking Staff / Cake Guard / Cookie Crafter to fill the Cake Prince spawn bar).
+- **Teleport tab** always showed your sea's locations (they're read live from `_WorldOrigin/Locations`), plus 🌊 **Travel Between Seas** buttons using the game's real `TravelMain` / `TravelDressrosa` / `TravelZou` remotes.
+- Sea is shown in the **window title bar**, Info tab, load notification and status line.
+
+## 🆕 Other v2.1 additions
+
+- **Auto Boss Farm "None" mode is now universal**: finds the nearest enemy the game itself flags `IsBoss`/`RaidBoss` — works for raid bosses (Cake Prince, Dough King, Soul Reaper, rip_indra…) without any name list.
+- **🧍 Teleport To Any NPC** (Teleport tab): dropdown of every NPC in the sea + refresh button.
+- **Reset Stats** button in Shop (`BlackbeardReward Refund`).
