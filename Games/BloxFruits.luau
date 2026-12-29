@@ -1,7 +1,12 @@
---// Walver Hub | Blox Fruits (Delta Executor friendly)
---// Main game script. Loaded by main.luau (loader passes: fetcher, Settings)
---// Also works when executed directly via HttpGet from the Walver-Hub repo.
+--// ============================================================================
+--//  WALVER HUB  |  BLOX FRUITS
+--//  Standalone hub for Delta / any executor with HttpGet + loadstring.
+--//  Loaded by main.luau, which passes: (fetcher, Settings)
+--// ----------------------------------------------------------------------------
+--//  Tabs: Main | Boss | Player | ESP | Fruit | Teleport | Shop | Settings
+--// ============================================================================
 
+--// [1] Bootstrap ----------------------------------------------------------------
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
@@ -35,12 +40,13 @@ local function LoadLua(path)
 	if type(chunk) ~= "function" then
 		local src = HttpGet(path)
 		if not src then
+			warn("[Walver Hub] Cannot download " .. path)
 			return nil
 		end
 		local err = nil
 		chunk, err = loadstring(src)
 		if type(chunk) ~= "function" then
-			warn("[Walver Hub] Failed to load " .. path .. ": " .. tostring(err))
+			warn("[Walver Hub] Syntax error in " .. path .. ": " .. tostring(err))
 			return nil
 		end
 	end
@@ -52,13 +58,14 @@ local function LoadLua(path)
 	return nil
 end
 
---// Services
+--// [2] Services ----------------------------------------------------------------
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
 local VirtualInputManager = nil
 pcall(function()
 	VirtualInputManager = game:GetService("VirtualInputManager")
@@ -68,18 +75,26 @@ local Player = Players.LocalPlayer
 local Remotes = ReplicatedStorage:WaitForChild("Remotes", 15)
 local CommF_ = Remotes and Remotes:FindFirstChild("CommF_")
 
---// Session (so re-executing stops the old loops/connections)
+--// [3] Session (re-executing stops the old loops) ------------------------------
 local Gen = (getgenv or getrenv or getfenv)()
 local Session = (Gen.WalverHubSession or 0) + 1
 Gen.WalverHubSession = Session
+
 local function Alive()
 	return Gen.WalverHubSession == Session
 end
 
---// Settings (mirrored by the UI toggles/sliders below)
+--// [4] Settings ----------------------------------------------------------------
 local Settings = {
+	-- Farming
 	AutoFarmLevel = false,
 	AutoFarmNearest = false,
+	AutoBoss = false,
+	BossName = "None",
+	AutoElite = false,
+	AutoSeaBeast = false,
+	AutoKillMob = false,
+	KillMobName = "",
 	AutoClick = true,
 	BringMobs = false,
 	BringDistance = 200,
@@ -87,11 +102,11 @@ local Settings = {
 	UseSkills = false,
 	SkillKeys = { Z = true, X = true, C = true, V = true, F = true },
 	Weapon = "None",
-
+	-- Stats
 	StatType = "Melee",
 	StatPoints = 50,
 	AutoAddPoints = false,
-
+	-- Player
 	WalkSpeedOn = false,
 	WalkSpeedValue = 50,
 	JumpPowerOn = false,
@@ -100,39 +115,51 @@ local Settings = {
 	FlySpeed = 75,
 	Noclip = false,
 	InfiniteJump = false,
-
+	NoStun = false,
+	-- Visuals
+	Fullbright = false,
 	PlayerESP = false,
 	EnemyESP = false,
 	FruitESP = false,
 	ChestESP = false,
-
+	IslandESP = false,
+	SeaBeastESP = false,
+	-- Collect
 	AutoCollectFruit = false,
 	AutoCollectChest = false,
-
+	-- Misc
 	TweenSpeed = 350,
 	AttackDelayTenths = 2,
 	AntiAFK = true,
 }
 
---// Data files shipped in this repo
+--// [5] Game data ---------------------------------------------------------------
 local QuestsData = LoadLua("Utils/BloxFruits/GameModules/Quests.lua") or {}
 local GuideData = LoadLua("Utils/BloxFruits/GameModules/GuideModule.lua") or {}
+
 local NPCByQuest = {}
 if type(GuideData) == "table" and type(GuideData.Data) == "table" and type(GuideData.Data.NPCs) == "table" then
 	NPCByQuest = GuideData.Data.NPCs
 end
 
--- Flat, level-sorted quest list: {Quest, Name(enemy), LevelReq}
+-- Flat, level-sorted quest list: { Quest, Name(enemy), LevelReq, TaskCount }
 local QuestList = {}
 local ExcludedQuests = { BartiloQuest = true, CitizenQuest = true }
 for questName, entries in pairs(QuestsData) do
 	if type(entries) == "table" and not ExcludedQuests[questName] then
 		for _, entry in ipairs(entries) do
 			if type(entry) == "table" and entry.LevelReq and entry.Name then
+				local taskCount = 0
+				if type(entry.Task) == "table" then
+					for _, count in pairs(entry.Task) do
+						taskCount = taskCount + (tonumber(count) or 0)
+					end
+				end
 				table.insert(QuestList, {
 					Quest = questName,
 					Name = entry.Name,
 					LevelReq = entry.LevelReq,
+					TaskCount = taskCount,
 				})
 			end
 		end
@@ -142,7 +169,19 @@ table.sort(QuestList, function(a, b)
 	return a.LevelReq < b.LevelReq
 end)
 
---// Helpers: character / data
+-- Bosses the hub knows about. "Refresh Bosses" adds whatever spawns in-server.
+local BossList = {
+	"Diamond", "Jeremy", "Fajita", "Deandre", "Diablo", "Darkbeard", "Core",
+	"Cake Prince", "Dough King", "Tide Keeper", "Flamingo", "Phoenix",
+	"Vice Admiral", "Greybeard", "Captain Elephant", "Saber Expert",
+	"Marine Lieutenant", "Elite Skeleton", "Elite Pirate", "Elite Marine",
+}
+local BossSet = {}
+for _, name in ipairs(BossList) do
+	BossSet[name] = true
+end
+
+--// [6] Core helpers ------------------------------------------------------------
 local function GetCharacter()
 	return Player.Character
 end
@@ -174,22 +213,47 @@ local function GetLevel()
 	return lvl2 and lvl2.Value or 0
 end
 
+local function ModelPart(model)
+	if not model then
+		return nil
+	end
+	if model:IsA("BasePart") then
+		return model
+	end
+	return model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function TargetAlive(model)
+	if not model then
+		return false
+	end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	return hum ~= nil and hum.Health > 0
+end
+
+local function EnemyRoot(model)
+	if not model then
+		return nil
+	end
+	return model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+end
+
 local function GetToolAnywhere(name)
 	if not name then
 		return nil
 	end
 	local char = GetCharacter()
 	if char then
-		local t = char:FindFirstChild(name)
-		if t and t:IsA("Tool") then
-			return t
+		local tool = char:FindFirstChild(name)
+		if tool and tool:IsA("Tool") then
+			return tool
 		end
 	end
 	local backpack = Player:FindFirstChild("Backpack")
 	if backpack then
-		local t = backpack:FindFirstChild(name)
-		if t and t:IsA("Tool") then
-			return t
+		local tool = backpack:FindFirstChild(name)
+		if tool and tool:IsA("Tool") then
+			return tool
 		end
 	end
 	return nil
@@ -210,10 +274,8 @@ local function EquipSelected()
 		return
 	end
 	local equipped = GetEquippedTool()
-	if Settings.Weapon and Settings.Weapon ~= "None" then
-		if equipped and equipped.Name == Settings.Weapon then
-			return
-		end
+	if Settings.Weapon and Settings.Weapon ~= "None" and equipped and equipped.Name == Settings.Weapon then
+		return
 	end
 	local tool = nil
 	if Settings.Weapon and Settings.Weapon ~= "None" then
@@ -222,9 +284,9 @@ local function EquipSelected()
 	if not tool then
 		local backpack = Player:FindFirstChild("Backpack")
 		if backpack then
-			for _, t in ipairs(backpack:GetChildren()) do
-				if t:IsA("Tool") then
-					tool = t
+			for _, item in ipairs(backpack:GetChildren()) do
+				if item:IsA("Tool") then
+					tool = item
 					break
 				end
 			end
@@ -244,10 +306,10 @@ local function GetWeaponOptions()
 		if not container then
 			return
 		end
-		for _, t in ipairs(container:GetChildren()) do
-			if t:IsA("Tool") and not seen[t.Name] then
-				seen[t.Name] = true
-				table.insert(opts, t.Name)
+		for _, tool in ipairs(container:GetChildren()) do
+			if tool:IsA("Tool") and not seen[tool.Name] then
+				seen[tool.Name] = true
+				table.insert(opts, tool.Name)
 			end
 		end
 	end
@@ -256,51 +318,64 @@ local function GetWeaponOptions()
 	return opts
 end
 
---// Movement: smooth tween (CFrame lerp) used for travel + farming position
-local function TweenTo(pos, speed, timeout)
-	speed = speed or Settings.TweenSpeed
-	timeout = timeout or 15
-	local startTick = tick()
-	while Alive() do
-		local char = GetCharacter()
-		local hrp = GetRoot(char)
-		local hum = GetHumanoid(char)
-		if not char or not hrp or not hum or hum.Health <= 0 then
-			return false
+--// [7] Map helpers -------------------------------------------------------------
+local function GetLocationNames()
+	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
+	local locations = worldOrigin and worldOrigin:FindFirstChild("Locations")
+	local names = {}
+	if locations then
+		for _, child in ipairs(locations:GetChildren()) do
+			table.insert(names, child.Name)
 		end
-		local delta = pos - hrp.Position
-		local dist = delta.Magnitude
-		if dist <= 4 then
-			return true
-		end
-		if tick() - startTick > timeout then
-			return false
-		end
-		local dt = RunService.Heartbeat:Wait()
-		if not dt or dt == 0 then
-			dt = 1 / 60
-		end
-		local step = math.min(dist, speed * dt)
-		local newPos = hrp.Position + (delta / dist) * step
-		hrp.CFrame = CFrame.lookAt(newPos, pos)
 	end
-	return false
+	table.sort(names)
+	return names
 end
 
---// NPC lookup (quest givers)
+local function GetLocationPos(name)
+	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
+	local locations = worldOrigin and worldOrigin:FindFirstChild("Locations")
+	local location = locations and locations:FindFirstChild(name)
+	if not location then
+		return nil
+	end
+	if location:IsA("BasePart") then
+		return location.Position
+	end
+	local part = location:FindFirstChildWhichIsA("BasePart", true)
+	return part and part.Position or nil
+end
+
+--// [8] Remotes -----------------------------------------------------------------
+local function InvokeCommF(...)
+	if not CommF_ then
+		return nil
+	end
+	local args = { ... }
+	local ok, res = pcall(function()
+		return CommF_:InvokeServer(table.unpack(args))
+	end)
+	if ok then
+		return res
+	end
+	return nil
+end
+
+--// [9] NPCs --------------------------------------------------------------------
 local npcCache = {}
 local npcCacheTime = 0
+
 local function RefreshNPCCache()
 	npcCache = {}
 	npcCacheTime = tick()
 	local containers = {}
-	local c1 = workspace:FindFirstChild("NPCs")
-	if c1 then
-		table.insert(containers, c1)
+	local npcsFolder = workspace:FindFirstChild("NPCs")
+	if npcsFolder then
+		table.insert(containers, npcsFolder)
 	end
-	local c2 = ReplicatedStorage:FindFirstChild("NPCs")
-	if c2 then
-		table.insert(containers, c2)
+	local rsNpcs = ReplicatedStorage:FindFirstChild("NPCs")
+	if rsNpcs then
+		table.insert(containers, rsNpcs)
 	end
 	for _, container in ipairs(containers) do
 		for _, model in ipairs(container:GetChildren()) do
@@ -335,21 +410,93 @@ local function FindNPCByName(name)
 	return nil
 end
 
---// Enemies
+--// [10] Movement: smooth tween -------------------------------------------------
+local function TweenTo(pos, speed, timeout)
+	speed = speed or Settings.TweenSpeed
+	timeout = timeout or 15
+	local startTick = tick()
+	while Alive() do
+		local char = GetCharacter()
+		local hrp = GetRoot(char)
+		local hum = GetHumanoid(char)
+		if not char or not hrp or not hum or hum.Health <= 0 then
+			return false
+		end
+		local delta = pos - hrp.Position
+		local dist = delta.Magnitude
+		if dist <= 4 then
+			return true
+		end
+		if tick() - startTick > timeout then
+			return false
+		end
+		local dt = RunService.Heartbeat:Wait()
+		if not dt or dt == 0 then
+			dt = 1 / 60
+		end
+		local step = math.min(dist, speed * dt)
+		hrp.CFrame = CFrame.lookAt(hrp.Position + (delta / dist) * step, pos)
+	end
+	return false
+end
+
+--// [11] Quest logic ------------------------------------------------------------
+local currentQuestKey = nil
+local questKillCount = 0
+local questKillKey = nil
+
+local function PickQuestForLevel(level)
+	-- Highest quest whose LevelReq <= level, walking down until the NPC exists.
+	for idx = #QuestList, 1, -1 do
+		local quest = QuestList[idx]
+		if quest.LevelReq <= level then
+			local npcName = NPCByQuest[quest.Quest]
+			if npcName and FindNPCByName(npcName) then
+				return quest
+			end
+		end
+	end
+	-- Fallback: highest qualifying quest even if the NPC was not found yet.
+	for idx = #QuestList, 1, -1 do
+		if QuestList[idx].LevelReq <= level then
+			return QuestList[idx]
+		end
+	end
+	return nil
+end
+
+local function StartQuest(quest)
+	if not quest then
+		return false
+	end
+	local key = quest.Quest .. "|" .. quest.Name
+	if currentQuestKey == key then
+		return true
+	end
+	InvokeCommF("AbandonQuest")
+	local npcName = NPCByQuest[quest.Quest]
+	local npc = npcName and FindNPCByName(npcName)
+	if npc then
+		local root = EnemyRoot(npc)
+		if root then
+			TweenTo(root.Position + Vector3.new(0, 3, 5), Settings.TweenSpeed, 30)
+		end
+	end
+	task.wait(0.25)
+	InvokeCommF("StartQuest", quest.Quest, quest.Name)
+	currentQuestKey = key
+	questKillCount = 0
+	questKillKey = key
+	return true
+end
+
+--// [12] Enemies / bosses / sea beasts ------------------------------------------
 local function GetEnemiesFolder()
 	return workspace:FindFirstChild("Enemies")
 end
 
-local function EnemyRoot(model)
-	if not model then
-		return nil
-	end
-	return model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-end
-
-local function EnemyAlive(model)
-	local hum = model and model:FindFirstChildOfClass("Humanoid")
-	return hum ~= nil and hum.Health > 0
+local function GetSeaBeastsFolder()
+	return workspace:FindFirstChild("SeaBeasts")
 end
 
 local function FindEnemy(name)
@@ -357,13 +504,13 @@ local function FindEnemy(name)
 	if not folder then
 		return nil
 	end
-	local e = folder:FindFirstChild(name)
-	if e and EnemyAlive(e) then
-		return e
+	local model = folder:FindFirstChild(name)
+	if model and TargetAlive(model) then
+		return model
 	end
-	for _, model in ipairs(folder:GetChildren()) do
-		if model.Name == name and EnemyAlive(model) then
-			return model
+	for _, child in ipairs(folder:GetChildren()) do
+		if child.Name == name and TargetAlive(child) then
+			return child
 		end
 	end
 	return nil
@@ -377,12 +524,12 @@ local function FindNearestEnemy()
 	end
 	local best, bestDist = nil, math.huge
 	for _, model in ipairs(folder:GetChildren()) do
-		if EnemyAlive(model) then
+		if TargetAlive(model) then
 			local root = EnemyRoot(model)
 			if root then
-				local d = (root.Position - hrp.Position).Magnitude
-				if d < bestDist then
-					best, bestDist = model, d
+				local dist = (root.Position - hrp.Position).Magnitude
+				if dist < bestDist then
+					best, bestDist = model, dist
 				end
 			end
 		end
@@ -390,9 +537,96 @@ local function FindNearestEnemy()
 	return best
 end
 
+local function FindNearestFromSet(set)
+	local folder = GetEnemiesFolder()
+	local hrp = GetRoot()
+	if not folder or not hrp then
+		return nil
+	end
+	local best, bestDist = nil, math.huge
+	for _, model in ipairs(folder:GetChildren()) do
+		if TargetAlive(model) and set[model.Name] then
+			local root = EnemyRoot(model)
+			if root then
+				local dist = (root.Position - hrp.Position).Magnitude
+				if dist < bestDist then
+					best, bestDist = model, dist
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function IsEliteName(name)
+	return string.find(string.lower(name), "elite", 1, true) ~= nil
+end
+
+local function FindNearestElite()
+	local hrp = GetRoot()
+	if not hrp then
+		return nil
+	end
+	local function scan(container)
+		if not container then
+			return nil
+		end
+		local best, bestDist = nil, math.huge
+		for _, model in ipairs(container:GetChildren()) do
+			if TargetAlive(model) and IsEliteName(model.Name) then
+				local root = EnemyRoot(model)
+				if root then
+					local dist = (root.Position - hrp.Position).Magnitude
+					if dist < bestDist then
+						best, bestDist = model, dist
+					end
+				end
+			end
+		end
+		return best
+	end
+	local best = scan(GetEnemiesFolder())
+	if best then
+		return best
+	end
+	return scan(workspace:FindFirstChild("Elite"))
+end
+
+local function FindNearestSeaBeast()
+	local hrp = GetRoot()
+	if not hrp then
+		return nil
+	end
+	local function scan(container)
+		if not container then
+			return nil
+		end
+		local best, bestDist = nil, math.huge
+		for _, model in ipairs(container:GetChildren()) do
+			if TargetAlive(model) then
+				local root = ModelPart(model)
+				if root then
+					local dist = (root.Position - hrp.Position).Magnitude
+					if dist < bestDist then
+						best, bestDist = model, dist
+					end
+				end
+			end
+		end
+		return best
+	end
+	local best = scan(GetSeaBeastsFolder())
+	if best then
+		return best
+	end
+	-- Fallback: sea beasts sometimes sit directly in workspace.
+	best = scan(workspace:FindFirstChild("SeaBeast"))
+	return best
+end
+
 local function GetSpawnPos(enemyName)
-	local wo = workspace:FindFirstChild("_WorldOrigin")
-	local spawns = wo and wo:FindFirstChild("EnemySpawns")
+	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
+	local spawns = worldOrigin and worldOrigin:FindFirstChild("EnemySpawns")
 	local spawn = spawns and spawns:FindFirstChild(enemyName)
 	if not spawn then
 		return nil
@@ -416,21 +650,22 @@ local function BringMobsNear(targetModel)
 	if not folder or not targetRoot then
 		return
 	end
-	local i = 0
+	local index = 0
 	for _, model in ipairs(folder:GetChildren()) do
-		if model ~= targetModel and model.Name == targetModel.Name and EnemyAlive(model) then
+		if model ~= targetModel and model.Name == targetModel.Name and TargetAlive(model) then
 			local root = EnemyRoot(model)
 			if root and (root.Position - targetRoot.Position).Magnitude <= Settings.BringDistance then
-				i = i + 1
-				local offset = Vector3.new((i % 3 - 1) * 4, 0, (math.floor(i / 3) % 3 - 1) * 4)
+				index = index + 1
+				local offset = Vector3.new((index % 3 - 1) * 4, 0, (math.floor(index / 3) % 3 - 1) * 4)
 				root.CFrame = CFrame.new(targetRoot.Position + offset)
 			end
 		end
 	end
 end
 
---// Combat: click attack + skills
+--// [13] Combat -----------------------------------------------------------------
 local skillReadyAt = {}
+
 local function SendKey(keyName)
 	local keyCode = Enum.KeyCode[keyName]
 	if not keyCode or not VirtualInputManager then
@@ -456,7 +691,6 @@ local function UseSkills()
 end
 
 local function AttackOnce()
-	local tool = GetEquippedTool()
 	local didClick = false
 	if mouse1click then
 		local ok = pcall(mouse1click)
@@ -473,80 +707,110 @@ local function AttackOnce()
 			didClick = ok
 		end
 	end
-	if not didClick and tool then
-		pcall(function()
-			tool:Activate()
-		end)
+	if not didClick then
+		local tool = GetEquippedTool()
+		if tool then
+			pcall(function()
+				tool:Activate()
+			end)
+		end
 	end
 end
 
---// Quest / farm state machine
-local currentQuestKey = nil
-local questKillCount = 0
-local questKillKey = nil
+--// [14] Farm loop --------------------------------------------------------------
 local lastEquipTry = 0
 
-local function InvokeCommF(...)
-	if not CommF_ then
-		return nil
+-- kind: "kill" | "boss" | "elite" | "seabeast" | "quest" | "nearest"
+local function ModeActive(kind)
+	if kind == "kill" then
+		return Settings.AutoKillMob and Settings.KillMobName ~= ""
+	elseif kind == "boss" then
+		return Settings.AutoBoss
+	elseif kind == "elite" then
+		return Settings.AutoElite
+	elseif kind == "seabeast" then
+		return Settings.AutoSeaBeast
+	elseif kind == "quest" then
+		return Settings.AutoFarmLevel
+	elseif kind == "nearest" then
+		return Settings.AutoFarmNearest
 	end
-	local args = { ... }
-	local ok, res = pcall(function()
-		return CommF_:InvokeServer(unpack(args))
-	end)
-	if ok then
-		return res
-	end
-	return nil
+	return false
 end
 
-local function PickQuestForLevel(level)
-	-- Highest quest whose LevelReq <= level, walking down until the NPC exists in this sea.
-	for idx = #QuestList, 1, -1 do
-		local q = QuestList[idx]
-		if q.LevelReq <= level then
-			local npcName = NPCByQuest[q.Quest]
-			if npcName and FindNPCByName(npcName) then
-				return q
+local function FindTarget()
+	-- 1) Specific mob
+	if Settings.AutoKillMob and Settings.KillMobName ~= "" then
+		local name = Settings.KillMobName
+		local enemy = FindEnemy(name)
+		if enemy then
+			return enemy, name, "kill"
+		end
+		if GetSpawnPos(name) then
+			return nil, name, "kill"
+		end
+	end
+	-- 2) Boss
+	if Settings.AutoBoss then
+		if Settings.BossName and Settings.BossName ~= "None" then
+			local name = Settings.BossName
+			local enemy = FindEnemy(name)
+			if enemy then
+				return enemy, name, "boss"
+			end
+			if GetSpawnPos(name) then
+				return nil, name, "boss"
+			end
+		else
+			local enemy = FindNearestFromSet(BossSet)
+			if enemy then
+				return enemy, enemy.Name, "boss"
 			end
 		end
 	end
-	-- Fallback: highest qualifying quest even if NPC was not found yet (cache may refresh).
-	for idx = #QuestList, 1, -1 do
-		if QuestList[idx].LevelReq <= level then
-			return QuestList[idx]
+	-- 3) Elite
+	if Settings.AutoElite then
+		local enemy = FindNearestElite()
+		if enemy then
+			return enemy, enemy.Name, "elite"
+		end
+	end
+	-- 4) Sea beast
+	if Settings.AutoSeaBeast then
+		local enemy = FindNearestSeaBeast()
+		if enemy then
+			return enemy, enemy.Name, "seabeast"
+		end
+	end
+	-- 5) Quest
+	if Settings.AutoFarmLevel then
+		local quest = PickQuestForLevel(GetLevel())
+		if quest then
+			local enemy = FindEnemy(quest.Name)
+			if enemy then
+				return enemy, quest.Name, "quest", quest
+			end
+			if GetSpawnPos(quest.Name) then
+				return nil, quest.Name, "quest", quest
+			end
+		end
+	end
+	-- 6) Nearest
+	if Settings.AutoFarmNearest then
+		local enemy = FindNearestEnemy()
+		if enemy then
+			return enemy, enemy.Name, "nearest"
 		end
 	end
 	return nil
 end
 
-local function StartQuest(q)
-	if not q then
-		return false
-	end
-	local key = q.Quest .. "|" .. q.Name
-	if currentQuestKey == key then
-		return true
-	end
-	InvokeCommF("AbandonQuest")
-	local npcName = NPCByQuest[q.Quest]
-	local npc = npcName and FindNPCByName(npcName)
-	if npc then
-		local root = EnemyRoot(npc)
-		if root then
-			TweenTo(root.Position + Vector3.new(0, 3, 5), Settings.TweenSpeed, 30)
-		end
-	end
-	task.wait(0.25)
-	InvokeCommF("StartQuest", q.Quest, q.Name)
-	currentQuestKey = key
-	return true
-end
-
 local function FarmStep()
-	if not (Settings.AutoFarmLevel or Settings.AutoFarmNearest) then
+	local target, name, kind, quest = FindTarget()
+	if not name then
 		return
 	end
+
 	local char = GetCharacter()
 	local hrp = GetRoot(char)
 	local hum = GetHumanoid(char)
@@ -560,25 +824,6 @@ local function FarmStep()
 		EquipSelected()
 	end
 
-	local targetName = nil
-	local quest = nil
-	if Settings.AutoFarmLevel then
-		quest = PickQuestForLevel(GetLevel())
-		if quest then
-			targetName = quest.Name
-		end
-	end
-	if not targetName then
-		local nearest = FindNearestEnemy()
-		if nearest then
-			targetName = nearest.Name
-		end
-	end
-	if not targetName then
-		task.wait(0.5)
-		return
-	end
-
 	if quest then
 		StartQuest(quest)
 		if not Alive() then
@@ -586,19 +831,17 @@ local function FarmStep()
 		end
 	end
 
-	local enemy = FindEnemy(targetName)
+	local enemy = target
 	if not enemy then
-		local spawnPos = GetSpawnPos(targetName)
+		local spawnPos = GetSpawnPos(name)
 		if spawnPos then
 			TweenTo(spawnPos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 10)
 		end
-		task.wait(0.5)
 		return
 	end
 
-	local enemyRoot = EnemyRoot(enemy)
+	local enemyRoot = EnemyRoot(enemy) or ModelPart(enemy)
 	if not enemyRoot then
-		task.wait(0.25)
 		return
 	end
 
@@ -606,21 +849,20 @@ local function FarmStep()
 		TweenTo(enemyRoot.Position + Vector3.new(0, Settings.FarmHeight, 0), Settings.TweenSpeed, 10)
 	end
 
-	-- Stay hovering over the enemy and attack until it dies.
-	while Alive() and (Settings.AutoFarmLevel or Settings.AutoFarmNearest) do
-		if not enemy or not enemy.Parent or not EnemyAlive(enemy) then
+	local height = kind == "seabeast" and math.max(Settings.FarmHeight, 25) or Settings.FarmHeight
+
+	while Alive() and ModeActive(kind) do
+		if not enemy or not enemy.Parent or not TargetAlive(enemy) then
 			break
 		end
 		local myHrp = GetRoot()
 		local myHum = GetHumanoid()
-		local eRoot = EnemyRoot(enemy)
+		local eRoot = EnemyRoot(enemy) or ModelPart(enemy)
 		if not myHrp or not myHum or myHum.Health <= 0 or not eRoot then
 			break
 		end
-		enemyRoot = eRoot
 		BringMobsNear(enemy)
-		local hover = eRoot.Position + Vector3.new(0, Settings.FarmHeight, 0)
-		myHrp.CFrame = CFrame.lookAt(hover, eRoot.Position)
+		myHrp.CFrame = CFrame.lookAt(eRoot.Position + Vector3.new(0, height, 0), eRoot.Position)
 		if Settings.AutoClick then
 			AttackOnce()
 		end
@@ -628,12 +870,13 @@ local function FarmStep()
 		task.wait(math.max(0.05, Settings.AttackDelayTenths / 10))
 	end
 
-	-- Counted a kill: when the quest task is done, force re-accepting next round.
-	if quest and enemy and not EnemyAlive(enemy) then
+	-- Quest kill counting: once the task is done, re-accept the next round.
+	if quest and enemy and not TargetAlive(enemy) then
 		questKillCount = questKillCount + 1
 		if quest.TaskCount and quest.TaskCount > 0 and questKillCount >= quest.TaskCount then
 			currentQuestKey = nil
 			questKillCount = 0
+			questKillKey = nil
 		end
 	end
 end
@@ -641,7 +884,8 @@ end
 local function FarmLoop()
 	local lastWarn = 0
 	while Alive() do
-		if Settings.AutoFarmLevel or Settings.AutoFarmNearest then
+		if ModeActive("kill") or ModeActive("boss") or ModeActive("elite") or ModeActive("seabeast")
+			or ModeActive("quest") or ModeActive("nearest") then
 			local ok, err = pcall(FarmStep)
 			if not ok and tick() - lastWarn > 5 then
 				lastWarn = tick()
@@ -653,18 +897,9 @@ local function FarmLoop()
 	end
 end
 
---// Fruits & chests
+--// [15] Fruits & chests --------------------------------------------------------
 local fruitCache = {}
 local fruitCacheTime = 0
-local function ModelPart(model)
-	if not model then
-		return nil
-	end
-	if model:IsA("BasePart") then
-		return model
-	end
-	return model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
-end
 
 local function IsFruitModel(model)
 	if not model or not model:IsA("Model") then
@@ -673,12 +908,12 @@ local function IsFruitModel(model)
 	if not string.find(string.lower(model.Name), "fruit", 1, true) then
 		return false
 	end
-	local p = model.Parent
-	while p do
-		if p.Name == "Characters" or p.Name == "Backpack" then
+	local parent = model.Parent
+	while parent do
+		if parent.Name == "Characters" or parent.Name == "Backpack" then
 			return false
 		end
-		p = p.Parent
+		parent = parent.Parent
 	end
 	return true
 end
@@ -694,7 +929,6 @@ local function ScanFruits()
 			table.insert(fruitCache, model)
 		end
 	end
-	-- Deeper scan (throttled above): catches nested fruit models.
 	for _, model in ipairs(workspace:GetDescendants()) do
 		if IsFruitModel(model) and not table.find(fruitCache, model) then
 			table.insert(fruitCache, model)
@@ -714,15 +948,49 @@ local function ScanChests()
 	return out
 end
 
+local function ScanSeaBeasts()
+	local folder = GetSeaBeastsFolder()
+	local out = {}
+	if folder then
+		for _, model in ipairs(folder:GetChildren()) do
+			if TargetAlive(model) then
+				table.insert(out, model)
+			end
+		end
+	end
+	return out
+end
+
+local function ScanIslands()
+	local out = {}
+	local seen = {}
+	local locationSet = {}
+	for _, locName in ipairs(GetLocationNames()) do
+		locationSet[locName] = true
+	end
+	for _, child in ipairs(workspace:GetChildren()) do
+		if child:IsA("Model") and not seen[child] then
+			local lower = string.lower(child.Name)
+			if locationSet[child.Name] or string.find(lower, "island", 1, true) then
+				if ModelPart(child) then
+					seen[child] = true
+					table.insert(out, child)
+				end
+			end
+		end
+	end
+	return out
+end
+
 local function FirePrompts(model)
 	if not model then
 		return
 	end
-	for _, d in ipairs(model:GetDescendants()) do
-		if d:IsA("ProximityPrompt") and fireproximityprompt then
-			pcall(fireproximityprompt, d)
-		elseif d:IsA("ClickDetector") and fireclickdetector then
-			pcall(fireclickdetector, d)
+	for _, descendant in ipairs(model:GetDescendants()) do
+		if descendant:IsA("ProximityPrompt") and fireproximityprompt then
+			pcall(fireproximityprompt, descendant)
+		elseif descendant:IsA("ClickDetector") and fireclickdetector then
+			pcall(fireclickdetector, descendant)
 		end
 	end
 end
@@ -743,13 +1011,13 @@ local function CollectLoop()
 			if #fruits > 0 then
 				acted = true
 				local hrp = GetRoot()
-				local best, bestDist = fruits[1], math.huge
-				for _, f in ipairs(fruits) do
-					local part = ModelPart(f)
+				local best, bestDist = nil, math.huge
+				for _, fruit in ipairs(fruits) do
+					local part = ModelPart(fruit)
 					if part and hrp then
-						local d = (part.Position - hrp.Position).Magnitude
-						if d < bestDist then
-							best, bestDist = f, d
+						local dist = (part.Position - hrp.Position).Magnitude
+						if dist < bestDist then
+							best, bestDist = fruit, dist
 						end
 					end
 				end
@@ -766,13 +1034,13 @@ local function CollectLoop()
 			if #chests > 0 then
 				acted = true
 				local hrp = GetRoot()
-				local best, bestDist = chests[1], math.huge
-				for _, c in ipairs(chests) do
-					local part = ModelPart(c)
+				local best, bestDist = nil, math.huge
+				for _, chest in ipairs(chests) do
+					local part = ModelPart(chest)
 					if part and hrp then
-						local d = (part.Position - hrp.Position).Magnitude
-						if d < bestDist then
-							best, bestDist = c, d
+						local dist = (part.Position - hrp.Position).Magnitude
+						if dist < bestDist then
+							best, bestDist = chest, dist
 						end
 					end
 				end
@@ -788,8 +1056,9 @@ local function CollectLoop()
 	end
 end
 
---// ESP
-local ESPObjects = {} -- model -> {Highlight, BillboardGui}
+--// [16] ESP --------------------------------------------------------------------
+local ESPObjects = {} -- model -> { Highlight, Billboard, Text }
+
 local function RemoveESP(model)
 	local entry = ESPObjects[model]
 	if entry then
@@ -827,16 +1096,11 @@ local function AddESP(model, label, color)
 		highlight.FillTransparency = 0.5
 		highlight.OutlineTransparency = 0
 		highlight.Parent = model
-		local adorneeOk, adornee = pcall(function()
-			return part
-		end)
 		local billboard = Instance.new("BillboardGui")
 		billboard.Size = UDim2.new(0, 140, 0, 35)
 		billboard.AlwaysOnTop = true
 		billboard.StudsOffset = Vector3.new(0, 3.5, 0)
-		if adorneeOk and adornee then
-			billboard.Adornee = adornee
-		end
+		billboard.Adornee = part
 		billboard.Parent = part
 		local text = Instance.new("TextLabel")
 		text.Size = UDim2.new(1, 0, 1, 0)
@@ -860,7 +1124,8 @@ end
 
 local function ESPLoop()
 	while Alive() do
-		local anyOn = Settings.PlayerESP or Settings.EnemyESP or Settings.FruitESP or Settings.ChestESP
+		local anyOn = Settings.PlayerESP or Settings.EnemyESP or Settings.FruitESP
+			or Settings.ChestESP or Settings.IslandESP or Settings.SeaBeastESP
 		if not anyOn then
 			task.wait(1)
 		else
@@ -880,7 +1145,7 @@ local function ESPLoop()
 				local folder = GetEnemiesFolder()
 				if folder then
 					for _, model in ipairs(folder:GetChildren()) do
-						if EnemyAlive(model) then
+						if TargetAlive(model) then
 							local hum = model:FindFirstChildOfClass("Humanoid")
 							AddESP(model, model.Name .. " [" .. tostring(math.floor(hum.Health)) .. "]", Color3.fromRGB(255, 170, 60))
 							seen[model] = true
@@ -900,6 +1165,18 @@ local function ESPLoop()
 					seen[model] = true
 				end
 			end
+			if Settings.IslandESP then
+				for _, model in ipairs(ScanIslands()) do
+					AddESP(model, model.Name, Color3.fromRGB(90, 160, 255))
+					seen[model] = true
+				end
+			end
+			if Settings.SeaBeastESP then
+				for _, model in ipairs(ScanSeaBeasts()) do
+					AddESP(model, model.Name, Color3.fromRGB(80, 200, 255))
+					seen[model] = true
+				end
+			end
 			for model in pairs(ESPObjects) do
 				if not seen[model] or not model.Parent then
 					RemoveESP(model)
@@ -910,9 +1187,10 @@ local function ESPLoop()
 	end
 end
 
---// Player mods loops
+--// [17] Player mods ------------------------------------------------------------
 local lastWalkSpeed = nil
 local lastJumpPower = nil
+
 local function PlayerModsLoop()
 	while Alive() do
 		local hum = GetHumanoid()
@@ -932,12 +1210,20 @@ local function PlayerModsLoop()
 				hum.JumpPower = 50
 				lastJumpPower = nil
 			end
+			if Settings.NoStun then
+				pcall(function()
+					hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+					hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+					hum:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
+				end)
+			end
 		end
 		task.wait(0.25)
 	end
 end
 
 local flyVel, flyGyro = nil, nil
+
 local function CleanupFly()
 	if flyVel then
 		pcall(function()
@@ -1007,8 +1293,7 @@ local function FlyLoop()
 	end
 end
 
-local noclipConn = nil
-noclipConn = RunService.Stepped:Connect(function()
+local noclipConn = RunService.Stepped:Connect(function()
 	if not Alive() then
 		if noclipConn then
 			pcall(function()
@@ -1030,8 +1315,7 @@ noclipConn = RunService.Stepped:Connect(function()
 	end
 end)
 
-local infJumpConn = nil
-infJumpConn = UserInputService.JumpRequest:Connect(function()
+local infJumpConn = UserInputService.JumpRequest:Connect(function()
 	if not Alive() then
 		if infJumpConn then
 			pcall(function()
@@ -1062,12 +1346,43 @@ pcall(function()
 	end)
 end)
 
+--// [18] Fullbright -------------------------------------------------------------
+local LightingDefaults = {}
+pcall(function()
+	LightingDefaults.FogEnd = Lighting.FogEnd
+	LightingDefaults.FogStart = Lighting.FogStart
+	LightingDefaults.Brightness = Lighting.Brightness
+	LightingDefaults.GlobalShadows = Lighting.GlobalShadows
+	LightingDefaults.ClockTime = Lighting.ClockTime
+end)
+
+local function ApplyFullbright(on)
+	pcall(function()
+		if on then
+			Lighting.FogEnd = 1000000
+			Lighting.FogStart = 0
+			Lighting.Brightness = 2
+			Lighting.GlobalShadows = false
+			Lighting.ClockTime = 12
+		else
+			Lighting.FogEnd = LightingDefaults.FogEnd or 100000
+			Lighting.FogStart = LightingDefaults.FogStart or 0
+			Lighting.Brightness = LightingDefaults.Brightness or 1
+			Lighting.GlobalShadows = LightingDefaults.GlobalShadows
+			Lighting.ClockTime = LightingDefaults.ClockTime or 14
+		end
+	end)
+end
+
+--// [19] Character respawn / stats ----------------------------------------------
 local currentFlyChar = nil
 Player.CharacterAdded:Connect(function(char)
 	if not Alive() then
 		return
 	end
 	currentQuestKey = nil
+	questKillCount = 0
+	questKillKey = nil
 	if char ~= currentFlyChar then
 		CleanupFly()
 		currentFlyChar = char
@@ -1079,7 +1394,6 @@ Player.CharacterAdded:Connect(function(char)
 	end)
 end)
 
---// Auto stats loop
 local function AutoStatsLoop()
 	while Alive() do
 		if Settings.AutoAddPoints then
@@ -1091,35 +1405,7 @@ local function AutoStatsLoop()
 	end
 end
 
---// Teleport locations
-local function GetLocationNames()
-	local wo = workspace:FindFirstChild("_WorldOrigin")
-	local locs = wo and wo:FindFirstChild("Locations")
-	local names = {}
-	if locs then
-		for _, child in ipairs(locs:GetChildren()) do
-			table.insert(names, child.Name)
-		end
-	end
-	table.sort(names)
-	return names
-end
-
-local function GetLocationPos(name)
-	local wo = workspace:FindFirstChild("_WorldOrigin")
-	local locs = wo and wo:FindFirstChild("Locations")
-	local loc = locs and locs:FindFirstChild(name)
-	if not loc then
-		return nil
-	end
-	if loc:IsA("BasePart") then
-		return loc.Position
-	end
-	local part = loc:FindFirstChildWhichIsA("BasePart", true)
-	return part and part.Position or nil
-end
-
---// Misc actions
+--// [20] Server / team / shop / codes -------------------------------------------
 local function JoinTeam(teamName)
 	InvokeCommF("SetTeam", teamName)
 end
@@ -1155,7 +1441,89 @@ local function Rejoin()
 	end)
 end
 
---// Load UI library
+-- Shop catalog: { label, remote, argument }
+local ShopItems = {
+	-- Swords / items (bought through the shop NPC)
+	{ "Cutlass", "BuyItem", "Cutlass" },
+	{ "Katana", "BuyItem", "Katana" },
+	{ "Dual Katana", "BuyItem", "Dual Katana" },
+	{ "Iron Mace", "BuyItem", "Iron Mace" },
+	{ "Dual Flintlock", "BuyItem", "Dual Flintlock" },
+	{ "Flintlock", "BuyItem", "Flintlock" },
+	{ "Musket", "BuyItem", "Musket" },
+	{ "Pipe", "BuyItem", "Pipe" },
+	{ "Cannon", "BuyItem", "Cannon" },
+	{ "Bisento", "BuyItem", "Bisento" },
+	{ "Triple Katana", "BuyItem", "Triple Katana" },
+	{ "Kabucha", "BuyItem", "Kabucha" },
+	{ "Slingshot", "BuyItem", "Slingshot" },
+	{ "Refined Slingshot", "BuyItem", "Refined Slingshot" },
+	{ "Soul Cane", "BuyItem", "Soul Cane" },
+	{ "Bazooka", "BuyItem", "Bazooka" },
+	{ "Dark Dagger", "BuyItem", "Dark Dagger" },
+	{ "Swordsman Hat", "BuyItem", "Swordsman Hat" },
+	{ "Tomoe Ring", "BuyItem", "Tomoe Ring" },
+	{ "Black Cape", "BuyItem", "Black Cape" },
+	{ "Geppo", "BuyItem", "Geppo" },
+	{ "Soru", "BuyItem", "Soru" },
+	-- Fighting styles
+	{ "Black Leg", "BuyBlackLeg" },
+	{ "Death Step", "BuyDeathStep" },
+	{ "Dragon Talon", "BuyDragonTalon" },
+	{ "Electric Claw", "BuyElectricClaw" },
+	{ "Electro", "BuyElectro" },
+	{ "Fishman Karate", "BuyFishmanKarate" },
+	{ "Godhuman", "BuyGodhuman" },
+	{ "Sanguine Art", "BuySanguineArt" },
+	{ "Sharkman Karate", "BuySharkmanKarate" },
+	{ "Superhuman", "BuySuperhuman" },
+	-- Misc
+	{ "Buso Haki", "BuyHaki" },
+}
+local ShopLookup = {}
+for _, entry in ipairs(ShopItems) do
+	ShopLookup[entry[1]] = entry
+end
+
+local function BuyShopItem(label)
+	local entry = ShopLookup[label]
+	if not entry then
+		return false
+	end
+	if entry[2] == "BuyItem" then
+		InvokeCommF("BuyItem", entry[3])
+	else
+		InvokeCommF(entry[2])
+	end
+	return true
+end
+
+local function RedeemAllCodes()
+	local src = HttpGet("Utils/BloxFruits/Codes.json")
+	if not src then
+		return 0
+	end
+	local ok, codes = pcall(function()
+		return HttpService:JSONDecode(src)
+	end)
+	if not ok or type(codes) ~= "table" then
+		return 0
+	end
+	local count = 0
+	for _, code in ipairs(codes) do
+		if type(code) == "string" then
+			local trimmed = string.gsub(code, "^%s*(.-)%s*$", "%1")
+			if trimmed ~= "" then
+				InvokeCommF("Redeem", trimmed)
+				count = count + 1
+				task.wait(0.4)
+			end
+		end
+	end
+	return count
+end
+
+--// [21] UI ---------------------------------------------------------------------
 local Library = LoadLua("Library/main.luau")
 if not Library or not Library.MakeWindow then
 	warn("[Walver Hub] UI Library failed to load. Check your internet / executor HttpGet.")
@@ -1170,7 +1538,7 @@ do
 		local ok, res = pcall(function()
 			return Library:MakeWindow({
 				Title = "Walver Hub",
-				SubTitle = "Blox Fruits",
+				SubTitle = "Blox Fruits  |  v1.1",
 				ScriptFolder = "WalverHub",
 			})
 		end)
@@ -1201,7 +1569,7 @@ pcall(function()
 	Window:NewMinimizer(Enum.KeyCode.RightControl)
 end)
 
---// MAIN TAB
+--// ---- MAIN TAB ----
 local MainTab = Window:MakeTab({ Name = "Main", Icon = "sword" })
 
 MainTab:AddSection("Auto Farm")
@@ -1216,7 +1584,7 @@ MainTab:AddToggle({
 })
 MainTab:AddToggle({
 	Name = "Auto Farm Nearest",
-	Description = "Attacks the closest enemy (no quest)",
+	Description = "Attacks the closest enemy (no quest needed)",
 	Default = Settings.AutoFarmNearest,
 	Flag = "Walver_AutoFarmNearest",
 	Callback = function(v)
@@ -1282,9 +1650,13 @@ MainTab:AddDropdown({
 	MultiSelect = true,
 	Flag = "Walver_SkillKeys",
 	Callback = function(v)
+		local map = {}
 		if type(v) == "table" then
-			Settings.SkillKeys = v
+			for _, key in ipairs(v) do
+				map[key] = true
+			end
 		end
+		Settings.SkillKeys = map
 	end,
 })
 MainTab:AddButton({
@@ -1292,17 +1664,12 @@ MainTab:AddButton({
 	Description = "Instantly moves above the quest/nearest enemy",
 	Callback = function()
 		task.spawn(function()
-			local targetName = nil
-			local q = PickQuestForLevel(GetLevel())
-			if q then
-				targetName = q.Name
-			end
-			local enemy = targetName and FindEnemy(targetName) or FindNearestEnemy()
-			local root = enemy and EnemyRoot(enemy)
+			local target, name = FindTarget()
+			local root = target and (EnemyRoot(target) or ModelPart(target))
 			local hrp = GetRoot()
 			if root and hrp then
 				hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, Settings.FarmHeight, 0))
-				Notify("Walver Hub", "Teleported to " .. enemy.Name, 3)
+				Notify("Walver Hub", "Teleported to " .. tostring(name), 3)
 			else
 				Notify("Walver Hub", "No enemy found right now.", 3)
 			end
@@ -1378,8 +1745,101 @@ MainTab:AddButton({
 
 local infoPara = MainTab:AddParagraph("Status", "Loading...")
 
---// PLAYER TAB
+--// ---- BOSS TAB ----
+local BossTab = Window:MakeTab({ Name = "Boss", Icon = "skull" })
+
+BossTab:AddSection("Boss Farm")
+local bossOptions = { "None" }
+for _, name in ipairs(BossList) do
+	table.insert(bossOptions, name)
+end
+local bossDropdown = BossTab:AddDropdown({
+	Name = "Boss",
+	Description = "Pick a boss, or None to attack any known boss nearby",
+	Options = bossOptions,
+	Default = Settings.BossName,
+	Flag = "Walver_BossName",
+	Callback = function(v)
+		Settings.BossName = v
+	end,
+})
+BossTab:AddToggle({
+	Name = "Auto Boss Farm",
+	Description = "Farms the selected boss (or any boss in the list)",
+	Default = Settings.AutoBoss,
+	Flag = "Walver_AutoBoss",
+	Callback = function(v)
+		Settings.AutoBoss = v
+	end,
+})
+BossTab:AddButton({
+	Name = "Refresh Bosses",
+	Description = "Adds bosses currently in the server to the list",
+	Callback = function()
+		task.spawn(function()
+			local folder = GetEnemiesFolder()
+			local added = 0
+			if folder then
+				for _, model in ipairs(folder:GetChildren()) do
+					if not BossSet[model.Name] and TargetAlive(model) then
+						BossSet[model.Name] = true
+						table.insert(BossList, model.Name)
+						pcall(function()
+							bossDropdown.ADD_DROPDOWN_OPTION(model.Name)
+						end)
+						added = added + 1
+					end
+				end
+			end
+			Notify("Walver Hub", "Boss list refreshed. Added " .. tostring(added) .. ".", 3)
+		end)
+	end,
+})
+
+BossTab:AddSection("Elite / Sea Beast")
+BossTab:AddToggle({
+	Name = "Auto Elite",
+	Description = "Farms elite enemies (name contains 'Elite')",
+	Default = Settings.AutoElite,
+	Flag = "Walver_AutoElite",
+	Callback = function(v)
+		Settings.AutoElite = v
+	end,
+})
+BossTab:AddToggle({
+	Name = "Auto Sea Beast",
+	Description = "Farms the nearest sea beast",
+	Default = Settings.AutoSeaBeast,
+	Flag = "Walver_AutoSeaBeast",
+	Callback = function(v)
+		Settings.AutoSeaBeast = v
+	end,
+})
+
+BossTab:AddSection("Kill Specific Mob")
+BossTab:AddTextBox({
+	Name = "Mob Name",
+	Description = "Exact enemy name (e.g. Bandit, Sea Soldier)",
+	Default = Settings.KillMobName,
+	Placeholder = "Enemy name",
+	Flag = "Walver_KillMobName",
+	Callback = function(v)
+		Settings.KillMobName = v
+	end,
+})
+BossTab:AddToggle({
+	Name = "Auto Kill Mob",
+	Description = "Farms the mob named above",
+	Default = Settings.AutoKillMob,
+	Flag = "Walver_AutoKillMob",
+	Callback = function(v)
+		Settings.AutoKillMob = v
+	end,
+})
+
+--// ---- PLAYER TAB ----
 local PlayerTab = Window:MakeTab({ Name = "Player", Icon = "user" })
+
 PlayerTab:AddSection("Movement")
 PlayerTab:AddToggle({
 	Name = "WalkSpeed",
@@ -1421,7 +1881,7 @@ PlayerTab:AddSlider({
 })
 PlayerTab:AddToggle({
 	Name = "Fly",
-	Description = "WASD + Space/Ctrl on PC. Auto Farm tween works on mobile too",
+	Description = "WASD + Space/Ctrl. Auto Farm tween also works on mobile",
 	Default = Settings.Fly,
 	Flag = "Walver_Fly",
 	Callback = function(v)
@@ -1456,6 +1916,26 @@ PlayerTab:AddToggle({
 		Settings.InfiniteJump = v
 	end,
 })
+
+PlayerTab:AddSection("Other")
+PlayerTab:AddToggle({
+	Name = "No Stun",
+	Description = "Disables ragdoll / knockdown states",
+	Default = Settings.NoStun,
+	Flag = "Walver_NoStun",
+	Callback = function(v)
+		Settings.NoStun = v
+	end,
+})
+PlayerTab:AddToggle({
+	Name = "Anti AFK",
+	Description = "Stops the 20 minute idle kick",
+	Default = Settings.AntiAFK,
+	Flag = "Walver_AntiAFK",
+	Callback = function(v)
+		Settings.AntiAFK = v
+	end,
+})
 PlayerTab:AddButton({
 	Name = "Reset Character",
 	Description = "Respawn (stuck? use this)",
@@ -1467,9 +1947,22 @@ PlayerTab:AddButton({
 	end,
 })
 
---// ESP TAB
+--// ---- ESP TAB ----
 local ESPTab = Window:MakeTab({ Name = "ESP", Icon = "eye" })
+
 ESPTab:AddSection("Visuals")
+ESPTab:AddToggle({
+	Name = "Fullbright",
+	Description = "Brightens the map and removes fog",
+	Default = Settings.Fullbright,
+	Flag = "Walver_Fullbright",
+	Callback = function(v)
+		Settings.Fullbright = v
+		ApplyFullbright(v)
+	end,
+})
+
+ESPTab:AddSection("ESP")
 ESPTab:AddToggle({
 	Name = "Player ESP",
 	Description = "Highlights players and shows bounty",
@@ -1506,6 +1999,24 @@ ESPTab:AddToggle({
 		Settings.ChestESP = v
 	end,
 })
+ESPTab:AddToggle({
+	Name = "Island ESP",
+	Description = "Highlights islands / locations",
+	Default = Settings.IslandESP,
+	Flag = "Walver_IslandESP",
+	Callback = function(v)
+		Settings.IslandESP = v
+	end,
+})
+ESPTab:AddToggle({
+	Name = "Sea Beast ESP",
+	Description = "Highlights sea beasts",
+	Default = Settings.SeaBeastESP,
+	Flag = "Walver_SeaBeastESP",
+	Callback = function(v)
+		Settings.SeaBeastESP = v
+	end,
+})
 ESPTab:AddButton({
 	Name = "Clear All ESP",
 	Callback = function()
@@ -1513,8 +2024,9 @@ ESPTab:AddButton({
 	end,
 })
 
---// FRUIT TAB
+--// ---- FRUIT TAB ----
 local FruitTab = Window:MakeTab({ Name = "Fruit", Icon = "apple" })
+
 FruitTab:AddSection("Collect")
 FruitTab:AddToggle({
 	Name = "Auto Collect Fruit",
@@ -1545,10 +2057,13 @@ FruitTab:AddButton({
 			end
 			local hrp = GetRoot()
 			local best, bestDist = nil, math.huge
-			for _, f in ipairs(fruits) do
-				local part = ModelPart(f)
-				if part and hrp and (part.Position - hrp.Position).Magnitude < bestDist then
-					best, bestDist = f, (part.Position - hrp.Position).Magnitude
+			for _, fruit in ipairs(fruits) do
+				local part = ModelPart(fruit)
+				if part and hrp then
+					local dist = (part.Position - hrp.Position).Magnitude
+					if dist < bestDist then
+						best, bestDist = fruit, dist
+					end
 				end
 			end
 			if best and GoToModel(best) then
@@ -1558,18 +2073,21 @@ FruitTab:AddButton({
 		end)
 	end,
 })
-FruitTab:AddParagraph("Tip", "Turn on Fruit ESP + Auto Collect Fruit, then the hub handles the rest. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
+FruitTab:AddParagraph("Tip", "Enable Fruit ESP + Auto Collect Fruit and the hub handles the rest. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
 
---// TELEPORT TAB
+--// ---- TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "Teleport", Icon = "map" })
+
 local locationNames = GetLocationNames()
 if #locationNames == 0 then
 	locationNames = { "None" }
 end
 local selectedLocation = locationNames[1]
+
 TeleportTab:AddSection("Locations")
 TeleportTab:AddDropdown({
 	Name = "Location",
+	Description = "Islands / key locations in the current sea",
 	Options = locationNames,
 	Default = locationNames[1],
 	Flag = "Walver_Location",
@@ -1604,6 +2122,26 @@ TeleportTab:AddButton({
 		end)
 	end,
 })
+TeleportTab:AddButton({
+	Name = "Teleport To Quest NPC",
+	Description = "Moves you to the NPC for your current level quest",
+	Callback = function()
+		task.spawn(function()
+			local quest = PickQuestForLevel(GetLevel())
+			local npcName = quest and NPCByQuest[quest.Quest]
+			local npc = npcName and FindNPCByName(npcName)
+			local root = npc and EnemyRoot(npc)
+			local hrp = GetRoot()
+			if root and hrp then
+				hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 3, 5))
+				Notify("Walver Hub", "Teleported to " .. tostring(npcName), 3)
+			else
+				Notify("Walver Hub", "Quest NPC not found in this sea.", 3)
+			end
+		end)
+	end,
+})
+
 TeleportTab:AddSection("Team")
 TeleportTab:AddButton({
 	Name = "Join Pirates",
@@ -1620,8 +2158,54 @@ TeleportTab:AddButton({
 	end,
 })
 
---// SETTINGS TAB
+--// ---- SHOP TAB ----
+local ShopTab = Window:MakeTab({ Name = "Shop", Icon = "shoppingcart" })
+
+local shopOptions = {}
+for _, entry in ipairs(ShopItems) do
+	table.insert(shopOptions, entry[1])
+end
+local selectedShopItem = shopOptions[1]
+
+ShopTab:AddSection("Buy")
+ShopTab:AddDropdown({
+	Name = "Item",
+	Description = "Swords, fighting styles and items",
+	Options = shopOptions,
+	Default = selectedShopItem,
+	Flag = "Walver_ShopItem",
+	Callback = function(v)
+		selectedShopItem = v
+	end,
+})
+ShopTab:AddButton({
+	Name = "Buy Selected",
+	Description = "Stand near the correct NPC, then click",
+	Callback = function()
+		if BuyShopItem(selectedShopItem) then
+			Notify("Walver Hub", "Tried to buy: " .. tostring(selectedShopItem), 3)
+		else
+			Notify("Walver Hub", "Select an item first.", 3)
+		end
+	end,
+})
+ShopTab:AddParagraph("Note", "Purchases only work while standing near the matching NPC (sword dealer, fighting style teacher, item shop). The game rejects them otherwise.")
+
+ShopTab:AddSection("Codes")
+ShopTab:AddButton({
+	Name = "Redeem All Codes",
+	Description = "Redeems every code in Utils/BloxFruits/Codes.json",
+	Callback = function()
+		task.spawn(function()
+			local count = RedeemAllCodes()
+			Notify("Walver Hub", "Tried " .. tostring(count) .. " codes. (Expired ones are ignored by the game)", 6)
+		end)
+	end,
+})
+
+--// ---- SETTINGS TAB ----
 local SettingsTab = Window:MakeTab({ Name = "Settings", Icon = "settings" })
+
 SettingsTab:AddSection("Farm")
 SettingsTab:AddSlider({
 	Name = "Tween Speed",
@@ -1645,52 +2229,6 @@ SettingsTab:AddSlider({
 	Flag = "Walver_AttackDelay",
 	Callback = function(v)
 		Settings.AttackDelayTenths = v
-	end,
-})
-SettingsTab:AddToggle({
-	Name = "Anti AFK",
-	Description = "Stops the 20 minute idle kick",
-	Default = Settings.AntiAFK,
-	Flag = "Walver_AntiAFK",
-	Callback = function(v)
-		Settings.AntiAFK = v
-	end,
-})
-
-SettingsTab:AddSection("Codes")
-SettingsTab:AddButton({
-	Name = "Redeem All Codes",
-	Description = "Redeems every code in Utils/BloxFruits/Codes.json",
-	Callback = function()
-		task.spawn(function()
-			local src = HttpGet("Utils/BloxFruits/Codes.json")
-			if not src then
-				Notify("Walver Hub", "Could not download codes list.", 4)
-				return
-			end
-			local ok, codes = pcall(function()
-				return HttpService:JSONDecode(src)
-			end)
-			if not ok or type(codes) ~= "table" then
-				Notify("Walver Hub", "Codes list is invalid.", 4)
-				return
-			end
-			local count = 0
-			for _, code in ipairs(codes) do
-				if type(code) == "string" then
-					local trimmed = string.gsub(code, "^%s*(.-)%s*$", "%1")
-					if trimmed ~= "" then
-						InvokeCommF("Redeem", trimmed)
-						count = count + 1
-						task.wait(0.4)
-					end
-				end
-				if not Alive() then
-					return
-				end
-			end
-			Notify("Walver Hub", "Tried " .. tostring(count) .. " codes. (Expired ones are ignored by the game)", 6)
-		end)
 	end,
 })
 
@@ -1735,11 +2273,14 @@ SettingsTab:AddButton({
 		pcall(function()
 			Window:Destroy()
 		end)
+		pcall(function()
+			Library:Destroy()
+		end)
 	end,
 })
-SettingsTab:AddParagraph("About", "Walver Hub v1.0 - Blox Fruits only. Auto Farm, ESP, Fruits, Teleport, Player mods. RightControl hides/shows the UI. Use at your own risk - exploits can get your account banned.")
+SettingsTab:AddParagraph("About", "Walver Hub v1.1 - Blox Fruits only. Auto Farm, Boss, Elite, Sea Beast, ESP, Fruits, Teleport, Shop, Player mods. RightControl hides/shows the UI. Use at your own risk - exploits can get your account banned.")
 
---// Start background loops
+--// [22] Start ------------------------------------------------------------------
 task.spawn(FarmLoop)
 task.spawn(CollectLoop)
 task.spawn(ESPLoop)
@@ -1750,10 +2291,10 @@ task.spawn(AutoStatsLoop)
 task.spawn(function()
 	while Alive() do
 		local level = GetLevel()
-		local q = PickQuestForLevel(level)
+		local quest = PickQuestForLevel(level)
 		local questText = "None (enable Auto Farm Level)"
-		if q then
-			questText = q.Quest .. " -> " .. q.Name .. " (Lv " .. tostring(q.LevelReq) .. ")"
+		if quest then
+			questText = quest.Quest .. " -> " .. quest.Name .. " (Lv " .. tostring(quest.LevelReq) .. ")"
 		end
 		if infoPara and infoPara.DESCRIPTION_LABEL then
 			pcall(function()
@@ -1767,22 +2308,20 @@ end)
 task.spawn(function()
 	task.wait(2)
 	for _, name in ipairs(GetWeaponOptions()) do
-		if weaponDropdown then
-			pcall(function()
-				weaponDropdown.ADD_DROPDOWN_OPTION(name)
-			end)
-		end
+		pcall(function()
+			weaponDropdown.ADD_DROPDOWN_OPTION(name)
+		end)
 	end
 	if Settings.Weapon == "None" then
-		local opts = GetWeaponOptions()
-		if #opts > 1 then
-			Settings.Weapon = opts[2]
+		local options = GetWeaponOptions()
+		if #options > 1 then
+			Settings.Weapon = options[2]
 		end
 	end
 	EquipSelected()
 end)
 
---// Loader setting: auto-join team (Settings table passed to the loadstring)
+-- Loader setting: auto-join team (Settings table passed to the loadstring)
 if LoaderSettings.JoinTeam == "Pirates" or LoaderSettings.JoinTeam == "Marines" then
 	task.spawn(function()
 		task.wait(3)
@@ -1790,7 +2329,7 @@ if LoaderSettings.JoinTeam == "Pirates" or LoaderSettings.JoinTeam == "Marines" 
 	end)
 end
 
-Notify("Walver Hub", "Loaded! Open the Main tab and enable Auto Farm Level.", 6)
+Notify("Walver Hub", "Loaded! Main tab -> Auto Farm Level.", 6)
 warn("[Walver Hub] Loaded successfully for " .. Player.Name)
 
 return Settings
