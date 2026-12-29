@@ -238,4 +238,10 @@ Then the hub adapts like Redz/Void hub:
 | ☕ Random Breaks (Safety tab, on by default) | Rests 45–150 s every 25–45 minutes of farming. The Info tab shows a countdown to the next break. |
 | 🎨 Theme (Settings tab) | Nebula Violet (default), Abyss Ocean, Ember Gold, or the classic Darker. Your choice is saved. |
 | 📊 This session / 🛡️ Protection (Info tab) | Live kills, quests done, levels and bounty gained, plus which safety features are on. |
+| 🛟 Escape When Low HP (Safety tab, on by default) | When HP falls to the escape percent, all attacks, skills and kill aura stop and you hover high in the sky until HP is back to the resume percent. Your character is not attacked from the ground while it heals. |
+| 💔 Escape at HP % (Safety tab, default 50, 10–90) | The HP percent that starts the escape. |
+| 💚 Resume at HP % (Safety tab, default 90, 50–100) | The HP percent that ends the escape. It is never lower than the escape percent + 10. |
+| 🕊️ Escape Height (Safety tab, default 300, 100–600) | How many studs above the escape point to hover. |
+| 🚢 Travel To Sea (Teleport tab) | Asks the server to move you to another sea. If the server refuses, the hub says so and retries once. Check the level and story requirements listed on the button. |
+| 🩺 Escape status (Info tab, Diagnostics) | Shows whether the escape is active and the HP percent it starts at. |
 

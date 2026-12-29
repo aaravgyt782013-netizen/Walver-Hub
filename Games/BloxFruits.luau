@@ -16,7 +16,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.2"
+local VERSION = "v2.2.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -238,6 +238,11 @@ local Settings = {
 	SafeMode = true,
 	RandomBreaks = true,
 	Theme = "Nebula Violet",
+	-- Low-HP escape (v2.2.1)
+	EscapeLowHP = true,
+	EscapeHPPercent = 50,
+	ResumeHPPercent = 90,
+	EscapeHeight = 300,
 }
 
 --// [6] Game data ---------------------------------------------------------------
@@ -268,6 +273,7 @@ for questName, entries in pairs(QuestsData) do
 				-- name ("Bandit", the Task key). Farm by the mob name.
 				table.insert(QuestList, {
 					Quest = questName,
+					QuestNum = tonumber(string.match(questName, "(%d+)$")) or 1,
 					Name = entry.Name,
 					Mob = mobName or entry.Name,
 					LevelReq = entry.LevelReq,
@@ -633,6 +639,49 @@ local function GetNPCList()
 end
 
 --// [11] Movement: smooth tween -------------------------------------------------
+-- Hover anchor. Movement and combat code call SetAnchor(cf) and the character is
+-- held at that CFrame every frame while the lease is fresh (1 second). Without
+-- this, gravity dropped the character between attack steps and after tweens.
+local Anchor = nil
+local AnchorConn = nil
+
+local function EnsureAnchor()
+	if AnchorConn then
+		return
+	end
+	AnchorConn = RunService.Heartbeat:Connect(function()
+		local a = Anchor
+		if not a then
+			return
+		end
+		if tick() > a.untilAt then
+			Anchor = nil
+			return
+		end
+		local hrp = GetRoot()
+		if hrp then
+			pcall(function()
+				hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+			end)
+			hrp.CFrame = a.cf
+		end
+	end)
+end
+
+local function SetAnchor(cf)
+	EnsureAnchor()
+	Anchor = { cf = cf, untilAt = tick() + 1 }
+	local hrp = GetRoot()
+	if hrp then
+		hrp.CFrame = cf
+	end
+end
+
+-- Low-HP escape state. While Escaping, all combat is paused and the character
+-- hovers high above where the escape began until healed.
+local Escaping = false
+local EscapeOrigin = nil
+
 local function TweenTo(pos, speed, timeout)
 	speed = speed or Settings.TweenSpeed
 	timeout = timeout or 15
@@ -651,6 +700,7 @@ local function TweenTo(pos, speed, timeout)
 		local delta = pos - hrp.Position
 		local dist = delta.Magnitude
 		if dist <= 4 then
+			SetAnchor(CFrame.new(hrp.Position))
 			RunService.Heartbeat:Wait()
 			return true
 		end
@@ -662,7 +712,7 @@ local function TweenTo(pos, speed, timeout)
 			dt = 1 / 60
 		end
 		local step = math.min(dist, speed * dt)
-		hrp.CFrame = CFrame.lookAt(hrp.Position + (delta / dist) * step, pos)
+		SetAnchor(CFrame.lookAt(hrp.Position + (delta / dist) * step, pos))
 	end
 	return false
 end
@@ -730,7 +780,7 @@ local function StartQuest(quest)
 		end
 	end
 	task.wait(0.25)
-	InvokeCommF("StartQuest", quest.Quest, quest.Name)
+	InvokeCommF("StartQuest", quest.Quest, quest.QuestNum or 1)
 	currentQuestKey = key
 	questKillCount = 0
 	questKillKey = key
@@ -983,7 +1033,7 @@ local function SendKey(keyName)
 end
 
 local function UseSkills()
-	if not Settings.UseSkills then
+	if Escaping or not Settings.UseSkills then
 		return
 	end
 	local now = tick()
@@ -1000,6 +1050,9 @@ end
 -- Order: the equipped tool's Activate(); its TAP remote only if Activate errors;
 -- a virtual click only when no weapon is equipped at all.
 local function AttackOnce(targetPos)
+	if Escaping then
+		return false
+	end
 	local tool = GetEquippedTool()
 	if tool then
 		if pcall(function()
@@ -1180,6 +1233,10 @@ end
 -- One pass of farming. Every branch ends in a yield (the FarmLoop also yields),
 -- so nothing here can spin the client.
 local function FarmStep()
+	if Escaping then
+		task.wait(0.25)
+		return
+	end
 	local target, name, kind, quest = FindTarget()
 	if not name then
 		SetStatus("🔎 No target for the selected mode in this sea - searching...")
@@ -1234,7 +1291,7 @@ local function FarmStep()
 	local fightStart = tick()
 	local engaged = 0
 
-	while Alive() and ModeActive(kind) do
+	while Alive() and ModeActive(kind) and not Escaping do
 		if not enemy.Parent or not TargetAlive(enemy) then
 			break
 		end
@@ -1256,7 +1313,7 @@ local function FarmStep()
 		if Settings.HumanizeAttacks then
 			hoverOffset = hoverOffset + Vector3.new(math.random(-2, 2), math.random(-1, 1), math.random(-2, 2))
 		end
-		myHrp.CFrame = CFrame.lookAt(eRoot.Position + hoverOffset, eRoot.Position)
+		SetAnchor(CFrame.lookAt(eRoot.Position + hoverOffset, eRoot.Position))
 		local killText = ""
 		if quest and quest.TaskCount and quest.TaskCount > 0 then
 			killText = " (kill " .. tostring(math.min(questKillCount + 1, quest.TaskCount)) .. "/" .. tostring(quest.TaskCount) .. ")"
@@ -1312,7 +1369,7 @@ end
 --// [16] Kill Aura loop ---------------------------------------------------------
 local function KillAuraLoop()
 	while Alive() do
-		if Settings.KillAura and not OnBreak then
+		if Settings.KillAura and not OnBreak and not Escaping then
 			local ok = pcall(function()
 				local hrp = GetRoot()
 				local folder = GetEnemiesFolder()
@@ -1326,7 +1383,9 @@ local function KillAuraLoop()
 						if root and (root.Position - hrp.Position).Magnitude <= Settings.KillAuraRange then
 							index = index + 1
 							local angle = (index * 2.4) % (math.pi * 2)
-							root.CFrame = CFrame.new(hrp.Position + Vector3.new(math.cos(angle) * 6, (index % 3) * 3, math.sin(angle) * 6))
+							-- Pull horizontally only. Copying our Y onto the enemy made the hover
+							-- feedback loop climb every frame (player lifts enemy, enemy lifts player).
+							root.CFrame = CFrame.new(hrp.Position.X + math.cos(angle) * 6, root.Position.Y, hrp.Position.Z + math.sin(angle) * 6)
 						end
 					end
 				end
@@ -1352,7 +1411,7 @@ end
 --// [17] Player hunter (bounty farm) loop ---------------------------------------
 local function PlayerHunterLoop()
 	while Alive() do
-		if Settings.AutoFarmPlayers and not OnBreak then
+		if Settings.AutoFarmPlayers and not OnBreak and not Escaping then
 			local ok = pcall(function()
 				local target = FindNearestPlayerCharacter()
 				if not target then
@@ -1369,7 +1428,7 @@ local function PlayerHunterLoop()
 					lastEquipTry = tick()
 					EquipSelected()
 				end
-				myHrp.CFrame = CFrame.lookAt(eRoot.Position + Vector3.new(0, Settings.PlayerHeight, 0), eRoot.Position)
+				SetAnchor(CFrame.lookAt(eRoot.Position + Vector3.new(0, Settings.PlayerHeight, 0), eRoot.Position))
 				if Settings.AutoClick then
 					AttackOnce(eRoot.Position)
 				end
@@ -2189,9 +2248,11 @@ do
 		saved = Library.Flags["Walver_Theme"]
 	end)
 	local wanted = type(saved) == "string" and saved or Settings.Theme
-	if not pcall(function()
+	local themeOk, themeErr = pcall(function()
 		Library:SetTheme(wanted)
-	end) then
+	end)
+	if not themeOk then
+		RecordError("Theme", themeErr)
 		pcall(function()
 			Library:SetTheme("Nebula Violet")
 		end)
@@ -2308,13 +2369,51 @@ local function FPSWatchLoop()
 end
 
 -- Sea travel (remotes mined from the game: TravelMain / TravelDressrosa / TravelZou)
+-- Sea travel. The server answers the Travel remote and then moves the player to
+-- the other sea's place, which restarts the script there (the loader re-queues
+-- it). If the place does not change, the server refused, so we say why and retry.
+local TravelBusy = false
 local function TravelToSea(sea)
+	if TravelBusy then
+		Notify("Walver Hub", "A sea travel is already in progress", 3)
+		return
+	end
 	if sea == CurrentSea then
 		Notify("Walver Hub", "You are already in " .. SeaNames[sea], 3)
 		return
 	end
-	Notify("Walver Hub", "Traveling to " .. SeaNames[sea] .. "...", 4)
-	InvokeCommF("Travel" .. SeaRemoteSuffix[sea])
+	local suffix = SeaRemoteSuffix[sea]
+	if not suffix then
+		return
+	end
+	if not CommF_ then
+		Notify("Walver Hub", "Travel remote not found. Rejoin and try again.", 6)
+		RecordError("Travel", "CommF_ missing")
+		return
+	end
+	TravelBusy = true
+	task.spawn(function()
+		local startPlace = game.PlaceId
+		for attempt = 1, 2 do
+			Notify("Walver Hub", "Traveling to " .. SeaNames[sea] .. " (attempt " .. attempt .. ")...", 4)
+			SetStatus("🚢 Traveling to " .. SeaNames[sea] .. "...")
+			local result = InvokeCommF("Travel" .. suffix)
+			local waited = 0
+			while waited < 8 and game.PlaceId == startPlace do
+				task.wait(1)
+				waited = waited + 1
+			end
+			if game.PlaceId ~= startPlace then
+				Notify("Walver Hub", "Arrived. If the hub does not reload, execute it again.", 6)
+				break
+			end
+			RecordError("Travel", "server did not change sea (result: " .. tostring(result) .. ")")
+			if attempt == 2 then
+				Notify("Walver Hub", "Travel refused. Check the level and story requirements for " .. SeaNames[sea] .. ".", 8)
+			end
+		end
+		TravelBusy = false
+	end)
 end
 
 --// ---- ⭐ INFO TAB (top) ----
@@ -2369,13 +2468,14 @@ local function BuildDiagReport()
 	add("Character: " .. (char and "found" or "missing") .. " | Health " .. (hum and tostring(math.floor(hum.Health)) or "n/a"))
 	local tool = GetEquippedTool()
 	add("Weapon: " .. (tool and tool.Name or "none equipped"))
+	add("Low-HP escape: " .. (Escaping and "ACTIVE (healing, combat paused)" or ("ready at " .. tostring(Settings.EscapeHPPercent) .. "% HP")))
 	local running = 0
 	for _, on in pairs(Diag.Running) do
 		if on then
 			running = running + 1
 		end
 	end
-	add("Loops running: " .. tostring(running) .. "/13")
+	add("Loops running: " .. tostring(running) .. "/14")
 	add("Status: " .. tostring(HubStatus))
 	if #Diag.Errors == 0 then
 		add("Recent errors: none")
@@ -3436,6 +3536,57 @@ SafetyTab:AddToggle({
 })
 Bind("RandomBreaks", "Walver_RandomBreaks")
 
+SafetyTab:AddSection("🛟 Low-HP Escape")
+SafetyTab:AddToggle({
+	Name = "🛟 Escape When Low HP",
+	Description = "Below the threshold, all attacks stop and you hover high in the sky until healed, so you stop getting killed",
+	Default = Settings.EscapeLowHP,
+	Flag = "Walver_EscapeLowHP",
+	Callback = function(v)
+		Settings.EscapeLowHP = v
+	end,
+})
+Bind("EscapeLowHP", "Walver_EscapeLowHP")
+SafetyTab:AddSlider({
+	Name = "💔 Escape at HP %",
+	Description = "Escape when HP falls to this percent of max HP",
+	Min = 10,
+	Max = 90,
+	Increment = 5,
+	Default = Settings.EscapeHPPercent,
+	Flag = "Walver_EscapeHPPercent",
+	Callback = function(v)
+		Settings.EscapeHPPercent = v
+	end,
+})
+Bind("EscapeHPPercent", "Walver_EscapeHPPercent")
+SafetyTab:AddSlider({
+	Name = "💚 Resume at HP %",
+	Description = "Resume farming once HP is back to this percent (never below the escape value + 10)",
+	Min = 50,
+	Max = 100,
+	Increment = 5,
+	Default = Settings.ResumeHPPercent,
+	Flag = "Walver_ResumeHPPercent",
+	Callback = function(v)
+		Settings.ResumeHPPercent = v
+	end,
+})
+Bind("ResumeHPPercent", "Walver_ResumeHPPercent")
+SafetyTab:AddSlider({
+	Name = "🕊️ Escape Height",
+	Description = "How many studs above the escape point you hover",
+	Min = 100,
+	Max = 600,
+	Increment = 25,
+	Default = Settings.EscapeHeight,
+	Flag = "Walver_EscapeHeight",
+	Callback = function(v)
+		Settings.EscapeHeight = v
+	end,
+})
+Bind("EscapeHeight", "Walver_EscapeHeight")
+
 SafetyTab:AddSection("⏱️ Session Safety")
 SafetyTab:AddToggle({
 	Name = "🔄 Auto Rejoin Every X Hours",
@@ -3726,6 +3877,41 @@ task.spawn(function()
 	end)
 end)
 
+--// [31b] Low-HP escape -----------------------------------------------------------
+-- Below the threshold: stop all combat and hover high in the sky until healed.
+local function HealthGuardLoop()
+	while Alive() do
+		local char = GetCharacter()
+		local hum = GetHumanoid(char)
+		local hrp = GetRoot(char)
+		if Settings.EscapeLowHP and hum and hrp and hum.Health > 0 then
+			local maxHp = hum.MaxHealth or 100
+			local pct = (hum.Health / maxHp) * 100
+			local resumeAt = math.max(Settings.ResumeHPPercent, Settings.EscapeHPPercent + 10)
+			if not Escaping and pct <= Settings.EscapeHPPercent then
+				Escaping = true
+				EscapeOrigin = hrp.Position
+				Notify("Walver Hub", "Low HP: lifting you to safety until healed.", 5)
+			end
+			if Escaping then
+				if pct >= resumeAt or not EscapeOrigin then
+					Escaping = false
+					EscapeOrigin = nil
+					Notify("Walver Hub", "Healed: resuming.", 4)
+				else
+					SetStatus("🛟 Escaping: " .. tostring(math.floor(pct)) .. "% HP, resume at " .. tostring(resumeAt) .. "%")
+					SetAnchor(CFrame.new(EscapeOrigin + Vector3.new(0, Settings.EscapeHeight, 0)))
+				end
+			end
+		elseif Escaping then
+			-- Turned off, or the character died: release the escape.
+			Escaping = false
+			EscapeOrigin = nil
+		end
+		task.wait(0.1)
+	end
+end
+
 --// [32] Start ------------------------------------------------------------------
 -- Supervisor: a loop that throws restarts after a growing pause, so one bad
 -- frame can't silently kill a feature, and a failing loop never spins.
@@ -3760,6 +3946,7 @@ task.spawn(Supervise, "Auto stats", AutoStatsLoop)
 task.spawn(Supervise, "Staff watch", StaffWatchLoop)
 task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)
+task.spawn(Supervise, "Low-HP escape", HealthGuardLoop)
 
 -- Live Info tab updater (status / profile / server) — Void-hub style.
 local lastDiagAt = 0
