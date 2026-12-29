@@ -86,9 +86,12 @@ do
 		return Url
 	end
 
+	-- A timestamp query defeats CDN caches, so each execute gets the newest files.
 	local function RawGet(Url)
+		local separator = Url:find("?", 1, true) and "&" or "?"
+		local busted = Url .. separator .. "t=" .. tostring(math.floor(tick() * 1000))
 		local success, response = pcall(function()
-			return game:HttpGet(Url)
+			return game:HttpGet(busted)
 		end)
 		return success, response
 	end
