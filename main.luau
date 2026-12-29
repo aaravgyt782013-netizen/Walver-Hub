@@ -52,7 +52,7 @@ do
 			SettingsCode = "unpack(game:GetService('HttpService'):JSONDecode('" .. EncodedSettings .. "'))"
 		end
 
-		local SourceCode = ("loadstring(game:HttpGet('%sapi/lua?file=main.luau'))(%s)"):format(urls.Site, SettingsCode)
+		local SourceCode = ("loadstring(game:HttpGet('%s'))(%s)"):format(urls.Site .. "main.luau", SettingsCode)
 
 		pcall(queueteleport, SourceCode)
 	end
