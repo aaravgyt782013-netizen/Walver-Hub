@@ -16,7 +16,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.2.2"
+local VERSION = "v2.2.3"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -173,6 +173,11 @@ local Settings = {
 	BossName = "None",
 	AutoElite = false,
 	AutoSeaBeast = false,
+	SeaBeastFilter = "",
+	SeaBeastHeight = 40,
+	SeaBeastFightLimit = 240,
+	AutoSeaEvent = false,
+	SeaEventNames = "Shark, Piranha, Terror Shark, Fish Crew, Ghost Ship",
 	AutoKillMob = false,
 	KillMobName = "",
 	AutoClick = true,
@@ -883,9 +888,6 @@ local function GetEnemiesFolder()
 	return workspace:FindFirstChild("Enemies")
 end
 
-local function GetSeaBeastsFolder()
-	return workspace:FindFirstChild("SeaBeasts")
-end
 
 local function FindEnemy(name)
 	local folder = GetEnemiesFolder()
@@ -1010,18 +1012,51 @@ local function FindNearestElite()
 	return scan(workspace:FindFirstChild("Elite"))
 end
 
-local function FindNearestSeaBeast()
+-- Name helpers live in one table: Lua allows only 200 top-level locals per chunk.
+local SeaNameTools = {}
+
+function SeaNameTools.Folder()
+	return workspace:FindFirstChild("SeaBeasts")
+end
+
+-- Comma list -> lowercase array. Empty list means "match anything".
+function SeaNameTools.Parse(text)
+	local out = {}
+	for item in string.gmatch(tostring(text or ""), "[^,]+") do
+		local trimmed = string.lower(string.match(item, "^%s*(.-)%s*$") or "")
+		if trimmed ~= "" then
+			table.insert(out, trimmed)
+		end
+	end
+	return out
+end
+
+function SeaNameTools.Matches(name, list)
+	if #list == 0 then
+		return true
+	end
+	local lower = string.lower(tostring(name))
+	for _, wanted in ipairs(list) do
+		if string.find(lower, wanted, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+function SeaNameTools.NearestBeast()
 	local hrp = GetRoot()
 	if not hrp then
 		return nil
 	end
+	local filter = SeaNameTools.Parse(Settings.SeaBeastFilter)
 	local function scan(container)
 		if not container then
 			return nil
 		end
 		local best, bestDist = nil, math.huge
 		for _, model in ipairs(container:GetChildren()) do
-			if Usable(model) then
+			if Usable(model) and SeaNameTools.Matches(model.Name, filter) then
 				local root = ModelPart(model)
 				if root then
 					local dist = (root.Position - hrp.Position).Magnitude
@@ -1033,12 +1068,42 @@ local function FindNearestSeaBeast()
 		end
 		return best
 	end
-	local best = scan(GetSeaBeastsFolder())
+	local best = scan(SeaNameTools.Folder())
 	if best then
 		return best
 	end
 	-- Fallback: sea beasts sometimes sit directly in workspace.
 	best = scan(workspace:FindFirstChild("SeaBeast"))
+	return best
+end
+
+-- Sea events (ships, sharks, sea crews): nearest usable model whose name matches
+-- Settings.SeaEventNames, searched in the sea beast folder and the enemies folder.
+function SeaNameTools.NearestEvent()
+	local hrp = GetRoot()
+	if not hrp then
+		return nil
+	end
+	local names = SeaNameTools.Parse(Settings.SeaEventNames)
+	if #names == 0 then
+		return nil
+	end
+	local best, bestDist = nil, math.huge
+	for _, container in ipairs({ SeaNameTools.Folder(), GetEnemiesFolder() }) do
+		if container then
+			for _, model in ipairs(container:GetChildren()) do
+				if Usable(model) and SeaNameTools.Matches(model.Name, names) then
+					local root = ModelPart(model)
+					if root then
+						local dist = (root.Position - hrp.Position).Magnitude
+						if dist < bestDist then
+							best, bestDist = model, dist
+						end
+					end
+				end
+			end
+		end
+	end
 	return best
 end
 
@@ -1200,6 +1265,8 @@ local function ModeActive(kind)
 		return Settings.CakeProgress
 	elseif kind == "seabeast" then
 		return Settings.AutoSeaBeast
+	elseif kind == "seaevent" then
+		return Settings.AutoSeaEvent
 	elseif kind == "quest" then
 		return Settings.AutoFarmLevel
 	elseif kind == "nearest" then
@@ -1258,9 +1325,16 @@ local function FindTarget()
 	end
 	-- 4) Sea beast
 	if Settings.AutoSeaBeast then
-		local enemy = FindNearestSeaBeast()
+		local enemy = SeaNameTools.NearestBeast()
 		if enemy then
 			return enemy, enemy.Name, "seabeast"
+		end
+	end
+	-- 4b) Sea event (ships, sharks, sea crews)
+	if Settings.AutoSeaEvent then
+		local enemy = SeaNameTools.NearestEvent()
+		if enemy then
+			return enemy, enemy.Name, "seaevent"
 		end
 	end
 	-- 5) Quest
@@ -1295,7 +1369,7 @@ local OnBreak = false
 
 local function AnyFarmActive()
 	return ModeActive("kill") or ModeActive("boss") or ModeActive("elite") or ModeActive("cake")
-		or ModeActive("seabeast") or ModeActive("quest") or ModeActive("nearest")
+		or ModeActive("seabeast") or ModeActive("seaevent") or ModeActive("quest") or ModeActive("nearest")
 end
 
 local function MaybeHumanBreak()
@@ -1372,13 +1446,14 @@ local function FarmStep()
 		return
 	end
 
-	if (enemyRoot.Position - hrp.Position).Magnitude > Settings.FarmHeight + 8 then
-		SetStatus("✈️ Flying to target: " .. name)
-		TweenTo(enemyRoot.Position + Vector3.new(0, Settings.FarmHeight, 0), Settings.TweenSpeed, 10)
-	end
+	local seaKind = kind == "seabeast" or kind == "seaevent"
+	local height = seaKind and Settings.SeaBeastHeight or Settings.FarmHeight
+	local limit = seaKind and Settings.SeaBeastFightLimit or (kind == "boss" and 240 or 90)
 
-	local height = kind == "seabeast" and math.max(Settings.FarmHeight, 25) or Settings.FarmHeight
-	local limit = (kind == "boss" or kind == "seabeast") and 240 or 90
+	if (enemyRoot.Position - hrp.Position).Magnitude > height + 8 then
+		SetStatus("✈️ Flying to target: " .. name)
+		TweenTo(enemyRoot.Position + Vector3.new(0, height, 0), Settings.TweenSpeed, 10)
+	end
 	local fightStart = tick()
 	local engaged = 0
 
@@ -1581,7 +1656,7 @@ local function ScanChests()
 end
 
 local function ScanSeaBeasts()
-	local folder = GetSeaBeastsFolder()
+	local folder = SeaNameTools.Folder()
 	local out = {}
 	if folder then
 		for _, model in ipairs(folder:GetChildren()) do
@@ -2990,6 +3065,64 @@ BossTab:AddToggle({
 	end,
 })
 Bind("AutoSeaBeast", "Walver_AutoSeaBeast")
+BossTab:AddTextBox({
+	Name = "🐙 Sea Beast Filter",
+	Description = "Comma-separated name parts (e.g. Leviathan). Empty = any sea beast",
+	Default = Settings.SeaBeastFilter,
+	Placeholder = "Leviathan, Sea Beast",
+	Flag = "Walver_SeaBeastFilter",
+	Callback = function(v)
+		Settings.SeaBeastFilter = v
+	end,
+})
+Bind("SeaBeastFilter", "Walver_SeaBeastFilter")
+BossTab:AddSlider({
+	Name = "🐙 Sea Beast Hover Height",
+	Description = "Studs above the sea beast while you attack",
+	Min = 10,
+	Max = 150,
+	Increment = 5,
+	Default = Settings.SeaBeastHeight,
+	Flag = "Walver_SeaBeastHeight",
+	Callback = function(v)
+		Settings.SeaBeastHeight = v
+	end,
+})
+Bind("SeaBeastHeight", "Walver_SeaBeastHeight")
+BossTab:AddSlider({
+	Name = "⏱️ Sea Beast Max Fight (s)",
+	Description = "Skip a sea beast that takes longer than this",
+	Min = 60,
+	Max = 600,
+	Increment = 30,
+	Default = Settings.SeaBeastFightLimit,
+	Flag = "Walver_SeaBeastFightLimit",
+	Callback = function(v)
+		Settings.SeaBeastFightLimit = v
+	end,
+})
+Bind("SeaBeastFightLimit", "Walver_SeaBeastFightLimit")
+BossTab:AddToggle({
+	Name = "⛵ Auto Sea Event",
+	Description = "Farms sea event enemies (names below). Names are a best guess - check them in game",
+	Default = Settings.AutoSeaEvent,
+	Flag = "Walver_AutoSeaEvent",
+	Callback = function(v)
+		Settings.AutoSeaEvent = v
+	end,
+})
+Bind("AutoSeaEvent", "Walver_AutoSeaEvent")
+BossTab:AddTextBox({
+	Name = "⛵ Sea Event Names",
+	Description = "Comma-separated name parts to farm during sea events",
+	Default = Settings.SeaEventNames,
+	Placeholder = "Shark, Piranha, Ghost Ship",
+	Flag = "Walver_SeaEventNames",
+	Callback = function(v)
+		Settings.SeaEventNames = v
+	end,
+})
+Bind("SeaEventNames", "Walver_SeaEventNames")
 
 BossTab:AddSection("🧟 Kill Specific Mob")
 BossTab:AddTextBox({
