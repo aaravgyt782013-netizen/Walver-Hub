@@ -31,6 +31,15 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.2.1
+
+- **🕊️ Hover that does not fall.** A per-frame anchor holds the character at the farm height while it moves, tweens and attacks. Gravity no longer drops it between attack steps.
+- **🛟 Low-HP escape.** Below the configurable HP percent (default 50), the hub stops all attacks and lifts you to the sky until you heal to the resume percent (default 90). Escape percent, resume percent and height are all sliders in the Safety tab.
+- **⚔️ Auto Farm quest start fixed.** `StartQuest` now receives the quest line and its number (for example `BanditQuest1`, `1`), which is the format the game expects.
+- **🚢 Sea travel reports results.** The hub checks whether the server moved you, retries once, and tells you why it was refused.
+- **🎨 Theme switching repaints the whole window.** Choosing a palette now recolors the elements that were already on screen.
+- **🧲 Kill aura no longer lifts you.** Enemies are pulled sideways, so the hover feedback loop that climbed the character is gone.
+
 ## What's new in v2.2
 
 - **🔧 Frozen toggles fixed.** The cause was farm loops that could run without yielding, which freezes the client with no error. Every loop now yields on every pass, each loop runs under a supervisor that restarts it after a backoff if it throws, and every server call is time-boxed (6 s), so one stuck remote can't hang the hub.

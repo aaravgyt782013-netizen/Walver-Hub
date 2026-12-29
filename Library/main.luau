@@ -413,6 +413,15 @@ end
 end
 end
 
+function v:resetUpdate()
+self.UPDATED_OBJECTS=false
+for _,child in pairs(self.Descendants) do
+if type(child)=="table" and child.resetUpdate then
+child:resetUpdate()
+end
+end
+end
+
 function v:destroy()
 local C=self.Parent and table.find(self.Parent.Descendants)
 
@@ -3809,6 +3818,7 @@ assert(ac,`"Library.SetTheme". theme not found: {ab}`)
 self.CurrentTheme=ac
 self.WindowSettings.SelectedTheme=ac.Name
 
+C:resetUpdate()
 C:update()
 end
 
