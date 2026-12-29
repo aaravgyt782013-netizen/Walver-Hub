@@ -27,8 +27,10 @@ module.exports = async (req, res) => {
 			return;
 		}
 
-		const upstream = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/" + path;
-		const response = await fetch(upstream, { headers: { "Cache-Control": "no-cache" } });
+		// The timestamp query makes GitHub's CDN fetch the current file instead of
+		// a copy it cached earlier, so a merge is live on the very next execute.
+		const upstream = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/" + path + "?t=" + Date.now();
+		const response = await fetch(upstream, { headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" } });
 
 		if (!response.ok) {
 			res.statusCode = 502;
@@ -41,7 +43,9 @@ module.exports = async (req, res) => {
 		res.statusCode = 200;
 		res.setHeader("Content-Type", "text/plain; charset=utf-8");
 		res.setHeader("Access-Control-Allow-Origin", "*");
-		res.setHeader("Cache-Control", "public, max-age=15, s-maxage=60");
+		// No CDN or browser caching: every execute gets the newest version.
+		res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+		res.setHeader("Pragma", "no-cache");
 		res.end(body);
 	} catch (error) {
 		res.statusCode = 502;
