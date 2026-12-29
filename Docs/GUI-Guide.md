@@ -1,0 +1,196 @@
+# Walver Hub — GUI Guide: what happens when you tick each thing
+
+This is the exact flow the script runs for every option. All loops watch a **session switch** — "Destroy UI" flips it off and *everything* stops cleanly.
+
+---
+
+## ▶️ What happens the moment you press Execute
+
+1. Loader blocks double-execution within 5 seconds (debounce).
+2. Queues itself to auto-re-run after teleports (server hop / rejoin keep the hub).
+3. Downloads the latest script **through the website** (GitHub fallback) — this is why updates are automatic.
+4. Bumps a session counter → any old copy of the hub stops its loops.
+5. Loads quest data + NPC list for the current sea.
+6. Builds the Settings table, starts **9 background loops** (they all sleep until you tick something).
+7. Loads the UI library, opens the window, restores your **saved config from last time**.
+8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.0!".
+
+---
+
+## ⭐ Info tab (first tab)
+
+| Element | What it does |
+|---|---|
+| Status box | A live updater runs **every 1 second** and writes exactly what the hub is doing right now: "📜 Accepting quest…", "✈️ Flying to spawn: Bandit", "⚔️ Farming: Sea Soldier (kill 3/8)", "💥 Kill Aura: 5 enemies", "🍒 Collecting fruit: Bomb", "🌙 Idle…" |
+| Player Profile | Refreshes every 1s: name, ⭐ Level, 💰 Bounty/Honor, 💎 Fragments, 🧬 Race |
+| Server Info | Refreshes every 1s: 🖥️ FPS (real counter), 📶 Ping, 👥 Players/Max, ⏱️ Session uptime, executor name, 🆔 Job ID |
+| Copy Loadstring / Job ID / Discord | Copies text to your clipboard |
+
+---
+
+## ⚔️ Main tab
+
+### ☑️ Auto Farm Level — *the main farming toggle*
+Every time the farm loop ticks (while this is on):
+1. Reads your **Level** and picks the highest quest your level allows (from the game's quest table, checked against the NPC list for your current sea).
+2. If that quest isn't accepted yet: fires `AbandonQuest`, **tweens (flies) to the quest giver NPC**, fires `StartQuest`.
+3. Finds a live enemy matching the quest name in `workspace.Enemies`.
+   - If none alive: flies to that enemy's **spawn point** (`_WorldOrigin/EnemySpawns`) and waits for respawn.
+4. **Hovers above the enemy** at Farm Height (default 15 studs), always facing it.
+5. Attacks every Attack-Delay tick (see Auto Click below), presses skills if Use Skills is on.
+6. When the enemy dies, the **kill counter increases** — shown live in the Info tab as (kill 3/8).
+7. When the quest's required kills are reached → re-accepts the quest and keeps going. When you level up, it switches to the next quest automatically.
+
+### ☑️ Auto Farm Nearest
+Same machine, but skips quests: targets **the closest alive enemy** to you and farms it.
+
+### ☑️ Auto Click
+Used by farm / kill aura / bounty hunter. Each attack:
+1. Fires the equipped tool's own `RemoteEvent:FireServer("TAP", position)` — the game's real attack packet.
+2. Plus a synthetic mouse click (`mouse1click`, or `VirtualInputManager` on mobile) so M1-based weapons work.
+3. Repeats every **Attack Delay** (Settings tab, default 0.2s).
+
+### ☑️ Bring Mobs (+ Bring Distance slider)
+Every farm tick: other **same-named enemies** within Bring Distance studs are teleported into a small ring around your current target — so the quest finishes in one spot.
+
+### 🛫 Farm Height slider
+How many studs above the enemy you hover (0–100). Higher = safer from melee hits.
+
+### 🎯 Teleport To Target Enemy (button)
+One-shot: finds what Auto Farm would target right now and instantly CFrames you above it.
+
+### ⚔️ Select Tool dropdown + 🔄 Refresh Weapons
+- The hub auto-equips the chosen tool every 2s while farming; if "None", it equips the first tool in your backpack.
+- Refresh re-scans backpack + character and rebuilds the list.
+
+### 🧠 Auto Stats
+- **Stat dropdown + Points Per Click slider + ☑️ Auto Add Points** → every 3 seconds fires `AddPoint(StatType, Points)` until you're out of points.
+- ⚡ Add Points Now → fires it once.
+
+---
+
+## 💥 Combat tab
+
+### ☑️ Kill Aura (+ Range slider)
+Every Attack-Delay tick while on:
+1. Scans `workspace.Enemies` for anything alive within **Kill Aura Range** studs (default 40).
+2. Drags them into a ring around you (this is the "magnet").
+3. Equips your weapon, attacks (TAP + click) and uses skills.
+4. Info tab shows "💥 Kill Aura: N enemies".
+
+### ☑️ Auto Farm Players (Bounty Hunter)
+Every tick: finds the **nearest alive player**, hovers **Hunter Height** above their head, attacks + skills. Kills give bounty/honor.
+
+### ☑️ Use Skills + 🎮 Skill Keys picker
+While farming/aura/hunting: presses each ticked key (Z/X/C/V/F) via `VirtualInputManager`, each key on a **5-second cooldown** so it mimics real skill spam.
+
+### ☑️ Auto Buso Haki
+Every 2s: if your character doesn't have Buso active, fires the `Buso` remote to turn it on. (Needs Buso unlocked in-game.)
+
+---
+
+## 💀 Boss tab
+
+### 💀 Boss dropdown + ☑️ Auto Boss Farm
+1. If a specific boss is selected → hunts that boss; if **"None"** → attacks the nearest boss from the known list.
+2. Boss alive → farm it (same hover + attack machine).
+3. Boss dead → tween to its spawn point and wait for the respawn.
+4. 🔄 Refresh Bosses → scans the server for any boss-model names not in the list and adds them to the dropdown.
+
+### ☑️ Auto Elite Hunter
+Targets the nearest enemy whose name contains **"Elite"** (Elite Pirate, Elite Skeleton…) and farms it.
+
+### ☑️ Auto Sea Beast
+Finds the nearest model in `workspace.SeaBeasts` and farms it — automatically hovers a bit higher (min 25 studs) for the big ones.
+
+### 🧟 Mob Name textbox + ☑️ Auto Kill Mob
+Type an **exact enemy name** (e.g. `Bandit`, `Sea Soldier`). The hub farms that mob everywhere: alive → kill it; none alive → teleport to its spawn point and wait.
+
+---
+
+## 🏃 Player tab
+
+| When ticked | Steps the script runs |
+|---|---|
+| ☑️ WalkSpeed | Every 0.25s sets `Humanoid.WalkSpeed` = slider value. Untick → resets to the game default 16. |
+| ☑️ JumpPower | Every 0.25s forces `UseJumpPower=true`, `JumpPower` = slider value. Untick → resets to 50. |
+| ☑️ Fly | Creates BodyVelocity + BodyGyro on your root part. **WASD** = move relative to camera, **Space** = up, **Ctrl** = down, speed = slider. Untick → both removed instantly. |
+| ☑️ Noclip | Every physics step sets all your character parts `CanCollide=false` — walk through walls. |
+| ☑️ Infinite Jump | On every jump request mid-air: re-triggers the Jumping state — unlimited jumps. |
+| ☑️ No Stun | Disables Ragdoll / FallingDown / GettingUp humanoid states — no knockback stuns. |
+| ☑️ Anti AFK | (On by default) When Roblox fires the idle signal, simulates a right-click via VirtualUser — blocks the 20-minute kick. |
+| 💀 Reset Character | Sets Health = 0 (unstuck button). |
+
+---
+
+## 👁️ ESP tab
+
+One shared loop refreshes every **2 seconds** while any ESP is on. Each target gets a colored glow (Highlight) + a floating name tag (Billboard):
+
+| When ticked | Highlights | Color / label |
+|---|---|---|
+| ☑️ Player ESP | Other players | 🔴 name + their bounty |
+| ☑️ Enemy ESP | All enemies | 🟠 name + [HP] |
+| ☑️ Fruit ESP | Devil fruits on the ground | 🟢 fruit name |
+| ☑️ Chest ESP | Chests | 🟡 "Chest" |
+| ☑️ Island ESP | Islands/locations | 🔵 island name |
+| ☑️ Sea Beast ESP | Sea beasts | 🩵 beast name |
+| ☑️ NPC ESP | Quest givers / NPCs | 🟣 NPC name |
+
+Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everything instantly. Turning ESP off also stops the loop from scanning (zero lag).
+
+🔆 **Fullbright** (same tab): removes fog, max brightness, forces noon — the whole map is lit up. Untick restores the original lighting values (saved at load).
+
+---
+
+## 🍒 Fruit tab
+
+- ☑️ **Auto Collect Fruit** → loop: scans the map for ground fruits (cached scan every 3s), flies to the **closest** one, fires its ProximityPrompt/ClickDetector to pick it up, repeats.
+- ☑️ **Auto Collect Chest** → same flow for `workspace.ChestModels`.
+- 🍒 Collect Nearest Fruit Now → one-shot version.
+- Works great combined: 🟢 Fruit ESP shows them, auto-collect grabs them.
+
+---
+
+## 🗺️ Teleport tab
+
+- **Location dropdown** → lists every location in the current sea (`_WorldOrigin/Locations`).
+- ⚡ **Teleport** → instant CFrame to it. 🕊️ **Tween To Location** → smooth fly (Tween Speed).
+- 📜 **Teleport To Quest NPC** → computes your level's quest and flies you to its giver.
+- 🏴‍☠️ Join Pirates / 🔫 Join Marines → fires the `SetTeam` remote.
+
+---
+
+## 🛒 Shop tab
+
+- **Item dropdown + 💰 Buy Selected** → fires the correct remote for that item (`BuyItem` for swords/guns/accessories, dedicated remotes for fighting styles like `BuySuperhuman`/`BuyGodhuman`, `BuyHaki`, `BlackbeardReward Reroll`). You must be standing near the matching NPC — the game rejects purchases otherwise.
+- 🎁 **Redeem All Codes** → downloads the code list, fires `Redeem` for each code with a 0.4s pause between (valid ones apply, expired ones are ignored by the game).
+
+---
+
+## 🔧 Misc tab
+
+- ☑️ **FPS Boost** → instantly: shadows off, fog removed, water flattened, every particle/trail/beam/fire/smoke/sparkle in the map disabled, and a live hook kills **new** effects the moment they spawn. Untick → restores.
+- ☑️ **Low Graphics** → everything above **plus** strips decal/texture data — biggest FPS gain, uglier map.
+- 🌐 Server Hop → joins a random public server (hub auto-reloads there). 🔁 Rejoin → same server. 🆔 Copy Job ID.
+
+---
+
+## ⚙️ Settings tab
+
+| Setting | Effect |
+|---|---|
+| ✈️ Tween Speed | Studs/second for every fly movement (50–1000, default 350) |
+| 🖱️ Attack Delay | Seconds ×0.1 between attacks (1–20; default 2 = 0.2s). Lower = faster, riskier |
+| 🔍 UI Scale | 60–160% window size |
+| 🗑️ Destroy UI | Flips the session switch → **all 9 loops stop**, ESP cleared, fly removed, floating button + window destroyed. Re-execute to bring it back |
+
+**Everything auto-saves**: every toggle/slider is stored under `WalverHub/LibrarySettings.json` in the executor and restored on the next execute.
+
+---
+
+## 🖼️ Floating logo button
+
+- **Tap** → opens/closes the whole hub window (same as RightControl).
+- **Drag** → moves anywhere on screen (a 8-pixel wiggle threshold separates tap from drag).
+- Lives outside your character, so respawning doesn't remove it.
