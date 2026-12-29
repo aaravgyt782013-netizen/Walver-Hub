@@ -1,0 +1,12 @@
+{
+	"$schema": "https://openapi.vercel.sh/vercel.json",
+	"builds": [
+		{ "src": "Website/api/lua.js", "use": "@vercel/node" },
+		{ "src": "Website/index.html", "use": "@vercel/static" }
+	],
+	"routes": [
+		{ "src": "/api/lua", "dest": "/Website/api/lua.js" },
+		{ "src": "/script.lua", "dest": "/Website/api/lua.js?file=main.luau" },
+		{ "src": "/", "dest": "/Website/index.html" }
+	]
+}

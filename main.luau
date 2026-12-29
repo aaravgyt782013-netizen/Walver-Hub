@@ -1,8 +1,11 @@
 --// Walver Hub loader (Blox Fruits only)
 --// Usage:
---//   loadstring(game:HttpGet("https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/main.luau"))()
+--//   loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))()
 --//   local Settings = { JoinTeam = "Pirates" }
---//   loadstring(game:HttpGet(".../main.luau"))(Settings)
+--//   loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
+--//
+--// The website URL always serves the LATEST version (it proxies GitHub main),
+--// and every file fetch falls back to GitHub automatically if the site is down.
 
 local _ENV = (getgenv or getrenv or getfenv)()
 
@@ -27,6 +30,7 @@ end
 
 urls.Owner = "https://raw.githubusercontent.com/aaravgyt782013-netizen/";
 urls.Repository = urls.Owner .. "Walver-Hub/refs/heads/main/";
+urls.Site = "https://walver-hub.vercel.app/api/lua?file="; -- mirrors {Repository} files
 urls.Translator = urls.Repository .. "Translator/";
 urls.Utils = urls.Repository .. "Utils/";
 
@@ -48,7 +52,7 @@ do
 			SettingsCode = "unpack(game:GetService('HttpService'):JSONDecode('" .. EncodedSettings .. "'))"
 		end
 
-		local SourceCode = ("loadstring(game:HttpGet('%smain.luau'))(%s)"):format(urls.Repository, SettingsCode)
+		local SourceCode = ("loadstring(game:HttpGet('%s'))(%s)"):format(urls.Site .. "main.luau", SettingsCode)
 
 		pcall(queueteleport, SourceCode)
 	end
@@ -82,16 +86,40 @@ do
 		return Url
 	end
 
-	function fetcher.get(Url)
+	local function RawGet(Url)
 		local success, response = pcall(function()
-			return game:HttpGet(formatUrl(Url))
+			return game:HttpGet(Url)
 		end)
+		return success, response
+	end
+
+	--// Tries the website first (auto-updating mirror), then GitHub raw.
+	function fetcher.get(Url)
+		local formatted = formatUrl(Url)
+		local primary, secondary = formatted, nil
+
+		if urls.Site and formatted:sub(1, #urls.Repository) == urls.Repository then
+			primary = urls.Site .. formatted:sub(#urls.Repository + 1)
+			secondary = formatted
+		elseif urls.Site and formatted:sub(1, #urls.Site) == urls.Site then
+			secondary = urls.Repository .. formatted:sub(#urls.Site + 1)
+		end
+
+		local success, response = RawGet(primary)
 
 		if success then
 			return response
-		else
-			CreateMessageError(`[1] [{ identifyexecutor() }] failed to get http/url/raw: { Url }\n>>{ response }<<`)
 		end
+
+		if secondary then
+			local success2, response2 = RawGet(secondary)
+			if success2 then
+				return response2
+			end
+			response = response2
+		end
+
+		CreateMessageError(`[1] [{ identifyexecutor() }] failed to get http/url/raw: { Url }\n>>{ response }<<`)
 	end
 
 	function fetcher.load(Url: string, concat: string?)

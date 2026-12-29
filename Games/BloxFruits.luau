@@ -1,15 +1,20 @@
 --// ============================================================================
---//  WALVER HUB  |  BLOX FRUITS
+--//  WALVER HUB  |  BLOX FRUITS  |  v2.1
 --//  Standalone hub for Delta / any executor with HttpGet + loadstring.
 --//  Loaded by main.luau, which passes: (fetcher, Settings)
+--//  The loader auto-updates: it always fetches the latest version through
+--//  the website (https://walver-hub.vercel.app) with GitHub as fallback.
 --// ----------------------------------------------------------------------------
---//  Tabs: Main | Boss | Player | ESP | Fruit | Teleport | Shop | Settings
+--//  Tabs: ⭐ Info | ⚔️ Main | 💥 Combat | 💀 Boss | 🏃 Player | 👁️ ESP
+--//        🍒 Fruit | 🗺️ Teleport | 🛒 Shop | 🔧 Misc | 🛡️ Safety | ⚙️ Settings
+--//  Sea-aware: only shows what works in your current sea (1 / 2 / 3).
 --// ============================================================================
 
 --// [1] Bootstrap ----------------------------------------------------------------
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
+local VERSION = "v2.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -75,6 +80,16 @@ local Player = Players.LocalPlayer
 local Remotes = ReplicatedStorage:WaitForChild("Remotes", 15)
 local CommF_ = Remotes and Remotes:FindFirstChild("CommF_")
 
+local function GetExecutorName()
+	local ok, name = pcall(function()
+		return (identifyexecutor and identifyexecutor() or "Unknown")
+	end)
+	if ok and type(name) == "string" then
+		return name
+	end
+	return "Unknown"
+end
+
 --// [3] Session (re-executing stops the old loops) ------------------------------
 local Gen = (getgenv or getrenv or getfenv)()
 local Session = (Gen.WalverHubSession or 0) + 1
@@ -84,7 +99,61 @@ local function Alive()
 	return Gen.WalverHubSession == Session
 end
 
---// [4] Settings ----------------------------------------------------------------
+--// [4] Live status + info state ------------------------------------------------
+local StartTick = tick()
+
+local HubStatus = "🌙 Starting up..."
+local HubStatusTime = tick()
+
+local function SetStatus(text)
+	HubStatus = text
+	HubStatusTime = tick()
+end
+
+local HubInfo = {
+	FPS = 0,
+	Ping = 0,
+	MaxPlayers = 12,
+	Executor = GetExecutorName(),
+}
+
+-- FPS counter
+task.spawn(function()
+	local frames = 0
+	local last = tick()
+	while Alive() do
+		RunService.RenderStepped:Wait()
+		frames = frames + 1
+		if tick() - last >= 1 then
+			HubInfo.FPS = frames
+			frames = 0
+			last = tick()
+		end
+	end
+end)
+
+-- Ping + max players
+task.spawn(function()
+	while Alive() do
+		pcall(function()
+			HubInfo.Ping = math.floor(Player:GetNetworkPing() * 1000)
+		end)
+		task.wait(2)
+	end
+end)
+task.spawn(function()
+	while Alive() and HubInfo.MaxPlayers == 12 do
+		pcall(function()
+			local data = HttpService:JSONDecode(game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(game.PlaceId)))
+			if type(data) == "table" and data.maxPlayers then
+				HubInfo.MaxPlayers = data.maxPlayers
+			end
+		end)
+		task.wait(10)
+	end
+end)
+
+--// [5] Settings ----------------------------------------------------------------
 local Settings = {
 	-- Farming
 	AutoFarmLevel = false,
@@ -102,6 +171,12 @@ local Settings = {
 	UseSkills = false,
 	SkillKeys = { Z = true, X = true, C = true, V = true, F = true },
 	Weapon = "None",
+	-- Combat
+	KillAura = false,
+	KillAuraRange = 40,
+	AutoFarmPlayers = false,
+	PlayerHeight = 12,
+	AutoBuso = false,
 	-- Stats
 	StatType = "Melee",
 	StatPoints = 50,
@@ -124,16 +199,33 @@ local Settings = {
 	ChestESP = false,
 	IslandESP = false,
 	SeaBeastESP = false,
+	NPCEsp = false,
 	-- Collect
 	AutoCollectFruit = false,
 	AutoCollectChest = false,
+	-- Performance
+	FPSBoost = false,
+	LowGraphics = false,
 	-- Misc
 	TweenSpeed = 350,
 	AttackDelayTenths = 2,
 	AntiAFK = true,
+	-- Safety
+	AutoLeaveOnStaff = false,
+	AutoRejoinOnStaff = false,
+	StaffNames = "",
+	StaffUserIds = "",
+	DontAttackFriends = true,
+	HumanizeAttacks = true,
+	AutoRejoinHours = false,
+	RejoinHours = 6,
+	FPSWatch = false,
+	FPSLimit = 25,
+	-- Boss extras
+	CakeProgress = false,
 }
 
---// [5] Game data ---------------------------------------------------------------
+--// [6] Game data ---------------------------------------------------------------
 local QuestsData = LoadLua("Utils/BloxFruits/GameModules/Quests.lua") or {}
 local GuideData = LoadLua("Utils/BloxFruits/GameModules/GuideModule.lua") or {}
 
@@ -169,19 +261,75 @@ table.sort(QuestList, function(a, b)
 	return a.LevelReq < b.LevelReq
 end)
 
--- Bosses the hub knows about. "Refresh Bosses" adds whatever spawns in-server.
-local BossList = {
-	"Diamond", "Jeremy", "Fajita", "Deandre", "Diablo", "Darkbeard", "Core",
-	"Cake Prince", "Dough King", "Tide Keeper", "Flamingo", "Phoenix",
-	"Vice Admiral", "Greybeard", "Captain Elephant", "Saber Expert",
-	"Marine Lieutenant", "Elite Skeleton", "Elite Pirate", "Elite Marine",
+--// [5.5] Sea detection (only shows what works in the current sea) --------------
+local SEA_PLACE_IDS = {
+	[2753915549] = 1, -- Blox Fruits — First Sea
+	[4442272183] = 2, -- Second Sea
+	[7449423635] = 3, -- Third Sea
 }
+local SeaNames = {
+	[1] = "🌊 First Sea (Main)",
+	[2] = "🏝️ Second Sea (Dressrosa)",
+	[3] = "🌴 Third Sea (Zou)",
+}
+local SeaRemoteSuffix = { [1] = "Main", [2] = "Dressrosa", [3] = "Zou" }
+
+local CurrentSea = SEA_PLACE_IDS[game.PlaceId]
+if not CurrentSea then
+	pcall(function()
+		local cap = workspace:GetAttribute("LEVEL_CAP")
+		if cap == 700 then
+			CurrentSea = 1
+		elseif cap == 1500 then
+			CurrentSea = 2
+		elseif cap ~= nil then
+			CurrentSea = 3
+		end
+	end)
+end
+if not CurrentSea then
+	local data = Player:FindFirstChild("Data")
+	local lvl = data and data:FindFirstChild("Level")
+	lvl = lvl and lvl.Value or 0
+	CurrentSea = (lvl >= 1500 and 3) or (lvl >= 700 and 2) or 1
+end
+
+-- Bosses per sea (names + levels mined from the game's own module).
+local BossesBySea = {
+	[1] = {
+		"The Gorilla King", "Chef", "Yeti", "Vice Admiral", "Buggy", "Saber Expert",
+		"Warden", "Chief Warden", "Swan", "Greybeard", "Magma Admiral",
+		"Fishman Lord", "Wysper", "Thunder God", "Cyborg", "Ice Admiral",
+	},
+	[2] = {
+		"Diamond", "Jeremy", "Orbitus", "Fajita", "Smoke Admiral",
+		"Awakened Ice Admiral", "Tide Keeper", "Darkbeard", "Order",
+	},
+	[3] = {
+		"Stone", "Hydra Leader", "Kilo Admiral", "Captain Elephant",
+		"Beautiful Pirate", "Cake Queen", "Cake Prince", "Dough King",
+		"rip_indra", "Soul Reaper", "Blackbeard",
+	},
+}
+
+-- Bosses the hub knows about for THIS sea. "Refresh Bosses" adds whatever
+-- spawns in-server (including models flagged IsBoss / RaidBoss).
+local BossList = {}
 local BossSet = {}
-for _, name in ipairs(BossList) do
+for _, name in ipairs(BossesBySea[CurrentSea] or {}) do
+	table.insert(BossList, name)
 	BossSet[name] = true
 end
 
---// [6] Core helpers ------------------------------------------------------------
+-- Cake mobs (Sea 3): killing them progresses the Cake Prince spawn bar.
+local CakeMobSet = {
+	["Head Baker"] = true,
+	["Baking Staff"] = true,
+	["Cake Guard"] = true,
+	["Cookie Crafter"] = true,
+}
+
+--// [7] Core helpers ------------------------------------------------------------
 local function GetCharacter()
 	return Player.Character
 end
@@ -211,6 +359,30 @@ local function GetLevel()
 	local stats = Player:FindFirstChild("leaderstats")
 	local lvl2 = stats and stats:FindFirstChild("Level")
 	return lvl2 and lvl2.Value or 0
+end
+
+local function GetBounty()
+	local stats = Player:FindFirstChild("leaderstats")
+	local bounty = stats and stats:FindFirstChild("Bounty/Honor")
+	if bounty then
+		return bounty.Value
+	end
+	return nil
+end
+
+local function GetDataValue(name)
+	local ok, value = pcall(function()
+		local data = Player:FindFirstChild("Data")
+		local v = data and data:FindFirstChild(name)
+		if v then
+			return v.Value
+		end
+		return nil
+	end)
+	if ok then
+		return value
+	end
+	return nil
 end
 
 local function ModelPart(model)
@@ -318,7 +490,7 @@ local function GetWeaponOptions()
 	return opts
 end
 
---// [7] Map helpers -------------------------------------------------------------
+--// [8] Map helpers -------------------------------------------------------------
 local function GetLocationNames()
 	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
 	local locations = worldOrigin and worldOrigin:FindFirstChild("Locations")
@@ -346,7 +518,7 @@ local function GetLocationPos(name)
 	return part and part.Position or nil
 end
 
---// [8] Remotes -----------------------------------------------------------------
+--// [9] Remotes -----------------------------------------------------------------
 local function InvokeCommF(...)
 	if not CommF_ then
 		return nil
@@ -361,7 +533,7 @@ local function InvokeCommF(...)
 	return nil
 end
 
---// [9] NPCs --------------------------------------------------------------------
+--// [10] NPCs -------------------------------------------------------------------
 local npcCache = {}
 local npcCacheTime = 0
 
@@ -410,7 +582,21 @@ local function FindNPCByName(name)
 	return nil
 end
 
---// [10] Movement: smooth tween -------------------------------------------------
+local function GetNPCList()
+	if tick() - npcCacheTime > 10 then
+		RefreshNPCCache()
+	end
+	local list = {}
+	for name, model in pairs(npcCache) do
+		if model and model.Parent then
+			table.insert(list, name)
+		end
+	end
+	table.sort(list)
+	return list
+end
+
+--// [11] Movement: smooth tween -------------------------------------------------
 local function TweenTo(pos, speed, timeout)
 	speed = speed or Settings.TweenSpeed
 	timeout = timeout or 15
@@ -440,7 +626,7 @@ local function TweenTo(pos, speed, timeout)
 	return false
 end
 
---// [11] Quest logic ------------------------------------------------------------
+--// [12] Quest logic ------------------------------------------------------------
 local currentQuestKey = nil
 local questKillCount = 0
 local questKillKey = nil
@@ -473,6 +659,7 @@ local function StartQuest(quest)
 	if currentQuestKey == key then
 		return true
 	end
+	SetStatus("📜 Accepting quest: " .. quest.Quest .. " -> " .. quest.Name)
 	InvokeCommF("AbandonQuest")
 	local npcName = NPCByQuest[quest.Quest]
 	local npc = npcName and FindNPCByName(npcName)
@@ -490,7 +677,7 @@ local function StartQuest(quest)
 	return true
 end
 
---// [12] Enemies / bosses / sea beasts ------------------------------------------
+--// [13] Enemies / bosses / sea beasts / players --------------------------------
 local function GetEnemiesFolder()
 	return workspace:FindFirstChild("Enemies")
 end
@@ -546,6 +733,36 @@ local function FindNearestFromSet(set)
 	local best, bestDist = nil, math.huge
 	for _, model in ipairs(folder:GetChildren()) do
 		if TargetAlive(model) and set[model.Name] then
+			local root = EnemyRoot(model)
+			if root then
+				local dist = (root.Position - hrp.Position).Magnitude
+				if dist < bestDist then
+					best, bestDist = model, dist
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function IsBossModel(model)
+	if not model then
+		return false
+	end
+	return model:GetAttribute("IsBoss") == true or model:GetAttribute("RaidBoss") == true
+end
+
+-- Nearest boss: known name list OR the game's own IsBoss/RaidBoss attribute
+-- (works for every sea and for raid bosses like Cake Prince / Soul Reaper).
+local function FindNearestBoss()
+	local folder = GetEnemiesFolder()
+	local hrp = GetRoot()
+	if not folder or not hrp then
+		return nil
+	end
+	local best, bestDist = nil, math.huge
+	for _, model in ipairs(folder:GetChildren()) do
+		if TargetAlive(model) and (BossSet[model.Name] or IsBossModel(model)) then
 			local root = EnemyRoot(model)
 			if root then
 				local dist = (root.Position - hrp.Position).Magnitude
@@ -624,6 +841,34 @@ local function FindNearestSeaBeast()
 	return best
 end
 
+local function FindNearestPlayerCharacter()
+	local hrp = GetRoot()
+	if not hrp then
+		return nil
+	end
+	local best, bestDist = nil, math.huge
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local skip = false
+		if plr ~= Player and plr.Character and TargetAlive(plr.Character) then
+			if Settings.DontAttackFriends then
+				pcall(function()
+					skip = plr:IsFriend() == true
+				end)
+			end
+			if not skip then
+				local root = EnemyRoot(plr.Character)
+				if root then
+					local dist = (root.Position - hrp.Position).Magnitude
+					if dist < bestDist then
+						best, bestDist = plr.Character, dist
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
 local function GetSpawnPos(enemyName)
 	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
 	local spawns = worldOrigin and worldOrigin:FindFirstChild("EnemySpawns")
@@ -663,7 +908,7 @@ local function BringMobsNear(targetModel)
 	end
 end
 
---// [13] Combat -----------------------------------------------------------------
+--// [14] Combat -----------------------------------------------------------------
 local skillReadyAt = {}
 
 local function SendKey(keyName)
@@ -690,34 +935,58 @@ local function UseSkills()
 	end
 end
 
-local function AttackOnce()
-	local didClick = false
-	if mouse1click then
-		local ok = pcall(mouse1click)
-		didClick = ok
+--// Primary attack: fire the tool's own RemoteEvent ("TAP") like a real M1 click,
+--// then fall back to synthetic clicks so it works on every device / weapon.
+local function AttackOnce(targetPos)
+	local tool = GetEquippedTool()
+	local didAttack = false
+	if tool then
+		local remote = tool:FindFirstChild("RemoteEvent")
+		if remote then
+			local pos = targetPos
+			if not pos then
+				local root = GetRoot()
+				pos = root and root.Position
+			end
+			if pos then
+				didAttack = pcall(function()
+					remote:FireServer("TAP", pos)
+				end)
+			end
+		end
 	end
-	if not didClick and VirtualInputManager then
+	if mouse1click then
+		pcall(mouse1click)
+		didAttack = true
+	elseif VirtualInputManager then
 		local cam = workspace.CurrentCamera
 		if cam then
 			local center = cam.ViewportSize / 2
-			local ok = pcall(function()
+			pcall(function()
 				VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, true, game, 0)
 				VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, false, game, 0)
 			end)
-			didClick = ok
+			didAttack = true
 		end
 	end
-	if not didClick then
-		local tool = GetEquippedTool()
-		if tool then
-			pcall(function()
-				tool:Activate()
-			end)
-		end
+	if not didAttack and tool then
+		pcall(function()
+			tool:Activate()
+		end)
 	end
 end
 
---// [14] Farm loop --------------------------------------------------------------
+-- Humanized attack delay: random jitter around the base delay so the click
+-- pattern doesn't look robotic (safety feature, on by default).
+local function GetAttackDelay()
+	local base = math.max(0.05, Settings.AttackDelayTenths / 10)
+	if Settings.HumanizeAttacks then
+		return base * (0.7 + math.random() * 0.6) -- ±30% jitter
+	end
+	return base
+end
+
+--// [15] Farm loop --------------------------------------------------------------
 local lastEquipTry = 0
 
 -- kind: "kill" | "boss" | "elite" | "seabeast" | "quest" | "nearest"
@@ -728,6 +997,8 @@ local function ModeActive(kind)
 		return Settings.AutoBoss
 	elseif kind == "elite" then
 		return Settings.AutoElite
+	elseif kind == "cake" then
+		return Settings.CakeProgress
 	elseif kind == "seabeast" then
 		return Settings.AutoSeaBeast
 	elseif kind == "quest" then
@@ -762,7 +1033,7 @@ local function FindTarget()
 				return nil, name, "boss"
 			end
 		else
-			local enemy = FindNearestFromSet(BossSet)
+			local enemy = FindNearestBoss()
 			if enemy then
 				return enemy, enemy.Name, "boss"
 			end
@@ -773,6 +1044,17 @@ local function FindTarget()
 		local enemy = FindNearestElite()
 		if enemy then
 			return enemy, enemy.Name, "elite"
+		end
+	end
+	-- 3.5) Cake mobs (Sea 3 — progresses the Cake Prince spawn bar)
+	if Settings.CakeProgress then
+		local enemy = FindNearestFromSet(CakeMobSet)
+		if enemy then
+			return enemy, enemy.Name, "cake"
+		end
+		local spawnPos = GetSpawnPos("Cake Guard") or GetSpawnPos("Cookie Crafter") or GetSpawnPos("Head Baker")
+		if spawnPos then
+			return nil, "Cake mobs", "cake"
 		end
 	end
 	-- 4) Sea beast
@@ -833,6 +1115,7 @@ local function FarmStep()
 
 	local enemy = target
 	if not enemy then
+		SetStatus("✈️ Flying to spawn: " .. name)
 		local spawnPos = GetSpawnPos(name)
 		if spawnPos then
 			TweenTo(spawnPos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 10)
@@ -846,6 +1129,7 @@ local function FarmStep()
 	end
 
 	if (enemyRoot.Position - hrp.Position).Magnitude > Settings.FarmHeight + 8 then
+		SetStatus("✈️ Flying to target: " .. name)
 		TweenTo(enemyRoot.Position + Vector3.new(0, Settings.FarmHeight, 0), Settings.TweenSpeed, 10)
 	end
 
@@ -862,12 +1146,21 @@ local function FarmStep()
 			break
 		end
 		BringMobsNear(enemy)
-		myHrp.CFrame = CFrame.lookAt(eRoot.Position + Vector3.new(0, height, 0), eRoot.Position)
+		local hoverOffset = Vector3.new(0, height, 0)
+		if Settings.HumanizeAttacks then
+			hoverOffset = hoverOffset + Vector3.new(math.random(-2, 2), math.random(-1, 1), math.random(-2, 2))
+		end
+		myHrp.CFrame = CFrame.lookAt(eRoot.Position + hoverOffset, eRoot.Position)
+		local killText = ""
+		if quest and quest.TaskCount and quest.TaskCount > 0 then
+			killText = " (kill " .. tostring(math.min(questKillCount + 1, quest.TaskCount)) .. "/" .. tostring(quest.TaskCount) .. ")"
+		end
+		SetStatus("⚔️ Farming: " .. name .. killText)
 		if Settings.AutoClick then
-			AttackOnce()
+			AttackOnce(eRoot.Position)
 		end
 		UseSkills()
-		task.wait(math.max(0.05, Settings.AttackDelayTenths / 10))
+		task.wait(GetAttackDelay())
 	end
 
 	-- Quest kill counting: once the task is done, re-accept the next round.
@@ -897,7 +1190,80 @@ local function FarmLoop()
 	end
 end
 
---// [15] Fruits & chests --------------------------------------------------------
+--// [16] Kill Aura loop ---------------------------------------------------------
+local function KillAuraLoop()
+	while Alive() do
+		if Settings.KillAura then
+			local ok = pcall(function()
+				local hrp = GetRoot()
+				local folder = GetEnemiesFolder()
+				if not hrp or not folder then
+					return
+				end
+				local index = 0
+				for _, model in ipairs(folder:GetChildren()) do
+					if TargetAlive(model) then
+						local root = EnemyRoot(model)
+						if root and (root.Position - hrp.Position).Magnitude <= Settings.KillAuraRange then
+							index = index + 1
+							local angle = (index * 2.4) % (math.pi * 2)
+							root.CFrame = CFrame.new(hrp.Position + Vector3.new(math.cos(angle) * 6, (index % 3) * 3, math.sin(angle) * 6))
+						end
+					end
+				end
+				if index > 0 then
+					SetStatus("💥 Kill Aura: " .. tostring(index) .. " enemies")
+					if tick() - lastEquipTry > 2 then
+						lastEquipTry = tick()
+						EquipSelected()
+					end
+					if Settings.AutoClick then
+						AttackOnce(hrp.Position)
+					end
+					UseSkills()
+				end
+			end)
+			task.wait(GetAttackDelay())
+		else
+			task.wait(0.25)
+		end
+	end
+end
+
+--// [17] Player hunter (bounty farm) loop ---------------------------------------
+local function PlayerHunterLoop()
+	while Alive() do
+		if Settings.AutoFarmPlayers then
+			local ok = pcall(function()
+				local target = FindNearestPlayerCharacter()
+				if not target then
+					return
+				end
+				local eRoot = EnemyRoot(target)
+				local myHrp = GetRoot()
+				local myHum = GetHumanoid()
+				if not eRoot or not myHrp or not myHum or myHum.Health <= 0 then
+					return
+				end
+				SetStatus("🔫 Bounty hunting: " .. target.Name)
+				if tick() - lastEquipTry > 2 then
+					lastEquipTry = tick()
+					EquipSelected()
+				end
+				myHrp.CFrame = CFrame.lookAt(eRoot.Position + Vector3.new(0, Settings.PlayerHeight, 0), eRoot.Position)
+				if Settings.AutoClick then
+					AttackOnce(eRoot.Position)
+				end
+				UseSkills()
+			end)
+			task.wait(GetAttackDelay())
+		else
+			task.wait(0.25)
+		end
+	end
+end
+
+--// [18] Fruits & chests --------------------------------------------------------
 local fruitCache = {}
 local fruitCacheTime = 0
 
@@ -1021,11 +1387,14 @@ local function CollectLoop()
 						end
 					end
 				end
-				if best and GoToModel(best) then
-					FirePrompts(best)
-					task.wait(0.5)
-					GoToModel(best)
-					FirePrompts(best)
+				if best then
+					SetStatus("🍒 Collecting fruit: " .. best.Name)
+					if GoToModel(best) then
+						FirePrompts(best)
+						task.wait(0.5)
+						GoToModel(best)
+						FirePrompts(best)
+					end
 				end
 			end
 		end
@@ -1044,9 +1413,12 @@ local function CollectLoop()
 						end
 					end
 				end
-				if best and GoToModel(best) then
-					FirePrompts(best)
-					task.wait(0.5)
+				if best then
+					SetStatus("🎁 Collecting chest")
+					if GoToModel(best) then
+						FirePrompts(best)
+						task.wait(0.5)
+					end
 				end
 			end
 		end
@@ -1056,7 +1428,7 @@ local function CollectLoop()
 	end
 end
 
---// [16] ESP --------------------------------------------------------------------
+--// [19] ESP --------------------------------------------------------------------
 local ESPObjects = {} -- model -> { Highlight, Billboard, Text }
 
 local function RemoveESP(model)
@@ -1125,7 +1497,7 @@ end
 local function ESPLoop()
 	while Alive() do
 		local anyOn = Settings.PlayerESP or Settings.EnemyESP or Settings.FruitESP
-			or Settings.ChestESP or Settings.IslandESP or Settings.SeaBeastESP
+			or Settings.ChestESP or Settings.IslandESP or Settings.SeaBeastESP or Settings.NPCEsp
 		if not anyOn then
 			task.wait(1)
 		else
@@ -1133,9 +1505,11 @@ local function ESPLoop()
 			if Settings.PlayerESP then
 				for _, plr in ipairs(Players:GetPlayers()) do
 					if plr ~= Player and plr.Character then
+						local bounty = GetBounty()
+						bounty = nil -- per-player bounty is read below instead
 						local stats = plr:FindFirstChild("leaderstats")
-						local bounty = stats and stats:FindFirstChild("Bounty/Honor")
-						local suffix = bounty and (" | " .. tostring(bounty.Value)) or ""
+						local b = stats and stats:FindFirstChild("Bounty/Honor")
+						local suffix = b and (" | " .. tostring(b.Value)) or ""
 						AddESP(plr.Character, plr.Name .. suffix, Color3.fromRGB(255, 80, 80))
 						seen[plr.Character] = true
 					end
@@ -1177,6 +1551,15 @@ local function ESPLoop()
 					seen[model] = true
 				end
 			end
+			if Settings.NPCEsp then
+				for _, name in ipairs(GetNPCList()) do
+					local model = FindNPCByName(name)
+					if model and model.Parent then
+						AddESP(model, name, Color3.fromRGB(200, 120, 255))
+						seen[model] = true
+					end
+				end
+			end
 			for model in pairs(ESPObjects) do
 				if not seen[model] or not model.Parent then
 					RemoveESP(model)
@@ -1187,7 +1570,7 @@ local function ESPLoop()
 	end
 end
 
---// [17] Player mods ------------------------------------------------------------
+--// [20] Player mods ------------------------------------------------------------
 local lastWalkSpeed = nil
 local lastJumpPower = nil
 
@@ -1346,7 +1729,7 @@ pcall(function()
 	end)
 end)
 
---// [18] Fullbright -------------------------------------------------------------
+--// [21] Fullbright -------------------------------------------------------------
 local LightingDefaults = {}
 pcall(function()
 	LightingDefaults.FogEnd = Lighting.FogEnd
@@ -1374,7 +1757,87 @@ local function ApplyFullbright(on)
 	end)
 end
 
---// [19] Character respawn / stats ----------------------------------------------
+--// [22] FPS Boost / Low Graphics (no-lag performance) ---------------------------
+local boostApplied = false
+local effectConn = nil
+
+local function KillEffectsIn(instance, deep)
+	local function kill(obj)
+		pcall(function()
+			if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+				obj.Enabled = false
+			elseif obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+				obj.Enabled = false
+			elseif Settings.LowGraphics and (obj:IsA("Decal") or obj:IsA("Texture")) then
+				obj.Texture = ""
+			end
+		end)
+	end
+	if deep then
+		for _, obj in ipairs(instance:GetDescendants()) do
+			kill(obj)
+		end
+	else
+		kill(instance)
+	end
+end
+
+local function SetBoost(on)
+	if on and not boostApplied then
+		boostApplied = true
+		SetStatus("🚀 FPS Boost: cleaning the map...")
+		pcall(function()
+			Lighting.GlobalShadows = false
+			Lighting.FogEnd = 1000000
+			Lighting.FogStart = 0
+			workspace.Terrain.WaterWaveSize = 0
+			workspace.Terrain.WaterWaveSpeed = 0
+			workspace.Terrain.WaterReflectance = 0
+			workspace.Terrain.WaterTransparency = 1
+		end)
+		KillEffectsIn(workspace, true)
+		effectConn = workspace.DescendantAdded:Connect(function(obj)
+			if Alive() and boostApplied then
+				KillEffectsIn(obj, false)
+			end
+		end)
+	elseif not on and boostApplied then
+		boostApplied = false
+		if effectConn then
+			pcall(function()
+				effectConn:Disconnect()
+			end)
+			effectConn = nil
+		end
+		ApplyFullbright(Settings.Fullbright)
+	end
+end
+
+local function BoostLoop()
+	while Alive() do
+		SetBoost(Settings.FPSBoost or Settings.LowGraphics)
+		task.wait(2)
+	end
+end
+
+--// [23] Auto Buso Haki ---------------------------------------------------------
+local function AutoBusoLoop()
+	while Alive() do
+		if Settings.AutoBuso then
+			pcall(function()
+				local char = GetCharacter()
+				if char and not char:FindFirstChild("HasBuso") then
+					InvokeCommF("Buso")
+				end
+			end)
+			task.wait(2)
+		else
+			task.wait(0.5)
+		end
+	end
+end
+
+--// [24] Character respawn -------------------------------------------------------
 local currentFlyChar = nil
 Player.CharacterAdded:Connect(function(char)
 	if not Alive() then
@@ -1394,6 +1857,7 @@ Player.CharacterAdded:Connect(function(char)
 	end)
 end)
 
+--// [25] Auto stats --------------------------------------------------------------
 local function AutoStatsLoop()
 	while Alive() do
 		if Settings.AutoAddPoints then
@@ -1405,7 +1869,7 @@ local function AutoStatsLoop()
 	end
 end
 
---// [20] Server / team / shop / codes -------------------------------------------
+--// [26] Server / team / shop / codes -------------------------------------------
 local function JoinTeam(teamName)
 	InvokeCommF("SetTeam", teamName)
 end
@@ -1439,6 +1903,20 @@ local function Rejoin()
 	pcall(function()
 		TeleportService:Teleport(game.PlaceId, Player)
 	end)
+end
+
+local function CopyToClipboard(text)
+	local ok = false
+	pcall(function()
+		if setclipboard then
+			setclipboard(text)
+			ok = true
+		elseif toclipboard then
+			toclipboard(text)
+			ok = true
+		end
+	end)
+	return ok
 end
 
 -- Shop catalog: { label, remote, argument }
@@ -1479,6 +1957,9 @@ local ShopItems = {
 	{ "Superhuman", "BuySuperhuman" },
 	-- Misc
 	{ "Buso Haki", "BuyHaki" },
+	{ "Ken Haki", "BuyKen" },
+	{ "Race Reroll", "BlackbeardReward", "Reroll" },
+	{ "Reset Stats", "BlackbeardReward", "Refund" },
 }
 local ShopLookup = {}
 for _, entry in ipairs(ShopItems) do
@@ -1492,6 +1973,8 @@ local function BuyShopItem(label)
 	end
 	if entry[2] == "BuyItem" then
 		InvokeCommF("BuyItem", entry[3])
+	elseif entry[2] == "BlackbeardReward" then
+		InvokeCommF("BlackbeardReward", entry[3], "2")
 	else
 		InvokeCommF(entry[2])
 	end
@@ -1523,7 +2006,26 @@ local function RedeemAllCodes()
 	return count
 end
 
---// [21] UI ---------------------------------------------------------------------
+--// [27] Banner / logo assets ---------------------------------------------------
+local function LoadImageAsset(url, filename)
+	local ok, asset = pcall(function()
+		if not writefile or not getcustomasset then
+			return nil
+		end
+		local data = game:HttpGet(url)
+		if not data or #data < 1000 then
+			return nil
+		end
+		writefile(filename, data)
+		return getcustomasset(filename)
+	end)
+	if ok and type(asset) == "string" and #asset > 0 then
+		return asset
+	end
+	return nil
+end
+
+--// [28] UI bootstrap -----------------------------------------------------------
 local Library = LoadLua("Library/main.luau")
 if not Library or not Library.MakeWindow then
 	warn("[Walver Hub] UI Library failed to load. Check your internet / executor HttpGet.")
@@ -1538,7 +2040,7 @@ do
 		local ok, res = pcall(function()
 			return Library:MakeWindow({
 				Title = "Walver Hub",
-				SubTitle = "Blox Fruits  |  v1.1",
+				SubTitle = "Blox Fruits  |  " .. VERSION .. "  |  " .. SeaNames[CurrentSea] .. "  |  " .. HubInfo.Executor,
 				ScriptFolder = "WalverHub",
 			})
 		end)
@@ -1569,12 +2071,196 @@ pcall(function()
 	Window:NewMinimizer(Enum.KeyCode.RightControl)
 end)
 
---// ---- MAIN TAB ----
-local MainTab = Window:MakeTab({ Name = "Main", Icon = "sword" })
+-- Config bindings: sync saved flags back into Settings after the UI is built.
+local Bindings = {}
+local function Bind(setting, flag, apply)
+	table.insert(Bindings, { setting = setting, flag = flag, apply = apply })
+end
 
-MainTab:AddSection("Auto Farm")
+--// [29] Safety & watchdog loops -------------------------------------------------
+local function ParseList(text)
+	local out = {}
+	for _, item in string.gmatch(tostring(text or ""), "[^,%s]+") do
+		table.insert(out, string.lower(item))
+	end
+	return out
+end
+
+-- Staff = names / user IDs YOU configure (the game exposes no admin API).
+local function IsStaff(plr)
+	for _, needle in ipairs(ParseList(Settings.StaffNames)) do
+		if string.lower(plr.Name) == needle or string.lower(plr.DisplayName) == needle then
+			return true
+		end
+	end
+	for _, idText in ipairs(ParseList(Settings.StaffUserIds)) do
+		if tonumber(idText) == plr.UserId then
+			return true
+		end
+	end
+	return false
+end
+
+local function StaffWatchLoop()
+	while Alive() do
+		if Settings.AutoLeaveOnStaff or Settings.AutoRejoinOnStaff then
+			pcall(function()
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr ~= Player and IsStaff(plr) then
+						local action = Settings.AutoRejoinOnStaff and "rejoining..." or "leaving!"
+						SetStatus("🛡️ Staff detected: " .. plr.Name .. " — " .. action)
+						Notify("🛡️ Walver Safety", "Staff joined: " .. plr.Name .. ". " .. action, 5)
+						task.wait(1)
+						if Settings.AutoRejoinOnStaff then
+							Rejoin()
+						else
+							pcall(function()
+								Player:Kick("Walver Hub 🛡️: staff joined — auto-left to protect your account.")
+							end)
+						end
+						return
+					end
+				end
+			end)
+		end
+		task.wait(5)
+	end
+end
+
+-- Long sessions look suspicious: optionally rejoin after X hours (config is
+-- kept by the loader's queue-on-teleport, so farming continues).
+local function SessionRefreshLoop()
+	while Alive() do
+		if Settings.AutoRejoinHours then
+			local uptime = tick() - StartTick
+			if uptime >= Settings.RejoinHours * 3600 then
+				SetStatus("🔄 Session refresh: rejoining after " .. tostring(Settings.RejoinHours) .. "h of farming")
+				task.wait(1)
+				Rejoin()
+			end
+		end
+		task.wait(30)
+	end
+end
+
+-- FPS watchdog: if FPS stays under the limit for ~1 minute, hop servers.
+local function FPSWatchLoop()
+	local lowStreak = 0
+	while Alive() do
+		if Settings.FPSWatch then
+			if HubInfo.FPS > 0 and HubInfo.FPS < Settings.FPSLimit then
+				lowStreak = lowStreak + 1
+				if lowStreak >= 12 then
+					lowStreak = 0
+					SetStatus("🐌 FPS below " .. tostring(Settings.FPSLimit) .. " for a minute — hopping servers")
+					task.wait(1)
+					ServerHop()
+				end
+			else
+				lowStreak = 0
+			end
+		else
+			lowStreak = 0
+		end
+		task.wait(5)
+	end
+end
+
+-- Sea travel (remotes mined from the game: TravelMain / TravelDressrosa / TravelZou)
+local function TravelToSea(sea)
+	if sea == CurrentSea then
+		Notify("Walver Hub", "You are already in " .. SeaNames[sea], 3)
+		return
+	end
+	Notify("Walver Hub", "Traveling to " .. SeaNames[sea] .. "...", 4)
+	InvokeCommF("Travel" .. SeaRemoteSuffix[sea])
+end
+
+--// ---- ⭐ INFO TAB (top) ----
+local InfoTab = Window:MakeTab({ Name = "⭐ Info", Icon = "gem" })
+
+local infoTitle = InfoTab:AddParagraph("⭐ WALVER HUB " .. VERSION, SeaNames[CurrentSea] .. " | " .. HubInfo.Executor .. " | The script auto-updates every time you execute.")
+
+-- Banner image injected into the tab container (falls back silently).
+do
+	local container = nil
+	pcall(function()
+		if infoTitle and infoTitle.DESTROY_ELEMENT and infoTitle.DESTROY_ELEMENT.Parent then
+			container = infoTitle.DESTROY_ELEMENT.Parent
+		end
+	end)
+	local bannerAsset = LoadImageAsset(BASE_URL .. "Assets/Banner.png", "walver_banner.png")
+	if container and bannerAsset then
+		pcall(function()
+			local img = Instance.new("ImageLabel")
+			img.Name = "WalverBanner"
+			img.BackgroundTransparency = 1
+			img.Size = UDim2.new(1, 0, 0, 92)
+			img.Image = bannerAsset
+			img.ScaleType = Enum.ScaleType.Fit
+			img.Parent = container
+		end)
+	end
+end
+
+InfoTab:AddSection("📌 Status — what the hub is doing right now")
+local statusPara = InfoTab:AddParagraph("Status", HubStatus)
+
+InfoTab:AddSection("👤 Player Profile")
+local profilePara = InfoTab:AddParagraph("You", "Loading...")
+
+InfoTab:AddSection("🌍 Server Info")
+local serverPara = InfoTab:AddParagraph("Server", "Loading...")
+
+InfoTab:AddSection("💬 Community")
+pcall(function()
+	InfoTab:AddDiscordInvite({
+		Name = "Walver Hub | Discord",
+		Invite = "https://dc.gg/walvers",
+		Banner = Color3.fromRGB(124, 92, 255),
+	})
+end)
+
+InfoTab:AddSection("🔗 Quick Links")
+InfoTab:AddButton({
+	Name = "📋 Copy Loadstring",
+	Description = "Copies the always-up-to-date loadstring",
+	Callback = function()
+		if CopyToClipboard('loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))()') then
+			Notify("Walver Hub", "Loadstring copied to clipboard!", 3)
+		else
+			Notify("Walver Hub", "Clipboard not supported on this executor.", 3)
+		end
+	end,
+})
+InfoTab:AddButton({
+	Name = "🆔 Copy Job ID",
+	Description = "Share your server's Job ID",
+	Callback = function()
+		if CopyToClipboard(game.JobId) then
+			Notify("Walver Hub", "Job ID copied!", 3)
+		else
+			Notify("Walver Hub", "Clipboard not supported.", 3)
+		end
+	end,
+})
+InfoTab:AddButton({
+	Name = "💬 Copy Discord Invite",
+	Callback = function()
+		if CopyToClipboard("https://dc.gg/walvers") then
+			Notify("Walver Hub", "Discord invite copied!", 3)
+		else
+			Notify("Walver Hub", "Clipboard not supported.", 3)
+		end
+	end,
+})
+
+--// ---- ⚔️ MAIN TAB ----
+local MainTab = Window:MakeTab({ Name = "⚔️ Main", Icon = "sword" })
+
+MainTab:AddSection("⚔️ Auto Farm")
 MainTab:AddToggle({
-	Name = "Auto Farm Level",
+	Name = "⚔️ Auto Farm Level",
 	Description = "Accepts the quest for your level and farms that enemy",
 	Default = Settings.AutoFarmLevel,
 	Flag = "Walver_AutoFarmLevel",
@@ -1582,8 +2268,9 @@ MainTab:AddToggle({
 		Settings.AutoFarmLevel = v
 	end,
 })
+Bind("AutoFarmLevel", "Walver_AutoFarmLevel")
 MainTab:AddToggle({
-	Name = "Auto Farm Nearest",
+	Name = "🎯 Auto Farm Nearest",
 	Description = "Attacks the closest enemy (no quest needed)",
 	Default = Settings.AutoFarmNearest,
 	Flag = "Walver_AutoFarmNearest",
@@ -1591,8 +2278,9 @@ MainTab:AddToggle({
 		Settings.AutoFarmNearest = v
 	end,
 })
+Bind("AutoFarmNearest", "Walver_AutoFarmNearest")
 MainTab:AddToggle({
-	Name = "Auto Click",
+	Name = "🖱️ Auto Click",
 	Description = "Repeatedly clicks to attack while farming",
 	Default = Settings.AutoClick,
 	Flag = "Walver_AutoClick",
@@ -1600,8 +2288,9 @@ MainTab:AddToggle({
 		Settings.AutoClick = v
 	end,
 })
+Bind("AutoClick", "Walver_AutoClick")
 MainTab:AddToggle({
-	Name = "Bring Mobs",
+	Name = "🧲 Bring Mobs",
 	Description = "Pulls same-name enemies to the one you are attacking",
 	Default = Settings.BringMobs,
 	Flag = "Walver_BringMobs",
@@ -1609,8 +2298,9 @@ MainTab:AddToggle({
 		Settings.BringMobs = v
 	end,
 })
+Bind("BringMobs", "Walver_BringMobs")
 MainTab:AddSlider({
-	Name = "Bring Distance",
+	Name = "🧲 Bring Distance",
 	Description = "Max studs away mobs are pulled from",
 	Min = 50,
 	Max = 500,
@@ -1621,8 +2311,9 @@ MainTab:AddSlider({
 		Settings.BringDistance = v
 	end,
 })
+Bind("BringDistance", "Walver_BringDistance")
 MainTab:AddSlider({
-	Name = "Farm Height",
+	Name = "🛫 Farm Height",
 	Description = "How high above the enemy you hover while farming",
 	Min = 0,
 	Max = 100,
@@ -1633,34 +2324,9 @@ MainTab:AddSlider({
 		Settings.FarmHeight = v
 	end,
 })
-MainTab:AddToggle({
-	Name = "Use Skills",
-	Description = "Presses the selected skill keys while farming",
-	Default = Settings.UseSkills,
-	Flag = "Walver_UseSkills",
-	Callback = function(v)
-		Settings.UseSkills = v
-	end,
-})
-MainTab:AddDropdown({
-	Name = "Skill Keys",
-	Description = "Which keys count as skills",
-	Options = { "Z", "X", "C", "V", "F" },
-	Default = { "Z", "X", "C", "V", "F" },
-	MultiSelect = true,
-	Flag = "Walver_SkillKeys",
-	Callback = function(v)
-		local map = {}
-		if type(v) == "table" then
-			for _, key in ipairs(v) do
-				map[key] = true
-			end
-		end
-		Settings.SkillKeys = map
-	end,
-})
+Bind("FarmHeight", "Walver_FarmHeight")
 MainTab:AddButton({
-	Name = "Teleport To Target Enemy",
+	Name = "🎯 Teleport To Target Enemy",
 	Description = "Instantly moves above the quest/nearest enemy",
 	Callback = function()
 		task.spawn(function()
@@ -1677,10 +2343,10 @@ MainTab:AddButton({
 	end,
 })
 
-MainTab:AddSection("Weapons")
+MainTab:AddSection("⚔️ Weapons")
 local weaponDropdown = MainTab:AddDropdown({
-	Name = "Select Tool",
-	Description = "Weapon used by Auto Farm / Auto Click",
+	Name = "⚔️ Select Tool",
+	Description = "Weapon used by Auto Farm / Kill Aura / Auto Click",
 	Options = GetWeaponOptions(),
 	Default = "None",
 	Flag = "Walver_Weapon",
@@ -1689,24 +2355,29 @@ local weaponDropdown = MainTab:AddDropdown({
 		EquipSelected()
 	end,
 })
+Bind("Weapon", "Walver_Weapon", function()
+	EquipSelected()
+end)
 MainTab:AddButton({
-	Name = "Refresh Weapons",
+	Name = "🔄 Refresh Weapons",
 	Description = "Re-scan your backpack for tools",
 	Callback = function()
 		task.spawn(function()
-			for _, name in ipairs(GetWeaponOptions()) do
-				pcall(function()
-					weaponDropdown.ADD_DROPDOWN_OPTION(name)
-				end)
-			end
+			pcall(function()
+				weaponDropdown:Clear()
+			end)
+			local opts = GetWeaponOptions()
+			pcall(function()
+				weaponDropdown:Add(table.unpack(opts))
+			end)
 			Notify("Walver Hub", "Weapons list refreshed.", 3)
 		end)
 	end,
 })
 
-MainTab:AddSection("Auto Stats")
+MainTab:AddSection("🧠 Auto Stats")
 MainTab:AddDropdown({
-	Name = "Stat",
+	Name = "🧠 Stat",
 	Description = "Stat points are added to",
 	Options = { "Melee", "Defense", "Sword", "Gun", "Demon Fruit" },
 	Default = Settings.StatType,
@@ -1715,8 +2386,9 @@ MainTab:AddDropdown({
 		Settings.StatType = v
 	end,
 })
+Bind("StatType", "Walver_StatType")
 MainTab:AddSlider({
-	Name = "Points Per Click",
+	Name = "📊 Points Per Click",
 	Min = 10,
 	Max = 1000,
 	Increment = 10,
@@ -1726,8 +2398,9 @@ MainTab:AddSlider({
 		Settings.StatPoints = v
 	end,
 })
+Bind("StatPoints", "Walver_StatPoints")
 MainTab:AddToggle({
-	Name = "Auto Add Points",
+	Name = "🧠 Auto Add Points",
 	Description = "Repeatedly spends points on the selected stat",
 	Default = Settings.AutoAddPoints,
 	Flag = "Walver_AutoAddPoints",
@@ -1735,26 +2408,118 @@ MainTab:AddToggle({
 		Settings.AutoAddPoints = v
 	end,
 })
+Bind("AutoAddPoints", "Walver_AutoAddPoints")
 MainTab:AddButton({
-	Name = "Add Points Now",
+	Name = "⚡ Add Points Now",
 	Callback = function()
 		InvokeCommF("AddPoint", Settings.StatType, Settings.StatPoints)
 		Notify("Walver Hub", "Added " .. tostring(Settings.StatPoints) .. " to " .. Settings.StatType, 4)
 	end,
 })
 
-local infoPara = MainTab:AddParagraph("Status", "Loading...")
+--// ---- 💥 COMBAT TAB ----
+local CombatTab = Window:MakeTab({ Name = "💥 Combat", Icon = "crosshair" })
 
---// ---- BOSS TAB ----
-local BossTab = Window:MakeTab({ Name = "Boss", Icon = "skull" })
+CombatTab:AddSection("💥 Kill Aura")
+CombatTab:AddToggle({
+	Name = "💥 Kill Aura",
+	Description = "Pulls every enemy near you into range and attacks",
+	Default = Settings.KillAura,
+	Flag = "Walver_KillAura",
+	Callback = function(v)
+		Settings.KillAura = v
+	end,
+})
+Bind("KillAura", "Walver_KillAura")
+CombatTab:AddSlider({
+	Name = "💥 Kill Aura Range",
+	Description = "Studs around you that count as 'in range'",
+	Min = 10,
+	Max = 300,
+	Increment = 5,
+	Default = Settings.KillAuraRange,
+	Flag = "Walver_KillAuraRange",
+	Callback = function(v)
+		Settings.KillAuraRange = v
+	end,
+})
+Bind("KillAuraRange", "Walver_KillAuraRange")
 
-BossTab:AddSection("Boss Farm")
+CombatTab:AddSection("🔫 Bounty Hunter")
+CombatTab:AddToggle({
+	Name = "🔫 Auto Farm Players (Bounty)",
+	Description = "Hunts the nearest player and fights them",
+	Default = Settings.AutoFarmPlayers,
+	Flag = "Walver_AutoFarmPlayers",
+	Callback = function(v)
+		Settings.AutoFarmPlayers = v
+	end,
+})
+Bind("AutoFarmPlayers", "Walver_AutoFarmPlayers")
+CombatTab:AddSlider({
+	Name = "🛫 Hunter Height",
+	Description = "How high above the target player you hover",
+	Min = 5,
+	Max = 60,
+	Increment = 1,
+	Default = Settings.PlayerHeight,
+	Flag = "Walver_PlayerHeight",
+	Callback = function(v)
+		Settings.PlayerHeight = v
+	end,
+})
+Bind("PlayerHeight", "Walver_PlayerHeight")
+
+CombatTab:AddSection("🌀 Skills & Haki")
+CombatTab:AddToggle({
+	Name = "🌀 Use Skills",
+	Description = "Presses the selected skill keys while farming",
+	Default = Settings.UseSkills,
+	Flag = "Walver_UseSkills",
+	Callback = function(v)
+		Settings.UseSkills = v
+	end,
+})
+Bind("UseSkills", "Walver_UseSkills")
+CombatTab:AddDropdown({
+	Name = "🎮 Skill Keys",
+	Description = "Which keys count as skills",
+	Options = { "Z", "X", "C", "V", "F" },
+	Default = { "Z", "X", "C", "V", "F" },
+	MultiSelect = true,
+	Flag = "Walver_SkillKeys",
+	Callback = function(v)
+		local map = {}
+		if type(v) == "table" then
+			for _, key in ipairs(v) do
+				map[key] = true
+			end
+		end
+		Settings.SkillKeys = map
+	end,
+})
+Bind("SkillKeys", "Walver_SkillKeys")
+CombatTab:AddToggle({
+	Name = "🥋 Auto Buso Haki",
+	Description = "Turns Buso Haki on automatically (needs it unlocked)",
+	Default = Settings.AutoBuso,
+	Flag = "Walver_AutoBuso",
+	Callback = function(v)
+		Settings.AutoBuso = v
+	end,
+})
+Bind("AutoBuso", "Walver_AutoBuso")
+
+--// ---- 💀 BOSS TAB ----
+local BossTab = Window:MakeTab({ Name = "💀 Boss", Icon = "skull" })
+
+BossTab:AddSection("💀 Boss Farm")
 local bossOptions = { "None" }
 for _, name in ipairs(BossList) do
 	table.insert(bossOptions, name)
 end
 local bossDropdown = BossTab:AddDropdown({
-	Name = "Boss",
+	Name = "💀 Boss",
 	Description = "Pick a boss, or None to attack any known boss nearby",
 	Options = bossOptions,
 	Default = Settings.BossName,
@@ -1763,8 +2528,9 @@ local bossDropdown = BossTab:AddDropdown({
 		Settings.BossName = v
 	end,
 })
+Bind("BossName", "Walver_BossName")
 BossTab:AddToggle({
-	Name = "Auto Boss Farm",
+	Name = "💀 Auto Boss Farm",
 	Description = "Farms the selected boss (or any boss in the list)",
 	Default = Settings.AutoBoss,
 	Flag = "Walver_AutoBoss",
@@ -1772,8 +2538,9 @@ BossTab:AddToggle({
 		Settings.AutoBoss = v
 	end,
 })
+Bind("AutoBoss", "Walver_AutoBoss")
 BossTab:AddButton({
-	Name = "Refresh Bosses",
+	Name = "🔄 Refresh Bosses",
 	Description = "Adds bosses currently in the server to the list",
 	Callback = function()
 		task.spawn(function()
@@ -1785,7 +2552,7 @@ BossTab:AddButton({
 						BossSet[model.Name] = true
 						table.insert(BossList, model.Name)
 						pcall(function()
-							bossDropdown.ADD_DROPDOWN_OPTION(model.Name)
+							bossDropdown:Add(model.Name)
 						end)
 						added = added + 1
 					end
@@ -1796,9 +2563,25 @@ BossTab:AddButton({
 	end,
 })
 
-BossTab:AddSection("Elite / Sea Beast")
+BossTab:AddSection("🍰 Cake Prince Progress")
+if CurrentSea == 3 then
+	BossTab:AddToggle({
+		Name = "🍰 Farm Cake Mobs (Prince Progress)",
+		Description = "Kills Head Baker / Baking Staff / Cake Guard / Cookie Crafter to fill the Cake Prince spawn bar",
+		Default = Settings.CakeProgress,
+		Flag = "Walver_CakeProgress",
+		Callback = function(v)
+			Settings.CakeProgress = v
+		end,
+	})
+	Bind("CakeProgress", "Walver_CakeProgress")
+else
+	BossTab:AddParagraph("🍰 Cake Prince Progress", "Cake mobs only exist in the Third Sea — this section activates automatically when you travel there.")
+end
+
+BossTab:AddSection("👾 Elite / Sea Beast")
 BossTab:AddToggle({
-	Name = "Auto Elite",
+	Name = "👾 Auto Elite Hunter",
 	Description = "Farms elite enemies (name contains 'Elite')",
 	Default = Settings.AutoElite,
 	Flag = "Walver_AutoElite",
@@ -1806,8 +2589,9 @@ BossTab:AddToggle({
 		Settings.AutoElite = v
 	end,
 })
+Bind("AutoElite", "Walver_AutoElite")
 BossTab:AddToggle({
-	Name = "Auto Sea Beast",
+	Name = "🐙 Auto Sea Beast",
 	Description = "Farms the nearest sea beast",
 	Default = Settings.AutoSeaBeast,
 	Flag = "Walver_AutoSeaBeast",
@@ -1815,10 +2599,11 @@ BossTab:AddToggle({
 		Settings.AutoSeaBeast = v
 	end,
 })
+Bind("AutoSeaBeast", "Walver_AutoSeaBeast")
 
-BossTab:AddSection("Kill Specific Mob")
+BossTab:AddSection("🧟 Kill Specific Mob")
 BossTab:AddTextBox({
-	Name = "Mob Name",
+	Name = "🧟 Mob Name",
 	Description = "Exact enemy name (e.g. Bandit, Sea Soldier)",
 	Default = Settings.KillMobName,
 	Placeholder = "Enemy name",
@@ -1827,30 +2612,33 @@ BossTab:AddTextBox({
 		Settings.KillMobName = v
 	end,
 })
+Bind("KillMobName", "Walver_KillMobName")
 BossTab:AddToggle({
-	Name = "Auto Kill Mob",
-	Description = "Farms the mob named above",
+	Name = "🧟 Auto Kill Mob",
+	Description = "Farms the mob named above (teleports to its spawn)",
 	Default = Settings.AutoKillMob,
 	Flag = "Walver_AutoKillMob",
 	Callback = function(v)
 		Settings.AutoKillMob = v
 	end,
 })
+Bind("AutoKillMob", "Walver_AutoKillMob")
 
---// ---- PLAYER TAB ----
-local PlayerTab = Window:MakeTab({ Name = "Player", Icon = "user" })
+--// ---- 🏃 PLAYER TAB ----
+local PlayerTab = Window:MakeTab({ Name = "🏃 Player", Icon = "user" })
 
-PlayerTab:AddSection("Movement")
+PlayerTab:AddSection("🏃 Movement")
 PlayerTab:AddToggle({
-	Name = "WalkSpeed",
+	Name = "🏃 WalkSpeed",
 	Default = Settings.WalkSpeedOn,
 	Flag = "Walver_WalkSpeedOn",
 	Callback = function(v)
 		Settings.WalkSpeedOn = v
 	end,
 })
+Bind("WalkSpeedOn", "Walver_WalkSpeedOn")
 PlayerTab:AddSlider({
-	Name = "WalkSpeed Value",
+	Name = "🏃 WalkSpeed Value",
 	Min = 16,
 	Max = 500,
 	Increment = 1,
@@ -1860,16 +2648,18 @@ PlayerTab:AddSlider({
 		Settings.WalkSpeedValue = v
 	end,
 })
+Bind("WalkSpeedValue", "Walver_WalkSpeedValue")
 PlayerTab:AddToggle({
-	Name = "JumpPower",
+	Name = "🦘 JumpPower",
 	Default = Settings.JumpPowerOn,
 	Flag = "Walver_JumpPowerOn",
 	Callback = function(v)
 		Settings.JumpPowerOn = v
 	end,
 })
+Bind("JumpPowerOn", "Walver_JumpPowerOn")
 PlayerTab:AddSlider({
-	Name = "JumpPower Value",
+	Name = "🦘 JumpPower Value",
 	Min = 50,
 	Max = 500,
 	Increment = 5,
@@ -1879,17 +2669,19 @@ PlayerTab:AddSlider({
 		Settings.JumpPowerValue = v
 	end,
 })
+Bind("JumpPowerValue", "Walver_JumpPowerValue")
 PlayerTab:AddToggle({
-	Name = "Fly",
-	Description = "WASD + Space/Ctrl. Auto Farm tween also works on mobile",
+	Name = "🕊️ Fly",
+	Description = "WASD + Space/Ctrl to fly around",
 	Default = Settings.Fly,
 	Flag = "Walver_Fly",
 	Callback = function(v)
 		Settings.Fly = v
 	end,
 })
+Bind("Fly", "Walver_Fly")
 PlayerTab:AddSlider({
-	Name = "Fly Speed",
+	Name = "🕊️ Fly Speed",
 	Min = 10,
 	Max = 300,
 	Increment = 5,
@@ -1899,8 +2691,9 @@ PlayerTab:AddSlider({
 		Settings.FlySpeed = v
 	end,
 })
+Bind("FlySpeed", "Walver_FlySpeed")
 PlayerTab:AddToggle({
-	Name = "Noclip",
+	Name = "👻 Noclip",
 	Description = "Walk through walls",
 	Default = Settings.Noclip,
 	Flag = "Walver_Noclip",
@@ -1908,18 +2701,20 @@ PlayerTab:AddToggle({
 		Settings.Noclip = v
 	end,
 })
+Bind("Noclip", "Walver_Noclip")
 PlayerTab:AddToggle({
-	Name = "Infinite Jump",
+	Name = "🦘 Infinite Jump",
 	Default = Settings.InfiniteJump,
 	Flag = "Walver_InfiniteJump",
 	Callback = function(v)
 		Settings.InfiniteJump = v
 	end,
 })
+Bind("InfiniteJump", "Walver_InfiniteJump")
 
-PlayerTab:AddSection("Other")
+PlayerTab:AddSection("🛡️ Other")
 PlayerTab:AddToggle({
-	Name = "No Stun",
+	Name = "🛡️ No Stun",
 	Description = "Disables ragdoll / knockdown states",
 	Default = Settings.NoStun,
 	Flag = "Walver_NoStun",
@@ -1927,8 +2722,9 @@ PlayerTab:AddToggle({
 		Settings.NoStun = v
 	end,
 })
+Bind("NoStun", "Walver_NoStun")
 PlayerTab:AddToggle({
-	Name = "Anti AFK",
+	Name = "💤 Anti AFK",
 	Description = "Stops the 20 minute idle kick",
 	Default = Settings.AntiAFK,
 	Flag = "Walver_AntiAFK",
@@ -1936,8 +2732,9 @@ PlayerTab:AddToggle({
 		Settings.AntiAFK = v
 	end,
 })
+Bind("AntiAFK", "Walver_AntiAFK")
 PlayerTab:AddButton({
-	Name = "Reset Character",
+	Name = "💀 Reset Character",
 	Description = "Respawn (stuck? use this)",
 	Callback = function()
 		local hum = GetHumanoid()
@@ -1947,12 +2744,12 @@ PlayerTab:AddButton({
 	end,
 })
 
---// ---- ESP TAB ----
-local ESPTab = Window:MakeTab({ Name = "ESP", Icon = "eye" })
+--// ---- 👁️ ESP TAB ----
+local ESPTab = Window:MakeTab({ Name = "👁️ ESP", Icon = "eye" })
 
-ESPTab:AddSection("Visuals")
+ESPTab:AddSection("🔆 Visuals")
 ESPTab:AddToggle({
-	Name = "Fullbright",
+	Name = "🔆 Fullbright",
 	Description = "Brightens the map and removes fog",
 	Default = Settings.Fullbright,
 	Flag = "Walver_Fullbright",
@@ -1961,10 +2758,13 @@ ESPTab:AddToggle({
 		ApplyFullbright(v)
 	end,
 })
+Bind("Fullbright", "Walver_Fullbright", function(v)
+	ApplyFullbright(v)
+end)
 
-ESPTab:AddSection("ESP")
+ESPTab:AddSection("👁️ ESP")
 ESPTab:AddToggle({
-	Name = "Player ESP",
+	Name = "🔴 Player ESP",
 	Description = "Highlights players and shows bounty",
 	Default = Settings.PlayerESP,
 	Flag = "Walver_PlayerESP",
@@ -1972,8 +2772,9 @@ ESPTab:AddToggle({
 		Settings.PlayerESP = v
 	end,
 })
+Bind("PlayerESP", "Walver_PlayerESP")
 ESPTab:AddToggle({
-	Name = "Enemy ESP",
+	Name = "🟠 Enemy ESP",
 	Description = "Highlights enemies with remaining HP",
 	Default = Settings.EnemyESP,
 	Flag = "Walver_EnemyESP",
@@ -1981,8 +2782,9 @@ ESPTab:AddToggle({
 		Settings.EnemyESP = v
 	end,
 })
+Bind("EnemyESP", "Walver_EnemyESP")
 ESPTab:AddToggle({
-	Name = "Fruit ESP",
+	Name = "🟢 Fruit ESP",
 	Description = "Highlights devil fruits on the ground",
 	Default = Settings.FruitESP,
 	Flag = "Walver_FruitESP",
@@ -1990,8 +2792,9 @@ ESPTab:AddToggle({
 		Settings.FruitESP = v
 	end,
 })
+Bind("FruitESP", "Walver_FruitESP")
 ESPTab:AddToggle({
-	Name = "Chest ESP",
+	Name = "🟡 Chest ESP",
 	Description = "Highlights chests",
 	Default = Settings.ChestESP,
 	Flag = "Walver_ChestESP",
@@ -1999,8 +2802,9 @@ ESPTab:AddToggle({
 		Settings.ChestESP = v
 	end,
 })
+Bind("ChestESP", "Walver_ChestESP")
 ESPTab:AddToggle({
-	Name = "Island ESP",
+	Name = "🔵 Island ESP",
 	Description = "Highlights islands / locations",
 	Default = Settings.IslandESP,
 	Flag = "Walver_IslandESP",
@@ -2008,8 +2812,9 @@ ESPTab:AddToggle({
 		Settings.IslandESP = v
 	end,
 })
+Bind("IslandESP", "Walver_IslandESP")
 ESPTab:AddToggle({
-	Name = "Sea Beast ESP",
+	Name = "🩵 Sea Beast ESP",
 	Description = "Highlights sea beasts",
 	Default = Settings.SeaBeastESP,
 	Flag = "Walver_SeaBeastESP",
@@ -2017,19 +2822,30 @@ ESPTab:AddToggle({
 		Settings.SeaBeastESP = v
 	end,
 })
+Bind("SeaBeastESP", "Walver_SeaBeastESP")
+ESPTab:AddToggle({
+	Name = "🟣 NPC ESP",
+	Description = "Highlights quest givers and NPCs",
+	Default = Settings.NPCEsp,
+	Flag = "Walver_NPCEsp",
+	Callback = function(v)
+		Settings.NPCEsp = v
+	end,
+})
+Bind("NPCEsp", "Walver_NPCEsp")
 ESPTab:AddButton({
-	Name = "Clear All ESP",
+	Name = "🧹 Clear All ESP",
 	Callback = function()
 		ClearAllESP()
 	end,
 })
 
---// ---- FRUIT TAB ----
-local FruitTab = Window:MakeTab({ Name = "Fruit", Icon = "apple" })
+--// ---- 🍒 FRUIT TAB ----
+local FruitTab = Window:MakeTab({ Name = "🍒 Fruit", Icon = "apple" })
 
-FruitTab:AddSection("Collect")
+FruitTab:AddSection("🍒 Collect")
 FruitTab:AddToggle({
-	Name = "Auto Collect Fruit",
+	Name = "🍒 Auto Collect Fruit",
 	Description = "Flies to ground fruits and picks them up",
 	Default = Settings.AutoCollectFruit,
 	Flag = "Walver_AutoCollectFruit",
@@ -2037,8 +2853,9 @@ FruitTab:AddToggle({
 		Settings.AutoCollectFruit = v
 	end,
 })
+Bind("AutoCollectFruit", "Walver_AutoCollectFruit")
 FruitTab:AddToggle({
-	Name = "Auto Collect Chest",
+	Name = "🎁 Auto Collect Chest",
 	Description = "Flies to chests and opens them",
 	Default = Settings.AutoCollectChest,
 	Flag = "Walver_AutoCollectChest",
@@ -2046,8 +2863,9 @@ FruitTab:AddToggle({
 		Settings.AutoCollectChest = v
 	end,
 })
+Bind("AutoCollectChest", "Walver_AutoCollectChest")
 FruitTab:AddButton({
-	Name = "Collect Nearest Fruit Now",
+	Name = "🍒 Collect Nearest Fruit Now",
 	Callback = function()
 		task.spawn(function()
 			local fruits = ScanFruits()
@@ -2073,10 +2891,10 @@ FruitTab:AddButton({
 		end)
 	end,
 })
-FruitTab:AddParagraph("Tip", "Enable Fruit ESP + Auto Collect Fruit and the hub handles the rest. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
+FruitTab:AddParagraph("💡 Tip", "Enable 🟢 Fruit ESP + 🍒 Auto Collect Fruit and the hub handles the rest. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
 
---// ---- TELEPORT TAB ----
-local TeleportTab = Window:MakeTab({ Name = "Teleport", Icon = "map" })
+--// ---- 🗺️ TELEPORT TAB ----
+local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
 local locationNames = GetLocationNames()
 if #locationNames == 0 then
@@ -2084,9 +2902,9 @@ if #locationNames == 0 then
 end
 local selectedLocation = locationNames[1]
 
-TeleportTab:AddSection("Locations")
+TeleportTab:AddSection("🗺️ Locations")
 TeleportTab:AddDropdown({
-	Name = "Location",
+	Name = "🗺️ Location",
 	Description = "Islands / key locations in the current sea",
 	Options = locationNames,
 	Default = locationNames[1],
@@ -2096,7 +2914,7 @@ TeleportTab:AddDropdown({
 	end,
 })
 TeleportTab:AddButton({
-	Name = "Teleport",
+	Name = "⚡ Teleport",
 	Description = "Instant teleport to the selected location",
 	Callback = function()
 		local pos = GetLocationPos(selectedLocation)
@@ -2109,10 +2927,11 @@ TeleportTab:AddButton({
 	end,
 })
 TeleportTab:AddButton({
-	Name = "Tween To Location",
+	Name = "🕊️ Tween To Location",
 	Description = "Flies smoothly to the selected location",
 	Callback = function()
 		task.spawn(function()
+			SetStatus("✈️ Flying to: " .. tostring(selectedLocation))
 			local pos = GetLocationPos(selectedLocation)
 			if pos then
 				TweenTo(pos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 60)
@@ -2123,7 +2942,7 @@ TeleportTab:AddButton({
 	end,
 })
 TeleportTab:AddButton({
-	Name = "Teleport To Quest NPC",
+	Name = "📜 Teleport To Quest NPC",
 	Description = "Moves you to the NPC for your current level quest",
 	Callback = function()
 		task.spawn(function()
@@ -2142,24 +2961,98 @@ TeleportTab:AddButton({
 	end,
 })
 
-TeleportTab:AddSection("Team")
+TeleportTab:AddSection("🧍 NPCs")
+do
+	local npcNames = GetNPCList()
+	if #npcNames == 0 then
+		npcNames = { "None" }
+	end
+	local selectedNPC = npcNames[1]
+	local npcDropdown = TeleportTab:AddDropdown({
+		Name = "🧍 NPC",
+		Description = "Every quest giver / NPC in this sea",
+		Options = npcNames,
+		Default = npcNames[1],
+		Flag = "Walver_NPC",
+		Callback = function(v)
+			selectedNPC = v
+		end,
+	})
+	TeleportTab:AddButton({
+		Name = "⚡ Teleport To NPC",
+		Callback = function()
+			local npc = FindNPCByName(selectedNPC)
+			local root = npc and EnemyRoot(npc)
+			local hrp = GetRoot()
+			if root and hrp then
+				hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 3, 5))
+			else
+				Notify("Walver Hub", "NPC not found.", 3)
+			end
+		end,
+	})
+	TeleportTab:AddButton({
+		Name = "🔄 Refresh NPCs",
+		Callback = function()
+			task.spawn(function()
+				RefreshNPCCache()
+				pcall(function()
+					npcDropdown:Clear()
+				end)
+				local list = GetNPCList()
+				if #list > 0 then
+					pcall(function()
+						npcDropdown:Add(table.unpack(list))
+					end)
+				end
+				Notify("Walver Hub", "NPC list refreshed (" .. tostring(#list) .. ").", 3)
+			end)
+		end,
+	})
+end
+
+TeleportTab:AddSection("⚓ Team")
 TeleportTab:AddButton({
-	Name = "Join Pirates",
+	Name = "🏴‍☠️ Join Pirates",
 	Callback = function()
 		JoinTeam("Pirates")
 		Notify("Walver Hub", "Tried to join Pirates.", 3)
 	end,
 })
 TeleportTab:AddButton({
-	Name = "Join Marines",
+	Name = "🔫 Join Marines",
 	Callback = function()
 		JoinTeam("Marines")
 		Notify("Walver Hub", "Tried to join Marines.", 3)
 	end,
 })
 
---// ---- SHOP TAB ----
-local ShopTab = Window:MakeTab({ Name = "Shop", Icon = "shoppingcart" })
+TeleportTab:AddSection("🌊 Travel Between Seas")
+TeleportTab:AddParagraph("📍 Current Sea", SeaNames[CurrentSea] .. " — the hub shows only what works here.")
+TeleportTab:AddButton({
+	Name = "🌊 1️⃣ Travel To First Sea",
+	Description = "Needs to be unlocked in-game (story progress)",
+	Callback = function()
+		TravelToSea(1)
+	end,
+})
+TeleportTab:AddButton({
+	Name = "🏝️ 2️⃣ Travel To Second Sea",
+	Description = "Needs Level 700 + story progress",
+	Callback = function()
+		TravelToSea(2)
+	end,
+})
+TeleportTab:AddButton({
+	Name = "🌴 3️⃣ Travel To Third Sea",
+	Description = "Needs Level 1500 + story progress",
+	Callback = function()
+		TravelToSea(3)
+	end,
+})
+
+--// ---- 🛒 SHOP TAB ----
+local ShopTab = Window:MakeTab({ Name = "🛒 Shop", Icon = "shoppingcart" })
 
 local shopOptions = {}
 for _, entry in ipairs(ShopItems) do
@@ -2167,10 +3060,10 @@ for _, entry in ipairs(ShopItems) do
 end
 local selectedShopItem = shopOptions[1]
 
-ShopTab:AddSection("Buy")
+ShopTab:AddSection("🛒 Buy")
 ShopTab:AddDropdown({
-	Name = "Item",
-	Description = "Swords, fighting styles and items",
+	Name = "🛒 Item",
+	Description = "Swords, guns, fighting styles, Haki",
 	Options = shopOptions,
 	Default = selectedShopItem,
 	Flag = "Walver_ShopItem",
@@ -2179,7 +3072,7 @@ ShopTab:AddDropdown({
 	end,
 })
 ShopTab:AddButton({
-	Name = "Buy Selected",
+	Name = "💰 Buy Selected",
 	Description = "Stand near the correct NPC, then click",
 	Callback = function()
 		if BuyShopItem(selectedShopItem) then
@@ -2189,12 +3082,12 @@ ShopTab:AddButton({
 		end
 	end,
 })
-ShopTab:AddParagraph("Note", "Purchases only work while standing near the matching NPC (sword dealer, fighting style teacher, item shop). The game rejects them otherwise.")
+ShopTab:AddParagraph("📌 Note", "Purchases only work while standing near the matching NPC (sword dealer, fighting style teacher, item shop). The game rejects them otherwise.")
 
-ShopTab:AddSection("Codes")
+ShopTab:AddSection("🎁 Codes")
 ShopTab:AddButton({
-	Name = "Redeem All Codes",
-	Description = "Redeems every code in Utils/BloxFruits/Codes.json",
+	Name = "🎁 Redeem All Codes",
+	Description = "Redeems every known code at once",
 	Callback = function()
 		task.spawn(function()
 			local count = RedeemAllCodes()
@@ -2203,12 +3096,179 @@ ShopTab:AddButton({
 	end,
 })
 
---// ---- SETTINGS TAB ----
-local SettingsTab = Window:MakeTab({ Name = "Settings", Icon = "settings" })
+--// ---- 🔧 MISC TAB ----
+local MiscTab = Window:MakeTab({ Name = "🔧 Misc", Icon = "settings2" })
 
-SettingsTab:AddSection("Farm")
+MiscTab:AddSection("🚀 Performance (no lag)")
+MiscTab:AddToggle({
+	Name = "🚀 FPS Boost",
+	Description = "Disables particles, trails, beams, shadows and water waves",
+	Default = Settings.FPSBoost,
+	Flag = "Walver_FPSBoost",
+	Callback = function(v)
+		Settings.FPSBoost = v
+	end,
+})
+Bind("FPSBoost", "Walver_FPSBoost")
+MiscTab:AddToggle({
+	Name = "🖼️ Low Graphics",
+	Description = "Also strips textures/deals — biggest FPS gain, uglier map",
+	Default = Settings.LowGraphics,
+	Flag = "Walver_LowGraphics",
+	Callback = function(v)
+		Settings.LowGraphics = v
+	end,
+})
+Bind("LowGraphics", "Walver_LowGraphics")
+
+MiscTab:AddSection("🖥️ Server")
+MiscTab:AddButton({
+	Name = "🌐 Server Hop",
+	Description = "Join a random public server",
+	Callback = function()
+		Notify("Walver Hub", "Server hopping...", 3)
+		task.wait(0.5)
+		ServerHop()
+	end,
+})
+MiscTab:AddButton({
+	Name = "🔁 Rejoin",
+	Callback = function()
+		Rejoin()
+	end,
+})
+MiscTab:AddButton({
+	Name = "🆔 Copy Job ID",
+	Callback = function()
+		if CopyToClipboard(game.JobId) then
+			Notify("Walver Hub", "Job ID copied!", 3)
+		end
+	end,
+})
+
+--// ---- 🛡️ SAFETY TAB ----
+local SafetyTab = Window:MakeTab({ Name = "🛡️ Safety", Icon = "shield" })
+
+SafetyTab:AddSection("🚨 Staff Watch")
+SafetyTab:AddParagraph("🚨 How it works", "There is no public 'admin' API in Roblox, so you list the staff's names / user IDs here (comma separated). When one joins, the hub notifies you and acts.")
+SafetyTab:AddToggle({
+	Name = "🚪 Auto Leave On Staff Join",
+	Description = "Disconnects instantly when a listed name/user joins",
+	Default = Settings.AutoLeaveOnStaff,
+	Flag = "Walver_AutoLeaveOnStaff",
+	Callback = function(v)
+		Settings.AutoLeaveOnStaff = v
+	end,
+})
+Bind("AutoLeaveOnStaff", "Walver_AutoLeaveOnStaff")
+SafetyTab:AddToggle({
+	Name = "🔁 Auto Rejoin On Staff Join",
+	Description = "Hops to a fresh server instead of leaving (keeps farming)",
+	Default = Settings.AutoRejoinOnStaff,
+	Flag = "Walver_AutoRejoinOnStaff",
+	Callback = function(v)
+		Settings.AutoRejoinOnStaff = v
+	end,
+})
+Bind("AutoRejoinOnStaff", "Walver_AutoRejoinOnStaff")
+SafetyTab:AddTextBox({
+	Name = "👤 Staff Names",
+	Description = "Comma separated, e.g. SomeAdmin, AnotherMod",
+	Default = Settings.StaffNames,
+	Placeholder = "Name1, Name2",
+	Flag = "Walver_StaffNames",
+	Callback = function(v)
+		Settings.StaffNames = v
+	end,
+})
+Bind("StaffNames", "Walver_StaffNames")
+SafetyTab:AddTextBox({
+	Name = "🆔 Staff User IDs",
+	Description = "Comma separated Roblox user IDs",
+	Default = Settings.StaffUserIds,
+	Placeholder = "123456, 789012",
+	Flag = "Walver_StaffUserIds",
+	Callback = function(v)
+		Settings.StaffUserIds = v
+	end,
+})
+Bind("StaffUserIds", "Walver_StaffUserIds")
+
+SafetyTab:AddSection("🕵️ Anti-Ban (human-like)")
+SafetyTab:AddToggle({
+	Name = "🎲 Humanized Attacks",
+	Description = "Random ±30% attack delay + small hover wobble so the pattern is not robotic",
+	Default = Settings.HumanizeAttacks,
+	Flag = "Walver_HumanizeAttacks",
+	Callback = function(v)
+		Settings.HumanizeAttacks = v
+	end,
+})
+Bind("HumanizeAttacks", "Walver_HumanizeAttacks")
+SafetyTab:AddToggle({
+	Name = "🤝 Don't Attack Friends",
+	Description = "Bounty Hunter skips your Roblox friends",
+	Default = Settings.DontAttackFriends,
+	Flag = "Walver_DontAttackFriends",
+	Callback = function(v)
+		Settings.DontAttackFriends = v
+	end,
+})
+Bind("DontAttackFriends", "Walver_DontAttackFriends")
+
+SafetyTab:AddSection("⏱️ Session Safety")
+SafetyTab:AddToggle({
+	Name = "🔄 Auto Rejoin Every X Hours",
+	Description = "Refreshes your session to avoid ultra-long-session flags; farming resumes automatically",
+	Default = Settings.AutoRejoinHours,
+	Flag = "Walver_AutoRejoinHours",
+	Callback = function(v)
+		Settings.AutoRejoinHours = v
+	end,
+})
+Bind("AutoRejoinHours", "Walver_AutoRejoinHours")
+SafetyTab:AddSlider({
+	Name = "⏱️ Rejoin After (hours)",
+	Min = 1,
+	Max = 12,
+	Increment = 1,
+	Default = Settings.RejoinHours,
+	Flag = "Walver_RejoinHours",
+	Callback = function(v)
+		Settings.RejoinHours = v
+	end,
+})
+Bind("RejoinHours", "Walver_RejoinHours")
+SafetyTab:AddToggle({
+	Name = "🐌 Auto Hop On Low FPS",
+	Description = "If FPS stays below the limit for a minute, hop to a better server",
+	Default = Settings.FPSWatch,
+	Flag = "Walver_FPSWatch",
+	Callback = function(v)
+		Settings.FPSWatch = v
+	end,
+})
+Bind("FPSWatch", "Walver_FPSWatch")
+SafetyTab:AddSlider({
+	Name = "🐌 FPS Limit",
+	Min = 10,
+	Max = 60,
+	Increment = 5,
+	Default = Settings.FPSLimit,
+	Flag = "Walver_FPSLimit",
+	Callback = function(v)
+		Settings.FPSLimit = v
+	end,
+})
+Bind("FPSLimit", "Walver_FPSLimit")
+SafetyTab:AddParagraph("🛡️ Reminder", "No script is 100% undetectable. Play smart: use humanized attacks, moderate speeds, an alt account, and these safety toggles.")
+
+--// ---- ⚙️ SETTINGS TAB ----
+local SettingsTab = Window:MakeTab({ Name = "⚙️ Settings", Icon = "settings" })
+
+SettingsTab:AddSection("⚙️ Farm Settings")
 SettingsTab:AddSlider({
-	Name = "Tween Speed",
+	Name = "✈️ Tween Speed",
 	Description = "Studs/sec used when flying to NPCs / enemies / locations",
 	Min = 50,
 	Max = 1000,
@@ -2219,9 +3279,10 @@ SettingsTab:AddSlider({
 		Settings.TweenSpeed = v
 	end,
 })
+Bind("TweenSpeed", "Walver_TweenSpeed")
 SettingsTab:AddSlider({
-	Name = "Attack Delay (x0.1s)",
-	Description = "2 = click every 0.2s. Lower = faster (riskier)",
+	Name = "🖱️ Attack Delay (x0.1s)",
+	Description = "2 = attack every 0.2s. Lower = faster (riskier)",
 	Min = 1,
 	Max = 20,
 	Increment = 1,
@@ -2231,27 +3292,11 @@ SettingsTab:AddSlider({
 		Settings.AttackDelayTenths = v
 	end,
 })
+Bind("AttackDelayTenths", "Walver_AttackDelay")
 
-SettingsTab:AddSection("Server")
-SettingsTab:AddButton({
-	Name = "Server Hop",
-	Description = "Join a random public server",
-	Callback = function()
-		Notify("Walver Hub", "Server hopping...", 3)
-		task.wait(0.5)
-		ServerHop()
-	end,
-})
-SettingsTab:AddButton({
-	Name = "Rejoin",
-	Callback = function()
-		Rejoin()
-	end,
-})
-
-SettingsTab:AddSection("UI")
+SettingsTab:AddSection("🎨 UI")
 SettingsTab:AddSlider({
-	Name = "UI Scale (%)",
+	Name = "🔍 UI Scale (%)",
 	Min = 60,
 	Max = 160,
 	Increment = 5,
@@ -2264,7 +3309,7 @@ SettingsTab:AddSlider({
 	end,
 })
 SettingsTab:AddButton({
-	Name = "Destroy UI",
+	Name = "🗑️ Destroy UI",
 	Description = "Stops Walver Hub completely (re-execute to bring it back)",
 	Callback = function()
 		ClearAllESP()
@@ -2276,49 +3321,216 @@ SettingsTab:AddButton({
 		pcall(function()
 			Library:Destroy()
 		end)
+		pcall(function()
+			if Gen.WalverToggleGui then
+				Gen.WalverToggleGui:Destroy()
+				Gen.WalverToggleGui = nil
+			end
+		end)
 	end,
 })
-SettingsTab:AddParagraph("About", "Walver Hub v1.1 - Blox Fruits only. Auto Farm, Boss, Elite, Sea Beast, ESP, Fruits, Teleport, Shop, Player mods. RightControl hides/shows the UI. Use at your own risk - exploits can get your account banned.")
+SettingsTab:AddParagraph("ℹ️ About", "Walver Hub " .. VERSION .. " — Blox Fruits. Auto Farm, Kill Aura, Boss/Elite/Sea Beast, Bounty Hunter, 7x ESP, Fruits, Teleport, Shop, FPS Boost. Your settings save automatically and reload next execute. RightControl hides/shows the UI; the floating logo button also toggles it. Use at your own risk — exploits can get your account banned.")
 
---// [22] Start ------------------------------------------------------------------
+--// [30] Config sync (saved flags -> Settings) -----------------------------------
+task.spawn(function()
+	task.wait(0.6)
+	for _, b in ipairs(Bindings) do
+		local ok, v = pcall(function()
+			return Window.Flags[b.flag]
+		end)
+		if ok and v ~= nil then
+			if b.setting == "SkillKeys" then
+				local map = {}
+				if type(v) == "table" then
+					for _, key in ipairs(v) do
+						map[key] = true
+					end
+				end
+				Settings.SkillKeys = map
+			else
+				Settings[b.setting] = v
+			end
+			if b.apply then
+				pcall(b.apply, v)
+			end
+		end
+	end
+	-- Pick a default weapon if none chosen yet.
+	if Settings.Weapon == "None" then
+		local opts = GetWeaponOptions()
+		if #opts > 1 then
+			Settings.Weapon = opts[2]
+		end
+	end
+	EquipSelected()
+end)
+
+--// [31] Floating toggle button (tap = open/close the UI, drag to move) ----------
+task.spawn(function()
+	task.wait(0.3)
+	if not Alive() then
+		return
+	end
+	local logoAsset = LoadImageAsset(BASE_URL .. "Assets/Logo.png", "walver_logo.png")
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "WalverHubToggle"
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 999999
+
+	local parented = false
+	pcall(function()
+		local root = (gethui and gethui()) or game:GetService("CoreGui")
+		gui.Parent = root
+		parented = true
+	end)
+	if not parented then
+		pcall(function()
+			gui.Parent = Player:FindFirstChildOfClass("PlayerGui")
+		end)
+	end
+
+	local btn
+	if logoAsset then
+		btn = Instance.new("ImageButton")
+		btn.Image = logoAsset
+		btn.BackgroundTransparency = 1
+	else
+		btn = Instance.new("TextButton")
+		btn.Text = "W"
+		btn.Font = Enum.Font.GothamBlack
+		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		btn.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
+		btn.BorderSizePixel = 0
+	end
+	btn.Name = "Toggle"
+	btn.Size = UDim2.fromOffset(52, 52)
+	btn.Position = UDim2.new(0, 14, 0.45, 0)
+	btn.AutoButtonColor = true
+	btn.Parent = gui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 12)
+	corner.Parent = btn
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(124, 92, 255)
+	stroke.Thickness = 2
+	stroke.Parent = btn
+
+	Gen.WalverToggleGui = gui
+
+	-- Drag + tap detection
+	local dragging = false
+	local moved = false
+	local dragStart, startPos
+
+	btn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			moved = false
+			dragStart = input.Position
+			startPos = btn.Position
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			if math.abs(delta.X) + math.abs(delta.Y) > 8 then
+				moved = true
+			end
+			if moved then
+				btn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			end
+		end
+	end)
+
+	btn.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if dragging and not moved and Alive() then
+				-- Tap: open / close the hub UI
+				pcall(function()
+					Window:Minimize()
+				end)
+			end
+			dragging = false
+		end
+	end)
+end)
+
+--// [32] Start ------------------------------------------------------------------
 task.spawn(FarmLoop)
+task.spawn(KillAuraLoop)
+task.spawn(PlayerHunterLoop)
 task.spawn(CollectLoop)
 task.spawn(ESPLoop)
 task.spawn(PlayerModsLoop)
 task.spawn(FlyLoop)
+task.spawn(BoostLoop)
+task.spawn(AutoBusoLoop)
 task.spawn(AutoStatsLoop)
+task.spawn(StaffWatchLoop)
+task.spawn(SessionRefreshLoop)
+task.spawn(FPSWatchLoop)
 
+-- Live Info tab updater (status / profile / server) — Void-hub style.
 task.spawn(function()
 	while Alive() do
-		local level = GetLevel()
-		local quest = PickQuestForLevel(level)
-		local questText = "None (enable Auto Farm Level)"
-		if quest then
-			questText = quest.Quest .. " -> " .. quest.Name .. " (Lv " .. tostring(quest.LevelReq) .. ")"
+		-- Idle watchdog
+		if tick() - HubStatusTime > 3 then
+			HubStatus = "🌙 Idle — turn on Auto Farm / Kill Aura / Collect in the tabs"
 		end
-		if infoPara and infoPara.DESCRIPTION_LABEL then
-			pcall(function()
-				infoPara.DESCRIPTION_LABEL.Text = "Level: " .. tostring(level) .. " | Quest: " .. questText
-			end)
-		end
-		task.wait(5)
+		pcall(function()
+			statusPara.DESCRIPTION_LABEL.Text = HubStatus
+		end)
+
+		pcall(function()
+			local bounty = GetBounty()
+			local fragments = GetDataValue("Fragments")
+			local race = GetDataValue("Race")
+			local lines = {}
+			table.insert(lines, "👤 " .. Player.DisplayName .. " (@" .. Player.Name .. ")")
+			table.insert(lines, "⭐ Level: " .. tostring(GetLevel()))
+			if bounty ~= nil then
+				table.insert(lines, "💰 Bounty/Honor: " .. tostring(bounty))
+			end
+			if fragments ~= nil then
+				table.insert(lines, "💎 Fragments: " .. tostring(fragments))
+			end
+			if race ~= nil then
+				table.insert(lines, "🧬 Race: " .. tostring(race))
+			end
+			profilePara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
+		end)
+
+		pcall(function()
+			local uptime = math.floor(tick() - StartTick)
+			local hours = math.floor(uptime / 3600)
+			local minutes = math.floor((uptime % 3600) / 60)
+			local seconds = uptime % 60
+			local uptimeText = string.format("%02d:%02d:%02d", hours, minutes, seconds)
+			local lines = {}
+			table.insert(lines, "🖥️ FPS: " .. tostring(HubInfo.FPS) .. "  |  📶 Ping: " .. tostring(HubInfo.Ping) .. " ms")
+			table.insert(lines, "👥 Players: " .. tostring(Players.NumPlayers) .. " / " .. tostring(HubInfo.MaxPlayers) .. "  |  🌊 " .. SeaNames[CurrentSea])
+			table.insert(lines, "⏱️ Session: " .. uptimeText .. "  |  🧩 " .. HubInfo.Executor)
+			table.insert(lines, "🆔 Job: " .. tostring(game.JobId))
+			serverPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
+		end)
+
+		task.wait(1)
 	end
 end)
 
+-- Populate weapons shortly after load
 task.spawn(function()
-	task.wait(2)
-	for _, name in ipairs(GetWeaponOptions()) do
-		pcall(function()
-			weaponDropdown.ADD_DROPDOWN_OPTION(name)
-		end)
-	end
-	if Settings.Weapon == "None" then
-		local options = GetWeaponOptions()
-		if #options > 1 then
-			Settings.Weapon = options[2]
-		end
-	end
-	EquipSelected()
+	task.wait(3)
+	pcall(function()
+		weaponDropdown:Clear()
+	end)
+	pcall(function()
+		weaponDropdown:Add(table.unpack(GetWeaponOptions()))
+	end)
 end)
 
 -- Loader setting: auto-join team (Settings table passed to the loadstring)
@@ -2329,7 +3541,8 @@ if LoaderSettings.JoinTeam == "Pirates" or LoaderSettings.JoinTeam == "Marines" 
 	end)
 end
 
-Notify("Walver Hub", "Loaded! Main tab -> Auto Farm Level.", 6)
-warn("[Walver Hub] Loaded successfully for " .. Player.Name)
+SetStatus("🌙 Idle — turn on Auto Farm in the ⚔️ Main tab (" .. SeaNames[CurrentSea] .. ")")
+Notify("Walver Hub", "Loaded " .. VERSION .. " in " .. SeaNames[CurrentSea] .. "! Tap the floating logo to open/close.", 6)
+warn("[Walver Hub] Loaded " .. VERSION .. " for " .. Player.Name .. " via " .. HubInfo.Executor .. " | " .. SeaNames[CurrentSea])
 
 return Settings
