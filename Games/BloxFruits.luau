@@ -107,6 +107,15 @@ local StartTick = tick()
 local HubStatus = "🌙 Starting up..."
 local HubStatusTime = tick()
 
+-- Diagnostics: recent errors and which loops are alive. Shown in the Info tab.
+local Diag = { Errors = {}, Running = {} }
+local function RecordError(source, err)
+	table.insert(Diag.Errors, 1, { source = source, text = tostring(err), at = tick() })
+	while #Diag.Errors > 8 do
+		table.remove(Diag.Errors)
+	end
+end
+
 local function SetStatus(text)
 	HubStatus = text
 	HubStatusTime = tick()
@@ -1289,6 +1298,7 @@ local function FarmLoop()
 			local ok, err = pcall(FarmStep)
 			if not ok and tick() - lastWarn > 5 then
 				lastWarn = tick()
+				RecordError("Farm", err)
 				warn("[Walver Hub] Farm error: " .. tostring(err))
 			end
 			task.wait(0.1) -- always yield once per pass: never a busy loop
@@ -2343,11 +2353,63 @@ local profilePara = InfoTab:AddParagraph("You", "Loading...")
 InfoTab:AddSection("🌍 Server Info")
 local serverPara = InfoTab:AddParagraph("Server", "Loading...")
 
+-- Plain-text health report: pasted into Discord when something doesn't work.
+local function BuildDiagReport()
+	local lines = {}
+	local function add(text)
+		table.insert(lines, text)
+	end
+	add("Walver Hub " .. VERSION .. " | " .. tostring(CurrentSea and SeaNames[CurrentSea] or "Unknown sea") .. " | " .. HubInfo.Executor)
+	add("PlaceId " .. tostring(game.PlaceId) .. " | Players " .. tostring(#Players:GetPlayers()) .. " | Ping " .. tostring(HubInfo.Ping) .. "ms")
+	add("Remotes: " .. (CommF_ and "CommF_ found" or "CommF_ MISSING (quests, stats and travel will not work)"))
+	local enemies = GetEnemiesFolder()
+	add("Enemies folder: " .. (enemies and (tostring(#enemies:GetChildren()) .. " models") or "MISSING"))
+	local char = GetCharacter()
+	local hum = GetHumanoid(char)
+	add("Character: " .. (char and "found" or "missing") .. " | Health " .. (hum and tostring(math.floor(hum.Health)) or "n/a"))
+	local tool = GetEquippedTool()
+	add("Weapon: " .. (tool and tool.Name or "none equipped"))
+	local running = 0
+	for _, on in pairs(Diag.Running) do
+		if on then
+			running = running + 1
+		end
+	end
+	add("Loops running: " .. tostring(running) .. "/13")
+	add("Status: " .. tostring(HubStatus))
+	if #Diag.Errors == 0 then
+		add("Recent errors: none")
+	else
+		add("Recent errors (newest first):")
+		for i, e in ipairs(Diag.Errors) do
+			if i > 5 then
+				break
+			end
+			add("  [" .. e.source .. "] " .. string.sub(e.text, 1, 160))
+		end
+	end
+	return table.concat(lines, "\n")
+end
+
 InfoTab:AddSection("📊 Session Stats")
 local sessionPara = InfoTab:AddParagraph("This session", "Starting...")
 
 InfoTab:AddSection("🛡️ Protection")
 local protectPara = InfoTab:AddParagraph("Active safety", "Loading...")
+
+InfoTab:AddSection("🩺 Diagnostics")
+local diagPara = InfoTab:AddParagraph("Health check", "Checking...")
+InfoTab:AddButton({
+	Name = "📋 Copy Diagnostics Report",
+	Description = "Copies the health report. Paste it in Discord when a feature doesn't work.",
+	Callback = function()
+		if CopyToClipboard(BuildDiagReport()) then
+			Notify("Walver Hub", "Diagnostics copied to clipboard.", 4)
+		else
+			Notify("Walver Hub", "Clipboard not supported by this executor. Read the Health check instead.", 6)
+		end
+	end,
+})
 
 InfoTab:AddSection("💬 Community")
 pcall(function()
@@ -3670,11 +3732,14 @@ end)
 local function Supervise(name, fn)
 	local failures = 0
 	while Alive() do
+		Diag.Running[name] = true
 		local ok, err = pcall(fn)
+		Diag.Running[name] = false
 		if ok then
 			return
 		end
 		failures = failures + 1
+		RecordError(name, err)
 		if failures <= 3 or failures % 20 == 0 then
 			warn("[Walver Hub] " .. name .. " error (" .. tostring(failures) .. "): " .. tostring(err))
 		end
@@ -3697,6 +3762,7 @@ task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)
 
 -- Live Info tab updater (status / profile / server) — Void-hub style.
+local lastDiagAt = 0
 task.spawn(function()
 	while Alive() do
 		-- Idle watchdog
@@ -3778,6 +3844,13 @@ task.spawn(function()
 			}
 			protectPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
 		end)
+
+		if tick() - lastDiagAt >= 3 then
+			lastDiagAt = tick()
+			pcall(function()
+				diagPara.DESCRIPTION_LABEL.Text = BuildDiagReport()
+			end)
+		end
 
 		task.wait(1)
 	end
