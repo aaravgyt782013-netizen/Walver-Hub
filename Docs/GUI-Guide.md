@@ -250,4 +250,8 @@ Then the hub adapts like Redz/Void hub:
 | 🛡️ Safe Mode Tween Cap (Settings tab, default 350, 100–1000) | The top tween speed while Safe Mode is on. Turn Safe Mode off to remove the cap. |
 | ✈️ Tween Speed (Settings tab, now up to 1500) | Studs per second for every trip. |
 | ⏹ Stop Movement (Settings and Teleport tabs) | Stops the current trip now. Turn off farm toggles to stop it restarting. |
+| 🐙 Sea Beast Filter (Boss tab) | Comma-separated name parts, e.g. `Leviathan`. Empty means any sea beast. |
+| 🐙 Sea Beast Hover Height (Boss tab, default 40, 10–150) | Studs above a sea beast while you attack. |
+| ⏱️ Sea Beast Max Fight (Boss tab, default 240 s, 60–600) | Skips a sea beast that takes longer than this. |
+| ⛵ Auto Sea Event + Sea Event Names (Boss tab) | Farms sea event enemies whose names contain any listed part. The default names are a guess. Check them in game. |
 
