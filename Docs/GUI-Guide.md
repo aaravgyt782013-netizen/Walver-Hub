@@ -229,3 +229,13 @@ Then the hub adapts like Redz/Void hub:
 - **Auto Boss Farm "None" mode is now universal**: finds the nearest enemy the game itself flags `IsBoss`/`RaidBoss` — works for raid bosses (Cake Prince, Dough King, Soul Reaper, rip_indra…) without any name list.
 - **🧍 Teleport To Any NPC** (Teleport tab): dropdown of every NPC in the sea + refresh button.
 - **Reset Stats** button in Shop (`BlackbeardReward Refund`).
+
+## 🆕 v2.2 additions
+
+| Setting | What it does |
+|---|---|
+| 🛡️ Safe Mode (Safety tab, on by default) | Caps WalkSpeed at 40, Fly at 80 and JumpPower at 120. Teleports become smooth tweens. Attacks and remote calls are paced to a human rhythm. Turn it off for maximum speed, at higher risk. |
+| ☕ Random Breaks (Safety tab, on by default) | Rests 45–150 s every 25–45 minutes of farming. The Info tab shows a countdown to the next break. |
+| 🎨 Theme (Settings tab) | Nebula Violet (default), Abyss Ocean, Ember Gold, or the classic Darker. Your choice is saved. |
+| 📊 This session / 🛡️ Protection (Info tab) | Live kills, quests done, levels and bounty gained, plus which safety features are on. |
+
