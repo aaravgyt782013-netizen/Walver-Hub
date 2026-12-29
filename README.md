@@ -31,6 +31,16 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.2.2
+
+- **🌀 Full tween system.** Every move (NPCs, enemies, islands, fruit, chests, teleports) now runs through one engine.
+- **🧱 Tween through walls.** Your collisions are off during a trip and restored when it ends (toggle in Settings).
+- **⚡ Speed.** Tween Speed goes up to 1500 studs/s. Safe Mode caps it at the Safe Mode Tween Cap (default 350, range 100–1000). Turn Safe Mode off to remove the cap.
+- **🌀 Tween Mode.** Smooth (default) flies at the set speed. Instant jumps in one step, and is never used while Safe Mode is on.
+- **⬆️ Arc height.** Lifts the trip over obstacles. 0 is a straight line.
+- **⏹ Stop Movement.** Stops the current tween now, from Settings or the Teleport tab.
+- **🕊️ Hover while moving.** The character stays in the air for the whole trip, and the low-HP escape cancels any trip in progress.
+
 ## What's new in v2.2.1
 
 - **🕊️ Hover that does not fall.** A per-frame anchor holds the character at the farm height while it moves, tweens and attacks. Gravity no longer drops it between attack steps.

@@ -244,4 +244,10 @@ Then the hub adapts like Redz/Void hub:
 | 🕊️ Escape Height (Safety tab, default 300, 100–600) | How many studs above the escape point to hover. |
 | 🚢 Travel To Sea (Teleport tab) | Asks the server to move you to another sea. If the server refuses, the hub says so and retries once. Check the level and story requirements listed on the button. |
 | 🩺 Escape status (Info tab, Diagnostics) | Shows whether the escape is active and the HP percent it starts at. |
+| 🌀 Tween Mode (Settings tab, default Smooth) | Smooth flies at Tween Speed. Instant jumps in one step. Instant is never used while Safe Mode is on. |
+| 🧱 Tween Through Walls (Settings tab, on by default) | Your collisions are off for the length of a trip, then restored. Walls, gates and floors don't stop you. |
+| ⬆️ Tween Arc Height (Settings tab, default 0, 0–300) | Lifts the middle of a trip so it clears obstacles. 0 is a straight line. |
+| 🛡️ Safe Mode Tween Cap (Settings tab, default 350, 100–1000) | The top tween speed while Safe Mode is on. Turn Safe Mode off to remove the cap. |
+| ✈️ Tween Speed (Settings tab, now up to 1500) | Studs per second for every trip. |
+| ⏹ Stop Movement (Settings and Teleport tabs) | Stops the current trip now. Turn off farm toggles to stop it restarting. |
 

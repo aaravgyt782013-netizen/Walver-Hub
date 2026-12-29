@@ -16,7 +16,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.2.1"
+local VERSION = "v2.2.2"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -238,6 +238,11 @@ local Settings = {
 	SafeMode = true,
 	RandomBreaks = true,
 	Theme = "Nebula Violet",
+	-- Tween system (v2.2.2)
+	TweenMode = "Smooth",
+	TweenThroughWalls = true,
+	TweenArcHeight = 0,
+	TweenSafeCap = 350,
 	-- Low-HP escape (v2.2.1)
 	EscapeLowHP = true,
 	EscapeHPPercent = 50,
@@ -682,39 +687,133 @@ end
 local Escaping = false
 local EscapeOrigin = nil
 
-local function TweenTo(pos, speed, timeout)
-	speed = speed or Settings.TweenSpeed
-	timeout = timeout or 15
-	if Settings.SafeMode then
-		speed = math.min(speed, 350)
+--// Tween engine --------------------------------------------------------------
+-- One engine for every move: NPCs, enemies, islands, fruit, chests and teleports.
+--   Smooth  : fly a straight path at Settings.TweenSpeed (optional arc over walls).
+--   Instant : one CFrame jump (only when Safe Mode is off).
+--   Through walls: your collisions are off for the trip and restored after.
+-- The hover anchor keeps the character in the air the whole way, so it never drops.
+local TweenCancelId = 0
+
+local function SaveCollisions(char)
+	local saved = {}
+	for _, part in ipairs(char:GetChildren()) do
+		if part:IsA("BasePart") then
+			saved[part] = part.CanCollide
+		end
 	end
+	return saved
+end
+
+local function RestoreCollisions(saved)
+	for part, value in pairs(saved) do
+		pcall(function()
+			if part.Parent then
+				part.CanCollide = value
+			end
+		end)
+	end
+end
+
+local function TweenTo(pos, speed, timeout, opts)
+	opts = opts or {}
+	speed = speed or Settings.TweenSpeed
+	if Settings.SafeMode then
+		speed = math.min(speed, Settings.TweenSafeCap or 350)
+	end
+	speed = math.max(speed, 20)
+	local cancelId = TweenCancelId
+
+	local char = GetCharacter()
+	local hrp = GetRoot(char)
+	local hum = GetHumanoid(char)
+	if not char or not hrp or not hum or hum.Health <= 0 or Escaping then
+		task.wait(0.2)
+		return false
+	end
+
+	local start = hrp.Position
+	local delta = pos - start
+	local dist = delta.Magnitude
+	if dist <= 4 then
+		SetAnchor(CFrame.new(start))
+		RunService.Heartbeat:Wait()
+		return true
+	end
+
+	-- Instant jumps are never used in Safe Mode, even when a button asks for one.
+	local wantInstant = (opts.instant or Settings.TweenMode == "Instant") and not Settings.SafeMode
+	if wantInstant then
+		SetAnchor(CFrame.new(pos))
+		RunService.Heartbeat:Wait()
+		return true
+	end
+
+	local limit = math.max(timeout or 15, dist / speed + 4)
+	local arc = Settings.TweenArcHeight or 0
+	local saved = Settings.TweenThroughWalls and SaveCollisions(char) or nil
+	local traveled = 0
 	local startTick = tick()
+	local arrived = false
+
 	while Alive() do
-		local char = GetCharacter()
-		local hrp = GetRoot(char)
-		local hum = GetHumanoid(char)
-		if not char or not hrp or not hum or hum.Health <= 0 then
-			task.wait(0.2)
-			return false
+		if cancelId ~= TweenCancelId or Escaping then
+			break
 		end
-		local delta = pos - hrp.Position
-		local dist = delta.Magnitude
-		if dist <= 4 then
-			SetAnchor(CFrame.new(hrp.Position))
-			RunService.Heartbeat:Wait()
-			return true
-		end
-		if tick() - startTick > timeout then
-			return false
+		if tick() - startTick > limit then
+			break
 		end
 		local dt = RunService.Heartbeat:Wait()
 		if not dt or dt == 0 then
 			dt = 1 / 60
 		end
-		local step = math.min(dist, speed * dt)
-		SetAnchor(CFrame.lookAt(hrp.Position + (delta / dist) * step, pos))
+		local root = GetRoot()
+		local hm = GetHumanoid()
+		if not root or not hm or hm.Health <= 0 then
+			break
+		end
+
+		traveled = math.min(dist, traveled + speed * dt)
+		local t = traveled / dist
+		local point = start + delta * t
+		-- Arc: rise over obstacles in the middle of the trip, land at the target.
+		point = point + Vector3.new(0, arc * math.sin(math.pi * t), 0)
+		local cf = CFrame.new(point)
+		if (pos - point).Magnitude > 0.5 then
+			cf = CFrame.lookAt(point, pos)
+		end
+		SetAnchor(cf)
+
+		if saved then
+			for part in pairs(saved) do
+				pcall(function()
+					if part.Parent then
+						part.CanCollide = false
+					end
+				end)
+			end
+		end
+
+		if traveled >= dist then
+			arrived = true
+			break
+		end
 	end
-	return false
+
+	if arrived then
+		SetAnchor(CFrame.new(pos))
+	end
+	if saved then
+		RestoreCollisions(saved)
+	end
+	return arrived
+end
+
+-- Stop the current movement now. Farm loops will start a new move if their
+-- toggles are still on, so turn those off first to stop completely.
+local function StopTween()
+	TweenCancelId = TweenCancelId + 1
+	SetStatus("⏹ Movement stopped")
 end
 
 -- Targets we gave up on (stuck protection) are skipped for a while.
@@ -725,15 +824,7 @@ end
 
 -- Move next to a spot: smooth tween in Safe Mode, instant CFrame otherwise.
 local function MoveNear(pos)
-	if Settings.SafeMode then
-		return TweenTo(pos, Settings.TweenSpeed, 30)
-	end
-	local hrp = GetRoot()
-	if not hrp then
-		return false
-	end
-	hrp.CFrame = CFrame.new(pos)
-	return true
+	return TweenTo(pos, Settings.TweenSpeed, 30)
 end
 
 --// [12] Quest logic ------------------------------------------------------------
@@ -3218,7 +3309,7 @@ TeleportTab:AddButton({
 		local pos = GetLocationPos(selectedLocation)
 		local hrp = GetRoot()
 		if pos and hrp then
-			MoveNear(pos + Vector3.new(0, 5, 0))
+			TweenTo(pos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 30, { instant = true })
 		else
 			Notify("Walver Hub", "Location not found in this sea.", 3)
 		end
@@ -3257,6 +3348,12 @@ TeleportTab:AddButton({
 			end
 		end)
 	end,
+})
+
+TeleportTab:AddButton({
+	Name = "⏹ Stop Movement",
+	Description = "Stops the current tween now",
+	Callback = StopTween,
 })
 
 TeleportTab:AddSection("🧍 NPCs")
@@ -3642,7 +3739,7 @@ SettingsTab:AddSlider({
 	Name = "✈️ Tween Speed",
 	Description = "Studs/sec used when flying to NPCs / enemies / locations",
 	Min = 50,
-	Max = 1000,
+	Max = 1500,
 	Increment = 10,
 	Default = Settings.TweenSpeed,
 	Flag = "Walver_TweenSpeed",
@@ -3651,6 +3748,59 @@ SettingsTab:AddSlider({
 	end,
 })
 Bind("TweenSpeed", "Walver_TweenSpeed")
+SettingsTab:AddSection("🌀 Tween System")
+SettingsTab:AddDropdown({
+	Name = "🌀 Tween Mode",
+	Description = "Smooth = fly at Tween Speed. Instant = one jump (never used in Safe Mode)",
+	Options = { "Smooth", "Instant" },
+	Default = Settings.TweenMode,
+	Flag = "Walver_TweenMode",
+	Callback = function(v)
+		Settings.TweenMode = v
+	end,
+})
+Bind("TweenMode", "Walver_TweenMode")
+SettingsTab:AddToggle({
+	Name = "🧱 Tween Through Walls",
+	Description = "Your collisions are off during a tween, so walls, gates and floors don't block the trip",
+	Default = Settings.TweenThroughWalls,
+	Flag = "Walver_TweenThroughWalls",
+	Callback = function(v)
+		Settings.TweenThroughWalls = v
+	end,
+})
+Bind("TweenThroughWalls", "Walver_TweenThroughWalls")
+SettingsTab:AddSlider({
+	Name = "⬆️ Tween Arc Height",
+	Description = "Lifts the trip over obstacles. 0 = straight line",
+	Min = 0,
+	Max = 300,
+	Increment = 10,
+	Default = Settings.TweenArcHeight,
+	Flag = "Walver_TweenArcHeight",
+	Callback = function(v)
+		Settings.TweenArcHeight = v
+	end,
+})
+Bind("TweenArcHeight", "Walver_TweenArcHeight")
+SettingsTab:AddSlider({
+	Name = "🛡️ Safe Mode Tween Cap",
+	Description = "Top tween speed while Safe Mode is on. Turn Safe Mode off to remove the cap",
+	Min = 100,
+	Max = 1000,
+	Increment = 10,
+	Default = Settings.TweenSafeCap,
+	Flag = "Walver_TweenSafeCap",
+	Callback = function(v)
+		Settings.TweenSafeCap = v
+	end,
+})
+Bind("TweenSafeCap", "Walver_TweenSafeCap")
+SettingsTab:AddButton({
+	Name = "⏹ Stop Movement",
+	Description = "Stops the current tween now (turn off farm toggles to stop it restarting)",
+	Callback = StopTween,
+})
 SettingsTab:AddSlider({
 	Name = "🖱️ Attack Delay (x0.1s)",
 	Description = "2 = attack every 0.2s. Lower = faster (riskier)",
