@@ -31,6 +31,18 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.2
+
+- **🔧 Frozen toggles fixed.** The cause was farm loops that could run without yielding, which freezes the client with no error. Every loop now yields on every pass, each loop runs under a supervisor that restarts it after a backoff if it throws, and every server call is time-boxed (6 s), so one stuck remote can't hang the hub.
+- **🎯 Stuck-target protection.** A mob that takes too long (90 s, 240 s for bosses) is skipped for 60 s and the hub moves to the next target. Quest farming now finds the right mob (the quest's display name, e.g. "Bandits", isn't always the mob's model name, "Bandit").
+- **🛡️ Safe Mode (on by default).** Caps WalkSpeed at 40, Fly at 80 and JumpPower at 120, tweens instead of teleporting, slows attacks and remote calls to human pace.
+- **☕ Random Breaks (on by default).** Rests 45–150 s every 25–45 minutes of farming, like a real player. Combat pauses during the break.
+- **🎨 Themes.** New default **Nebula Violet**, plus **Abyss Ocean** and **Ember Gold**. Darker is still available. Pick one under ⚙️ Settings → 🎨 Theme.
+- **📊 Richer Info tab.** Session stats (kills, quests, levels and bounty gained, time to next break) and a Protection card that shows your active safety settings at a glance.
+- **Config restore.** Saved toggles and sliders reload correctly on re-execute.
+
+Honest note: no script can make an account "unbannable". Safe Mode, breaks and humanized timing reduce the signals that get accounts flagged. They do not remove the risk. Use at your own risk.
+
 ## Features (v2.1)
 
 - **🌊 Sea-aware (new)** — detects First / Second / Third Sea (place ID → `LEVEL_CAP` → level fallback) and shows only what works there: sea-specific boss list, cake mobs in Sea 3 only, travel buttons, sea shown in the window title, Info tab and notifications.

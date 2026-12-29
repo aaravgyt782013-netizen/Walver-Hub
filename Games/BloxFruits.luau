@@ -1,5 +1,5 @@
 --// ============================================================================
---//  WALVER HUB  |  BLOX FRUITS  |  v2.1
+--//  WALVER HUB  |  BLOX FRUITS  |  v2.2
 --//  Standalone hub for Delta / any executor with HttpGet + loadstring.
 --//  Loaded by main.luau, which passes: (fetcher, Settings)
 --//  The loader auto-updates: it always fetches the latest version through
@@ -8,13 +8,15 @@
 --//  Tabs: ⭐ Info | ⚔️ Main | 💥 Combat | 💀 Boss | 🏃 Player | 👁️ ESP
 --//        🍒 Fruit | 🗺️ Teleport | 🛒 Shop | 🔧 Misc | 🛡️ Safety | ⚙️ Settings
 --//  Sea-aware: only shows what works in your current sea (1 / 2 / 3).
+--//  v2.2: no more frozen toggles (every loop yields), config restore fixed,
+--//        Safe Mode + random breaks, stuck-target protection, new themes.
 --// ============================================================================
 
 --// [1] Bootstrap ----------------------------------------------------------------
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.1"
+local VERSION = "v2.2"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -223,6 +225,10 @@ local Settings = {
 	FPSLimit = 25,
 	-- Boss extras
 	CakeProgress = false,
+	-- Anti-ban / stability (v2.2)
+	SafeMode = true,
+	RandomBreaks = true,
+	Theme = "Nebula Violet",
 }
 
 --// [6] Game data ---------------------------------------------------------------
@@ -242,14 +248,19 @@ for questName, entries in pairs(QuestsData) do
 		for _, entry in ipairs(entries) do
 			if type(entry) == "table" and entry.LevelReq and entry.Name then
 				local taskCount = 0
+				local mobName = nil
 				if type(entry.Task) == "table" then
-					for _, count in pairs(entry.Task) do
+					for mob, count in pairs(entry.Task) do
 						taskCount = taskCount + (tonumber(count) or 0)
+						mobName = mobName or mob
 					end
 				end
+				-- The quest's display name ("Bandits") is not always the mob's model
+				-- name ("Bandit", the Task key). Farm by the mob name.
 				table.insert(QuestList, {
 					Quest = questName,
 					Name = entry.Name,
+					Mob = mobName or entry.Name,
 					LevelReq = entry.LevelReq,
 					TaskCount = taskCount,
 				})
@@ -519,18 +530,34 @@ local function GetLocationPos(name)
 end
 
 --// [9] Remotes -----------------------------------------------------------------
+-- Remote calls are paced (human-like gap between calls) and time-boxed, so a
+-- server that never answers can't freeze the farm loop.
+local lastInvokeAt = 0
 local function InvokeCommF(...)
 	if not CommF_ then
 		return nil
 	end
-	local args = { ... }
-	local ok, res = pcall(function()
-		return CommF_:InvokeServer(table.unpack(args))
-	end)
-	if ok then
-		return res
+	local args = table.pack(...)
+	local gap = Settings.SafeMode and 0.45 or 0.2
+	local pause = gap - (tick() - lastInvokeAt)
+	if pause > 0 then
+		task.wait(pause)
 	end
-	return nil
+	lastInvokeAt = tick()
+	local finished, result = false, nil
+	task.spawn(function()
+		local ok, res = pcall(CommF_.InvokeServer, CommF_, table.unpack(args, 1, args.n))
+		if ok then
+			result = res
+		end
+		finished = true
+	end)
+	local waited = 0
+	while not finished and waited < 6 do
+		task.wait(0.1)
+		waited = waited + 0.1
+	end
+	return result
 end
 
 --// [10] NPCs -------------------------------------------------------------------
@@ -600,17 +627,22 @@ end
 local function TweenTo(pos, speed, timeout)
 	speed = speed or Settings.TweenSpeed
 	timeout = timeout or 15
+	if Settings.SafeMode then
+		speed = math.min(speed, 350)
+	end
 	local startTick = tick()
 	while Alive() do
 		local char = GetCharacter()
 		local hrp = GetRoot(char)
 		local hum = GetHumanoid(char)
 		if not char or not hrp or not hum or hum.Health <= 0 then
+			task.wait(0.2)
 			return false
 		end
 		local delta = pos - hrp.Position
 		local dist = delta.Magnitude
 		if dist <= 4 then
+			RunService.Heartbeat:Wait()
 			return true
 		end
 		if tick() - startTick > timeout then
@@ -624,6 +656,25 @@ local function TweenTo(pos, speed, timeout)
 		hrp.CFrame = CFrame.lookAt(hrp.Position + (delta / dist) * step, pos)
 	end
 	return false
+end
+
+-- Targets we gave up on (stuck protection) are skipped for a while.
+local IgnoredUntil = {}
+local function Usable(model)
+	return TargetAlive(model) and (IgnoredUntil[model] or 0) <= tick()
+end
+
+-- Move next to a spot: smooth tween in Safe Mode, instant CFrame otherwise.
+local function MoveNear(pos)
+	if Settings.SafeMode then
+		return TweenTo(pos, Settings.TweenSpeed, 30)
+	end
+	local hrp = GetRoot()
+	if not hrp then
+		return false
+	end
+	hrp.CFrame = CFrame.new(pos)
+	return true
 end
 
 --// [12] Quest logic ------------------------------------------------------------
@@ -692,11 +743,11 @@ local function FindEnemy(name)
 		return nil
 	end
 	local model = folder:FindFirstChild(name)
-	if model and TargetAlive(model) then
+	if model and Usable(model) then
 		return model
 	end
 	for _, child in ipairs(folder:GetChildren()) do
-		if child.Name == name and TargetAlive(child) then
+		if child.Name == name and Usable(child) then
 			return child
 		end
 	end
@@ -711,7 +762,7 @@ local function FindNearestEnemy()
 	end
 	local best, bestDist = nil, math.huge
 	for _, model in ipairs(folder:GetChildren()) do
-		if TargetAlive(model) then
+		if Usable(model) then
 			local root = EnemyRoot(model)
 			if root then
 				local dist = (root.Position - hrp.Position).Magnitude
@@ -732,7 +783,7 @@ local function FindNearestFromSet(set)
 	end
 	local best, bestDist = nil, math.huge
 	for _, model in ipairs(folder:GetChildren()) do
-		if TargetAlive(model) and set[model.Name] then
+		if Usable(model) and set[model.Name] then
 			local root = EnemyRoot(model)
 			if root then
 				local dist = (root.Position - hrp.Position).Magnitude
@@ -762,7 +813,7 @@ local function FindNearestBoss()
 	end
 	local best, bestDist = nil, math.huge
 	for _, model in ipairs(folder:GetChildren()) do
-		if TargetAlive(model) and (BossSet[model.Name] or IsBossModel(model)) then
+		if Usable(model) and (BossSet[model.Name] or IsBossModel(model)) then
 			local root = EnemyRoot(model)
 			if root then
 				local dist = (root.Position - hrp.Position).Magnitude
@@ -790,7 +841,7 @@ local function FindNearestElite()
 		end
 		local best, bestDist = nil, math.huge
 		for _, model in ipairs(container:GetChildren()) do
-			if TargetAlive(model) and IsEliteName(model.Name) then
+			if Usable(model) and IsEliteName(model.Name) then
 				local root = EnemyRoot(model)
 				if root then
 					local dist = (root.Position - hrp.Position).Magnitude
@@ -820,7 +871,7 @@ local function FindNearestSeaBeast()
 		end
 		local best, bestDist = nil, math.huge
 		for _, model in ipairs(container:GetChildren()) do
-			if TargetAlive(model) then
+			if Usable(model) then
 				local root = ModelPart(model)
 				if root then
 					local dist = (root.Position - hrp.Position).Magnitude
@@ -849,7 +900,7 @@ local function FindNearestPlayerCharacter()
 	local best, bestDist = nil, math.huge
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local skip = false
-		if plr ~= Player and plr.Character and TargetAlive(plr.Character) then
+		if plr ~= Player and plr.Character and Usable(plr.Character) then
 			if Settings.DontAttackFriends then
 				pcall(function()
 					skip = plr:IsFriend() == true
@@ -897,7 +948,7 @@ local function BringMobsNear(targetModel)
 	end
 	local index = 0
 	for _, model in ipairs(folder:GetChildren()) do
-		if model ~= targetModel and model.Name == targetModel.Name and TargetAlive(model) then
+		if model ~= targetModel and model.Name == targetModel.Name and Usable(model) then
 			local root = EnemyRoot(model)
 			if root and (root.Position - targetRoot.Position).Magnitude <= Settings.BringDistance then
 				index = index + 1
@@ -935,51 +986,46 @@ local function UseSkills()
 	end
 end
 
---// Primary attack: fire the tool's own RemoteEvent ("TAP") like a real M1 click,
---// then fall back to synthetic clicks so it works on every device / weapon.
+-- One attack per call, through ONE method. Stacking several methods doubled the
+-- click rate, looked robotic, and virtual clicks could land on the hub's own UI.
+-- Order: the equipped tool's Activate(); its TAP remote only if Activate errors;
+-- a virtual click only when no weapon is equipped at all.
 local function AttackOnce(targetPos)
 	local tool = GetEquippedTool()
-	local didAttack = false
 	if tool then
-		local remote = tool:FindFirstChild("RemoteEvent")
-		if remote then
-			local pos = targetPos
-			if not pos then
-				local root = GetRoot()
-				pos = root and root.Position
-			end
-			if pos then
-				didAttack = pcall(function()
-					remote:FireServer("TAP", pos)
-				end)
-			end
+		if pcall(function()
+			tool:Activate()
+		end) then
+			return true
 		end
+		local remote = tool:FindFirstChild("RemoteEvent")
+		if remote and targetPos then
+			return pcall(function()
+				remote:FireServer("TAP", targetPos)
+			end)
+		end
+		return false
 	end
 	if mouse1click then
-		pcall(mouse1click)
-		didAttack = true
-	elseif VirtualInputManager then
-		local cam = workspace.CurrentCamera
-		if cam then
-			local center = cam.ViewportSize / 2
-			pcall(function()
-				VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, true, game, 0)
-				VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, false, game, 0)
-			end)
-			didAttack = true
-		end
+		return pcall(mouse1click)
 	end
-	if not didAttack and tool then
-		pcall(function()
-			tool:Activate()
+	if VirtualInputManager and workspace.CurrentCamera then
+		local center = workspace.CurrentCamera.ViewportSize / 2
+		return pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+			VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
 		end)
 	end
+	return false
 end
 
 -- Humanized attack delay: random jitter around the base delay so the click
 -- pattern doesn't look robotic (safety feature, on by default).
 local function GetAttackDelay()
 	local base = math.max(0.05, Settings.AttackDelayTenths / 10)
+	if Settings.SafeMode then
+		base = math.max(base, 0.2)
+	end
 	if Settings.HumanizeAttacks then
 		return base * (0.7 + math.random() * 0.6) -- ±30% jitter
 	end
@@ -1068,12 +1114,13 @@ local function FindTarget()
 	if Settings.AutoFarmLevel then
 		local quest = PickQuestForLevel(GetLevel())
 		if quest then
-			local enemy = FindEnemy(quest.Name)
+			local mob = quest.Mob or quest.Name
+			local enemy = FindEnemy(mob)
 			if enemy then
-				return enemy, quest.Name, "quest", quest
+				return enemy, mob, "quest", quest
 			end
-			if GetSpawnPos(quest.Name) then
-				return nil, quest.Name, "quest", quest
+			if GetSpawnPos(mob) then
+				return nil, mob, "quest", quest
 			end
 		end
 	end
@@ -1087,9 +1134,47 @@ local function FindTarget()
 	return nil
 end
 
+-- Session counters (shown in the Info tab).
+local SessionStats = { Kills = 0, Quests = 0, StartLevel = nil, StartBounty = nil }
+-- Human-like break schedule (anti-ban). OnBreak pauses the combat loops too.
+local NextBreakAt = nil
+local OnBreak = false
+
+local function AnyFarmActive()
+	return ModeActive("kill") or ModeActive("boss") or ModeActive("elite") or ModeActive("cake")
+		or ModeActive("seabeast") or ModeActive("quest") or ModeActive("nearest")
+end
+
+local function MaybeHumanBreak()
+	if not Settings.RandomBreaks then
+		NextBreakAt = nil
+		OnBreak = false
+		return
+	end
+	if NextBreakAt == nil then
+		NextBreakAt = tick() + math.random(25, 45) * 60
+		return
+	end
+	if tick() < NextBreakAt then
+		return
+	end
+	local resumeAt = tick() + math.random(45, 150)
+	NextBreakAt = resumeAt + math.random(25, 45) * 60
+	OnBreak = true
+	while Alive() and Settings.RandomBreaks and AnyFarmActive() and tick() < resumeAt do
+		SetStatus("☕ Human break: resting " .. tostring(math.ceil(resumeAt - tick())) .. "s (anti-ban)")
+		task.wait(1)
+	end
+	OnBreak = false
+end
+
+-- One pass of farming. Every branch ends in a yield (the FarmLoop also yields),
+-- so nothing here can spin the client.
 local function FarmStep()
 	local target, name, kind, quest = FindTarget()
 	if not name then
+		SetStatus("🔎 No target for the selected mode in this sea - searching...")
+		task.wait(1)
 		return
 	end
 
@@ -1120,11 +1205,13 @@ local function FarmStep()
 		if spawnPos then
 			TweenTo(spawnPos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 10)
 		end
+		task.wait(0.75) -- give the enemy time to spawn in
 		return
 	end
 
 	local enemyRoot = EnemyRoot(enemy) or ModelPart(enemy)
 	if not enemyRoot then
+		task.wait(0.25)
 		return
 	end
 
@@ -1134,9 +1221,19 @@ local function FarmStep()
 	end
 
 	local height = kind == "seabeast" and math.max(Settings.FarmHeight, 25) or Settings.FarmHeight
+	local limit = (kind == "boss" or kind == "seabeast") and 240 or 90
+	local fightStart = tick()
+	local engaged = 0
 
 	while Alive() and ModeActive(kind) do
-		if not enemy or not enemy.Parent or not TargetAlive(enemy) then
+		if not enemy.Parent or not TargetAlive(enemy) then
+			break
+		end
+		if tick() - fightStart > limit then
+			-- Stuck protection: this target took too long - skip it for a minute.
+			IgnoredUntil[enemy] = tick() + 60
+			SetStatus("⏭️ " .. name .. " took too long - switching targets")
+			task.wait(0.5)
 			break
 		end
 		local myHrp = GetRoot()
@@ -1155,12 +1252,21 @@ local function FarmStep()
 		if quest and quest.TaskCount and quest.TaskCount > 0 then
 			killText = " (kill " .. tostring(math.min(questKillCount + 1, quest.TaskCount)) .. "/" .. tostring(quest.TaskCount) .. ")"
 		end
-		SetStatus("⚔️ Farming: " .. name .. killText)
+		if Settings.AutoClick or Settings.UseSkills then
+			SetStatus("⚔️ Farming: " .. name .. killText)
+		else
+			SetStatus("⚠️ Auto Click and Skills are OFF - turn one on in ⚔️ Main or 💥 Combat")
+		end
+		engaged = engaged + 1
 		if Settings.AutoClick then
 			AttackOnce(eRoot.Position)
 		end
 		UseSkills()
 		task.wait(GetAttackDelay())
+	end
+
+	if enemy and engaged > 0 and not TargetAlive(enemy) then
+		SessionStats.Kills = SessionStats.Kills + 1
 	end
 
 	-- Quest kill counting: once the task is done, re-accept the next round.
@@ -1170,6 +1276,7 @@ local function FarmStep()
 			currentQuestKey = nil
 			questKillCount = 0
 			questKillKey = nil
+			SessionStats.Quests = SessionStats.Quests + 1
 		end
 	end
 end
@@ -1177,14 +1284,16 @@ end
 local function FarmLoop()
 	local lastWarn = 0
 	while Alive() do
-		if ModeActive("kill") or ModeActive("boss") or ModeActive("elite") or ModeActive("seabeast")
-			or ModeActive("quest") or ModeActive("nearest") then
+		if AnyFarmActive() then
+			MaybeHumanBreak()
 			local ok, err = pcall(FarmStep)
 			if not ok and tick() - lastWarn > 5 then
 				lastWarn = tick()
 				warn("[Walver Hub] Farm error: " .. tostring(err))
 			end
+			task.wait(0.1) -- always yield once per pass: never a busy loop
 		else
+			NextBreakAt = nil
 			task.wait(0.25)
 		end
 	end
@@ -1193,7 +1302,7 @@ end
 --// [16] Kill Aura loop ---------------------------------------------------------
 local function KillAuraLoop()
 	while Alive() do
-		if Settings.KillAura then
+		if Settings.KillAura and not OnBreak then
 			local ok = pcall(function()
 				local hrp = GetRoot()
 				local folder = GetEnemiesFolder()
@@ -1233,7 +1342,7 @@ end
 --// [17] Player hunter (bounty farm) loop ---------------------------------------
 local function PlayerHunterLoop()
 	while Alive() do
-		if Settings.AutoFarmPlayers then
+		if Settings.AutoFarmPlayers and not OnBreak then
 			local ok = pcall(function()
 				local target = FindNearestPlayerCharacter()
 				if not target then
@@ -1290,13 +1399,10 @@ local function ScanFruits()
 	end
 	fruitCacheTime = tick()
 	fruitCache = {}
-	for _, model in ipairs(workspace:GetChildren()) do
-		if IsFruitModel(model) then
-			table.insert(fruitCache, model)
-		end
-	end
+	local seen = {}
 	for _, model in ipairs(workspace:GetDescendants()) do
-		if IsFruitModel(model) and not table.find(fruitCache, model) then
+		if not seen[model] and IsFruitModel(model) then
+			seen[model] = true
 			table.insert(fruitCache, model)
 		end
 	end
@@ -1422,9 +1528,7 @@ local function CollectLoop()
 				end
 			end
 		end
-		if not acted then
-			task.wait(1)
-		end
+		task.wait(acted and 0.25 or 1)
 	end
 end
 
@@ -1505,8 +1609,6 @@ local function ESPLoop()
 			if Settings.PlayerESP then
 				for _, plr in ipairs(Players:GetPlayers()) do
 					if plr ~= Player and plr.Character then
-						local bounty = GetBounty()
-						bounty = nil -- per-player bounty is read below instead
 						local stats = plr:FindFirstChild("leaderstats")
 						local b = stats and stats:FindFirstChild("Bounty/Honor")
 						local suffix = b and (" | " .. tostring(b.Value)) or ""
@@ -1579,16 +1681,24 @@ local function PlayerModsLoop()
 		local hum = GetHumanoid()
 		if hum and hum.Health > 0 then
 			if Settings.WalkSpeedOn then
-				hum.WalkSpeed = Settings.WalkSpeedValue
-				lastWalkSpeed = Settings.WalkSpeedValue
+				local ws = Settings.WalkSpeedValue
+				if Settings.SafeMode then
+					ws = math.min(ws, 40)
+				end
+				hum.WalkSpeed = ws
+				lastWalkSpeed = ws
 			elseif lastWalkSpeed ~= nil then
 				hum.WalkSpeed = 16
 				lastWalkSpeed = nil
 			end
 			if Settings.JumpPowerOn then
+				local jp = Settings.JumpPowerValue
+				if Settings.SafeMode then
+					jp = math.min(jp, 120)
+				end
 				hum.UseJumpPower = true
-				hum.JumpPower = Settings.JumpPowerValue
-				lastJumpPower = Settings.JumpPowerValue
+				hum.JumpPower = jp
+				lastJumpPower = jp
 			elseif lastJumpPower ~= nil then
 				hum.JumpPower = 50
 				lastJumpPower = nil
@@ -1665,7 +1775,7 @@ local function FlyLoop()
 			if move.Magnitude > 0 then
 				move = move.Unit
 			end
-			flyVel.Velocity = move * Settings.FlySpeed
+			flyVel.Velocity = move * (Settings.SafeMode and math.min(Settings.FlySpeed, 80) or Settings.FlySpeed)
 			if cam then
 				flyGyro.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + cam.CFrame.LookVector)
 			end
@@ -1774,8 +1884,13 @@ local function KillEffectsIn(instance, deep)
 		end)
 	end
 	if deep then
+		local count = 0
 		for _, obj in ipairs(instance:GetDescendants()) do
 			kill(obj)
+			count = count + 1
+			if count % 400 == 0 then
+				task.wait() -- spread the sweep over frames
+			end
 		end
 	else
 		kill(instance)
@@ -2057,6 +2172,22 @@ if not Window then
 	return nil
 end
 
+-- Theme: restore the saved choice (Settings > 🎨 Theme). Default: Nebula Violet.
+do
+	local saved = nil
+	pcall(function()
+		saved = Library.Flags["Walver_Theme"]
+	end)
+	local wanted = type(saved) == "string" and saved or Settings.Theme
+	if not pcall(function()
+		Library:SetTheme(wanted)
+	end) then
+		pcall(function()
+			Library:SetTheme("Nebula Violet")
+		end)
+	end
+end
+
 local function Notify(title, content, duration)
 	pcall(function()
 		Window:Notify({
@@ -2212,6 +2343,12 @@ local profilePara = InfoTab:AddParagraph("You", "Loading...")
 InfoTab:AddSection("🌍 Server Info")
 local serverPara = InfoTab:AddParagraph("Server", "Loading...")
 
+InfoTab:AddSection("📊 Session Stats")
+local sessionPara = InfoTab:AddParagraph("This session", "Starting...")
+
+InfoTab:AddSection("🛡️ Protection")
+local protectPara = InfoTab:AddParagraph("Active safety", "Loading...")
+
 InfoTab:AddSection("💬 Community")
 pcall(function()
 	InfoTab:AddDiscordInvite({
@@ -2334,7 +2471,7 @@ MainTab:AddButton({
 			local root = target and (EnemyRoot(target) or ModelPart(target))
 			local hrp = GetRoot()
 			if root and hrp then
-				hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, Settings.FarmHeight, 0))
+				MoveNear(root.Position + Vector3.new(0, Settings.FarmHeight, 0))
 				Notify("Walver Hub", "Teleported to " .. tostring(name), 3)
 			else
 				Notify("Walver Hub", "No enemy found right now.", 3)
@@ -2737,10 +2874,9 @@ PlayerTab:AddButton({
 	Name = "💀 Reset Character",
 	Description = "Respawn (stuck? use this)",
 	Callback = function()
-		local hum = GetHumanoid()
-		if hum then
-			hum.Health = 0
-		end
+		pcall(function()
+			Player.Character:BreakJoints()
+		end)
 	end,
 })
 
@@ -2920,7 +3056,7 @@ TeleportTab:AddButton({
 		local pos = GetLocationPos(selectedLocation)
 		local hrp = GetRoot()
 		if pos and hrp then
-			hrp.CFrame = CFrame.new(pos + Vector3.new(0, 5, 0))
+			MoveNear(pos + Vector3.new(0, 5, 0))
 		else
 			Notify("Walver Hub", "Location not found in this sea.", 3)
 		end
@@ -2952,7 +3088,7 @@ TeleportTab:AddButton({
 			local root = npc and EnemyRoot(npc)
 			local hrp = GetRoot()
 			if root and hrp then
-				hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 3, 5))
+				MoveNear(root.Position + Vector3.new(0, 3, 5))
 				Notify("Walver Hub", "Teleported to " .. tostring(npcName), 3)
 			else
 				Notify("Walver Hub", "Quest NPC not found in this sea.", 3)
@@ -2985,7 +3121,7 @@ do
 			local root = npc and EnemyRoot(npc)
 			local hrp = GetRoot()
 			if root and hrp then
-				hrp.CFrame = CFrame.new(root.Position + Vector3.new(0, 3, 5))
+				MoveNear(root.Position + Vector3.new(0, 3, 5))
 			else
 				Notify("Walver Hub", "NPC not found.", 3)
 			end
@@ -3216,6 +3352,28 @@ SafetyTab:AddToggle({
 })
 Bind("DontAttackFriends", "Walver_DontAttackFriends")
 
+SafetyTab:AddSection("🛡️ Safe Mode & Breaks")
+SafetyTab:AddToggle({
+	Name = "🛡️ Safe Mode",
+	Description = "Caps speed (WalkSpeed 40, Fly 80, JumpPower 120), tweens instead of teleporting, slower attacks and remote calls",
+	Default = Settings.SafeMode,
+	Flag = "Walver_SafeMode",
+	Callback = function(v)
+		Settings.SafeMode = v
+	end,
+})
+Bind("SafeMode", "Walver_SafeMode")
+SafetyTab:AddToggle({
+	Name = "☕ Random Breaks",
+	Description = "Rests 45-150 s every 25-45 min of farming, like a real player (pauses the combat loops too)",
+	Default = Settings.RandomBreaks,
+	Flag = "Walver_RandomBreaks",
+	Callback = function(v)
+		Settings.RandomBreaks = v
+	end,
+})
+Bind("RandomBreaks", "Walver_RandomBreaks")
+
 SafetyTab:AddSection("⏱️ Session Safety")
 SafetyTab:AddToggle({
 	Name = "🔄 Auto Rejoin Every X Hours",
@@ -3295,6 +3453,23 @@ SettingsTab:AddSlider({
 Bind("AttackDelayTenths", "Walver_AttackDelay")
 
 SettingsTab:AddSection("🎨 UI")
+SettingsTab:AddDropdown({
+	Name = "🎨 Theme",
+	Description = "Nebula Violet (default), Abyss Ocean, Ember Gold or the classic Darker",
+	Options = { "Nebula Violet", "Abyss Ocean", "Ember Gold", "Darker" },
+	Default = Settings.Theme,
+	Flag = "Walver_Theme",
+	Callback = function(v)
+		if type(v) ~= "string" then
+			return
+		end
+		Settings.Theme = v
+		pcall(function()
+			Library:SetTheme(v)
+		end)
+	end,
+})
+Bind("Theme", "Walver_Theme")
 SettingsTab:AddSlider({
 	Name = "🔍 UI Scale (%)",
 	Min = 60,
@@ -3332,26 +3507,51 @@ SettingsTab:AddButton({
 SettingsTab:AddParagraph("ℹ️ About", "Walver Hub " .. VERSION .. " — Blox Fruits. Auto Farm, Kill Aura, Boss/Elite/Sea Beast, Bounty Hunter, 7x ESP, Fruits, Teleport, Shop, FPS Boost. Your settings save automatically and reload next execute. RightControl hides/shows the UI; the floating logo button also toggles it. Use at your own risk — exploits can get your account banned.")
 
 --// [30] Config sync (saved flags -> Settings) -----------------------------------
+-- The UI library saves toggles as 0 (ON) / 1 (OFF). Convert each saved value back
+-- to the type its Settings field uses, so an OFF toggle (1) is never read as "on".
+local function NormalizeFlag(current, value)
+	if type(current) == "boolean" then
+		if type(value) == "number" then
+			return value == 0
+		elseif type(value) == "boolean" then
+			return value
+		end
+		return nil
+	elseif type(current) == "number" then
+		return tonumber(value)
+	elseif type(current) == "string" then
+		if type(value) == "string" then
+			return value
+		end
+		return nil
+	end
+	return nil
+end
+
 task.spawn(function()
 	task.wait(0.6)
+	local flags = Library.Flags
 	for _, b in ipairs(Bindings) do
-		local ok, v = pcall(function()
-			return Window.Flags[b.flag]
+		local ok, raw = pcall(function()
+			return flags[b.flag]
 		end)
-		if ok and v ~= nil then
+		if ok and raw ~= nil then
 			if b.setting == "SkillKeys" then
 				local map = {}
-				if type(v) == "table" then
-					for _, key in ipairs(v) do
+				if type(raw) == "table" then
+					for _, key in ipairs(raw) do
 						map[key] = true
 					end
 				end
 				Settings.SkillKeys = map
 			else
-				Settings[b.setting] = v
+				local value = NormalizeFlag(Settings[b.setting], raw)
+				if value ~= nil then
+					Settings[b.setting] = value
+				end
 			end
 			if b.apply then
-				pcall(b.apply, v)
+				pcall(b.apply, Settings[b.setting])
 			end
 		end
 	end
@@ -3417,6 +3617,11 @@ task.spawn(function()
 	stroke.Color = Color3.fromRGB(124, 92, 255)
 	stroke.Thickness = 2
 	stroke.Parent = btn
+	pcall(function()
+		local grad = Instance.new("UIGradient")
+		grad.Color = ColorSequence.new(Color3.fromRGB(168, 85, 247), Color3.fromRGB(34, 211, 238))
+		grad.Parent = stroke
+	end)
 
 	Gen.WalverToggleGui = gui
 
@@ -3460,19 +3665,36 @@ task.spawn(function()
 end)
 
 --// [32] Start ------------------------------------------------------------------
-task.spawn(FarmLoop)
-task.spawn(KillAuraLoop)
-task.spawn(PlayerHunterLoop)
-task.spawn(CollectLoop)
-task.spawn(ESPLoop)
-task.spawn(PlayerModsLoop)
-task.spawn(FlyLoop)
-task.spawn(BoostLoop)
-task.spawn(AutoBusoLoop)
-task.spawn(AutoStatsLoop)
-task.spawn(StaffWatchLoop)
-task.spawn(SessionRefreshLoop)
-task.spawn(FPSWatchLoop)
+-- Supervisor: a loop that throws restarts after a growing pause, so one bad
+-- frame can't silently kill a feature, and a failing loop never spins.
+local function Supervise(name, fn)
+	local failures = 0
+	while Alive() do
+		local ok, err = pcall(fn)
+		if ok then
+			return
+		end
+		failures = failures + 1
+		if failures <= 3 or failures % 20 == 0 then
+			warn("[Walver Hub] " .. name .. " error (" .. tostring(failures) .. "): " .. tostring(err))
+		end
+		task.wait(math.min(2 * failures, 15))
+	end
+end
+
+task.spawn(Supervise, "Farm", FarmLoop)
+task.spawn(Supervise, "Kill Aura", KillAuraLoop)
+task.spawn(Supervise, "Player hunter", PlayerHunterLoop)
+task.spawn(Supervise, "Collect", CollectLoop)
+task.spawn(Supervise, "ESP", ESPLoop)
+task.spawn(Supervise, "Player mods", PlayerModsLoop)
+task.spawn(Supervise, "Fly", FlyLoop)
+task.spawn(Supervise, "Boost", BoostLoop)
+task.spawn(Supervise, "Buso", AutoBusoLoop)
+task.spawn(Supervise, "Auto stats", AutoStatsLoop)
+task.spawn(Supervise, "Staff watch", StaffWatchLoop)
+task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
+task.spawn(Supervise, "FPS watch", FPSWatchLoop)
 
 -- Live Info tab updater (status / profile / server) — Void-hub style.
 task.spawn(function()
@@ -3516,6 +3738,45 @@ task.spawn(function()
 			table.insert(lines, "⏱️ Session: " .. uptimeText .. "  |  🧩 " .. HubInfo.Executor)
 			table.insert(lines, "🆔 Job: " .. tostring(game.JobId))
 			serverPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
+		end)
+
+		pcall(function()
+			local level = GetLevel()
+			if SessionStats.StartLevel == nil and level > 0 then
+				SessionStats.StartLevel = level
+			end
+			local bounty = GetBounty()
+			if SessionStats.StartBounty == nil and bounty ~= nil then
+				SessionStats.StartBounty = bounty
+			end
+			local levelGain = 0
+			if SessionStats.StartLevel ~= nil then
+				levelGain = level - SessionStats.StartLevel
+			end
+			local bountyGain = 0
+			if bounty ~= nil and SessionStats.StartBounty ~= nil then
+				bountyGain = bounty - SessionStats.StartBounty
+			end
+			local lines = {
+				"⚔️ Kills: " .. tostring(SessionStats.Kills) .. "   📜 Quests done: " .. tostring(SessionStats.Quests),
+				"📈 Levels gained: +" .. tostring(levelGain) .. "   💰 Bounty gained: +" .. tostring(bountyGain),
+			}
+			if NextBreakAt and Settings.RandomBreaks then
+				table.insert(lines, "☕ Next human break in about " .. tostring(math.max(0, math.ceil((NextBreakAt - tick()) / 60))) .. " min")
+			end
+			sessionPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
+		end)
+
+		pcall(function()
+			local function onOff(v)
+				return v and "🟢 ON" or "⚪ OFF"
+			end
+			local lines = {
+				"🛡️ Safe Mode: " .. onOff(Settings.SafeMode) .. "   🎲 Humanized: " .. onOff(Settings.HumanizeAttacks),
+				"☕ Random Breaks: " .. onOff(Settings.RandomBreaks) .. "   🤝 Friends safe: " .. onOff(Settings.DontAttackFriends),
+				"🚪 Staff auto-leave: " .. onOff(Settings.AutoLeaveOnStaff or Settings.AutoRejoinOnStaff) .. "   🔄 Session refresh: " .. onOff(Settings.AutoRejoinHours),
+			}
+			protectPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
 		end)
 
 		task.wait(1)
