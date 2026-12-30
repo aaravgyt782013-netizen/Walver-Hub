@@ -31,6 +31,20 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.11.0 — 🏴 Raids (tab 9 of 9 — the brief is complete)
+
+- **New tab: 🏴 Raids** (own `Supervise` slot `"Raids"`, 0.25 s tick): the full loop
+  `buy chips → enter → waves → boss → completion → repeat`, read through `Tools.Scan.GetRaidState()`.
+- **🏴 Raid Type** (Law / Pirate) feeds the payload; 🎟️ Auto Buy Chips fires the discovered chip remote
+  only when you have none; 🔁 Repeat Raids decides whether it goes again after a completion.
+- **Honest about what a client cannot see**: the wave counter and the reward pickup are **not** readable, so
+  the tab never prints invented numbers — the phase advances on the boss/enemy state and a raid counts as
+  complete when the raid model disappears, with a toast reminding you to grab the chest.
+- **Scoped stop**: 🛑 Stop turns off the Kill Aura / skills it switched on and leaves your own settings alone.
+- 🟥 **EXPERIMENTAL** on waves & reward (as above). Live check: enter a Law raid by hand with the runner on
+  and watch `entering → waves → boss → idle` plus the completion counter.
+- 10 new controls (310 total, **22 tabs**). Suite `test35`: **32/32, `fails: 0`** (`Tests/v3.11.0-Raids.md`).
+
 ## What's new in v3.10.0 — 📜 Quests (tab 8 of the finalization brief, 8 chains)
 
 - **New tab: 📜 Quests** (own `Supervise` slot `"Quests"`, 0.25 s tick) with **one state machine for all

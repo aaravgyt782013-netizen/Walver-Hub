@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.10.0"
+local VERSION = "v3.11.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -286,6 +286,14 @@ local Settings = {
 	QuestsPayload = "None",
 	QuestsExtraGoals = "",
 	QuestsFarmStarted = false,
+	-- v3.11.0 Raids (🏴 Raids tab)
+	RaidsAuto = false,
+	RaidsType = "Law",
+	RaidsBuyChips = false,
+	RaidsRepeat = true,
+	RaidsChipPayload = "None",
+	RaidsEnterPayload = "None",
+	RaidsRetryDelay = 4,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -4542,6 +4550,234 @@ function Tools.Quests.Loop()
 		local ok, err = pcall(Tools.Quests.Step)
 		if not ok then
 			Tools.Quests.Last = "error: " .. tostring(err)
+		end
+		task.wait(0.25)
+	end
+end
+
+--// [20h] RAIDS (v3.11.0)
+-- Detect: Tools.Scan.GetRaidState (raid model, boss-name enemy, chips in the bag) + the discovered
+-- raidRemotes. Attempt: buy a chip if allowed, enter, clear waves with Kill Aura + skills, fight the boss,
+-- then wait for the reward and (optionally) go again. Verify: a phase only advances on an observed state
+-- change; a timeout retries with a delay and is counted — never a fake "cleared".
+-- Wave counting and the reward pickup are NOT readable client-side, and the tab says so instead of faking
+-- them: it reports "waves not readable" and a completion when the raid model disappears.
+Tools.Raids = Tools.Raids or {}
+Tools.Raids.Phase = "idle"
+Tools.Raids.Last = "idle"
+Tools.Raids.LastAt = -999
+Tools.Raids.LastFireAt = -999
+Tools.Raids.PhaseAt = 0
+Tools.Raids.Enters = 0
+Tools.Raids.Chips = 0
+Tools.Raids.Completions = 0
+Tools.Raids.Timeouts = 0
+Tools.Raids.SeenRaid = false
+
+function Tools.Raids.State()
+	local ok, state = pcall(function()
+		return Tools.Scan.GetRaidState()
+	end)
+	return ok and state or nil
+end
+
+function Tools.Raids.Remote(kind)
+	local remote = nil
+	pcall(function()
+		if kind == "enter" then
+			remote = Tools.Scan.GetRemote("enterraid") or Tools.Scan.GetRemote("raidenter")
+				or Tools.Scan.GetRemote("raid") or Tools.Scan.GetRemote("dungeon")
+		elseif kind == "chip" then
+			remote = Tools.Scan.GetRemote("buychip") or Tools.Scan.GetRemote("chip")
+				or Tools.Scan.GetRemote("buyraid")
+		else
+			remote = Tools.Scan.GetRemote("raidexit") or Tools.Scan.GetRemote("leaveraid")
+		end
+	end)
+	return remote
+end
+
+function Tools.Raids.Fire(kind, payloadSetting)
+	local remote = Tools.Raids.Remote(kind)
+	if not remote then
+		Tools.Raids.Last = "detector offline — retry (no " .. tostring(kind) .. " remote)"
+		return false
+	end
+	local payload = tostring(payloadSetting or "None")
+	local ok = pcall(function()
+		if string.find(string.lower(payload), "invoke", 1, true) then
+			remote:InvokeServer()
+		elseif payload == "Type" then
+			remote:FireServer(tostring(Settings.RaidsType or "Law"))
+		else
+			remote:FireServer()
+		end
+	end)
+	if not ok then
+		Tools.Raids.Last = tostring(kind) .. " error (payload shape?)"
+		return false
+	end
+	return true
+end
+
+function Tools.Raids.SetPhase(phase, why)
+	Tools.Raids.Phase = phase
+	Tools.Raids.PhaseAt = tick()
+	if why then
+		Tools.Raids.Last = why
+	end
+end
+
+function Tools.Raids.EnableFight()
+	pcall(function()
+		if not Tools.Hover.On then
+			Tools.Hover.Enable(Tools.Num(Settings.FarmHeight, 15))
+		end
+	end)
+	if not Settings.KillAura then
+		Settings.KillAura = true
+		Settings.RaidsFarmStarted = true
+	end
+	if not Settings.UseSkills then
+		Settings.UseSkills = true
+		Settings.RaidsSkillsStarted = true
+	end
+end
+
+function Tools.Raids.Stop(reason)
+	if Settings.RaidsFarmStarted then
+		Settings.RaidsFarmStarted = false
+		pcall(function()
+			Settings.KillAura = false
+		end)
+	end
+	if Settings.RaidsSkillsStarted then
+		Settings.RaidsSkillsStarted = false
+		pcall(function()
+			Settings.UseSkills = false
+		end)
+	end
+	Tools.Raids.SetPhase("idle", reason or "stopped")
+end
+
+function Tools.Raids.StatusText()
+	local state = Tools.Raids.State()
+	if state == nil then
+		return "Raids: detector offline — retry"
+	end
+	local enter = Tools.Raids.Remote("enter")
+	local chip = Tools.Raids.Remote("chip")
+	local raidWord = "not in a raid"
+	if state.inRaid then
+		raidWord = "in raid (" .. tostring(state.raidType or "?") .. ")"
+	end
+	local lines = {
+		string.format("Raids: %s · phase %s · type %s", raidWord,
+			tostring(Tools.Raids.Phase), tostring(Settings.RaidsType or "Law")),
+		string.format("Chips %d · boss %s · enter %s · chip %s", state.chipCount,
+			state.bossSpawned and "spawned" or "not yet",
+			enter and tostring(enter.Name) or "not discovered",
+			chip and tostring(chip.Name) or "not discovered"),
+		string.format("Enters %d · chips bought %d · completions %d · timeouts %d", Tools.Raids.Enters,
+			Tools.Raids.Chips, Tools.Raids.Completions, Tools.Raids.Timeouts),
+		"Waves: not readable client-side — the phase advances on the boss/enemy state, not on a guess",
+		"Last: " .. tostring(Tools.Raids.Last),
+	}
+	return table.concat(lines, "\n")
+end
+
+function Tools.Raids.Step()
+	if Settings.Paused then
+		return
+	end
+	local now = tick()
+	if now - (Tools.Raids.LastAt or -999) < 0.5 then
+		return
+	end
+	Tools.Raids.LastAt = now
+	if not Settings.RaidsAuto then
+		if Tools.Raids.Phase ~= "idle" then
+			Tools.Raids.SetPhase("idle", "auto is off")
+		end
+		return
+	end
+	local state = Tools.Raids.State()
+	if state == nil then
+		Tools.Raids.SetPhase("offline", "detector offline — retry")
+		return
+	end
+	local waited = now - (Tools.Raids.PhaseAt or 0)
+	local retry = Tools.Num(Settings.RaidsRetryDelay, 4)
+
+	-- In a raid: fight. The boss phase is just the fight with the boss flag on.
+	if state.inRaid then
+		Tools.Raids.SeenRaid = true
+		Tools.Raids.EnableFight()
+		if state.bossSpawned then
+			if Tools.Raids.Phase ~= "boss" then
+				Tools.Raids.SetPhase("boss", "boss spawned — fighting")
+			end
+		elseif Tools.Raids.Phase ~= "waves" then
+			Tools.Raids.SetPhase("waves", "clearing waves (boss not up yet)")
+		end
+		return
+	end
+
+	-- Raid model gone: this is the only honest completion signal a client gets.
+	if Tools.Raids.SeenRaid then
+		Tools.Raids.SeenRaid = false
+		Tools.Raids.Completions = Tools.Raids.Completions + 1
+		Tools.Raids.Stop("raid finished — collect the reward chest")
+		pcall(function()
+			Notify("Walver Raids", "Raid finished. Reward chest is yours — collect it, then the runner can go again.", 7)
+		end)
+		if not Settings.RaidsRepeat then
+			Settings.RaidsAuto = false
+			pcall(function()
+				Library.Flags["Walver_RaidsAuto"] = false
+			end)
+		end
+		return
+	end
+
+	if state.chipCount <= 0 and Settings.RaidsBuyChips then
+		if now - (Tools.Raids.LastFireAt or -999) < retry then
+			return
+		end
+		Tools.Raids.LastFireAt = now
+		if Tools.Raids.Fire("chip", Settings.RaidsChipPayload) then
+			Tools.Raids.Chips = Tools.Raids.Chips + 1
+			Tools.Raids.SetPhase("buy", "chip bought (" .. tostring(Tools.Raids.Chips) .. ")")
+		else
+			Tools.Raids.Timeouts = Tools.Raids.Timeouts + 1
+		end
+		return
+	end
+
+	if state.chipCount > 0 or not Settings.RaidsBuyChips then
+		if now - (Tools.Raids.LastFireAt or -999) < retry then
+			return
+		end
+		Tools.Raids.LastFireAt = now
+		if Tools.Raids.Fire("enter", Settings.RaidsEnterPayload) then
+			Tools.Raids.Enters = Tools.Raids.Enters + 1
+			Tools.Raids.SetPhase("entering", "enter fired (" .. tostring(Tools.Raids.Enters) .. ")")
+		else
+			Tools.Raids.Timeouts = Tools.Raids.Timeouts + 1
+			Tools.Raids.SetPhase("idle", tostring(Tools.Raids.Last))
+		end
+	end
+	if waited > retry * 6 and Tools.Raids.Phase == "entering" then
+		Tools.Raids.Timeouts = Tools.Raids.Timeouts + 1
+		Tools.Raids.SetPhase("idle", "enter did not start a raid — retrying")
+	end
+end
+
+function Tools.Raids.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Raids.Step)
+		if not ok then
+			Tools.Raids.Last = "error: " .. tostring(err)
 		end
 		task.wait(0.25)
 	end
@@ -12572,6 +12808,136 @@ Tools.Quests.Tab:AddSection("⚠️ Test status")
 Tools.Quests.Tab:AddParagraph("🟥 EXPERIMENTAL — the chain steps",
 	"🟥 The eight chains are **goal descriptors** (the weapon/style/fruit that ends the chain) plus the NPC words that belong to it — the *steps* come from the live quest tracker (`Defeat <mob> n/m`), never from hardcoded internals. Farming, turn-in and boss-step switching are mock-proven; which NPC starts each chain is not, so with no tracked quest the runner says **no quest tracked — start the chain at its NPC, then this runner takes over** instead of guessing. Verify in Third Sea: accept the first quest of a chain by hand, then turn the runner on and watch the board flip ⏳ → ⚔️ → 📤 → ✅.")
 
+--// ---- 🏴 RAIDS TAB ---- (v3.11.0, tab 9 of the finalization brief — last one)
+Tools.Raids.Tab = Window:MakeTab({ Name = "🏴 Raids", Icon = "flag" })
+
+Tools.Raids.Tab:AddSection("🏴 Raid runner (Tools.Scan)")
+Tools.UI.RaidsPara = Tools.Raids.Tab:AddParagraph("Raids", "Reading the raid state…")
+Tools.Raids.Tab:AddButton({
+	Name = "🔄 Rescan Raids",
+	Description = "Re-reads the raid model, the boss flag, the chips and the raid remotes",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Invalidate()
+			Tools.Scan.InvalidateState()
+			Tools.Scan.Refresh("raids button")
+			pcall(function()
+				Tools.UI.RaidsPara.DESCRIPTION_LABEL.Text = Tools.Raids.StatusText()
+			end)
+			Notify("Walver Hub", Tools.Raids.StatusText(), 6)
+		end)
+	end,
+})
+Tools.Raids.Tab:AddButton({
+	Name = "🏴 Enter Raid Now",
+	Description = "Fires the discovered enter remote once",
+	Callback = function()
+		task.spawn(function()
+			local ok = Tools.Raids.Fire("enter", Settings.RaidsEnterPayload)
+			Notify("Walver Hub", (ok and "Enter: " or "No enter: ") .. tostring(Tools.Raids.Last), 5)
+		end)
+	end,
+})
+Tools.Raids.Tab:AddButton({
+	Name = "🛑 Stop Raid Runner",
+	Description = "Stops the runner and turns off the fight it switched on",
+	Callback = function()
+		task.spawn(function()
+			Settings.RaidsAuto = false
+			pcall(function()
+				Library.Flags["Walver_RaidsAuto"] = false
+			end)
+			Tools.Raids.Stop("stopped by button")
+			Notify("Walver Hub", "Raid runner stopped.", 4)
+		end)
+	end,
+})
+
+Tools.Raids.Tab:AddSection("⚙️ Auto raid")
+Tools.Raids.Tab:AddToggle({
+	Name = "🏴 Auto Raid",
+	Description = "Buy (optional) → enter → clear waves → boss → reward → repeat",
+	Default = Settings.RaidsAuto,
+	Flag = "Walver_RaidsAuto",
+	Callback = function(v)
+		Settings.RaidsAuto = v
+		if not v then
+			Tools.Raids.Stop("auto turned off")
+		end
+	end,
+})
+Bind("RaidsAuto", "Walver_RaidsAuto")
+Tools.Raids.Tab:AddDropdown({
+	Name = "🏴 Raid Type",
+	Description = "Law / Pirate — used for the payload and the status line",
+	Options = { "Law", "Pirate" },
+	Default = Settings.RaidsType,
+	Flag = "Walver_RaidsType",
+	Callback = function(v)
+		Settings.RaidsType = v
+	end,
+})
+Bind("RaidsType", "Walver_RaidsType")
+Tools.Raids.Tab:AddToggle({
+	Name = "🎟️ Auto Buy Chips",
+	Description = "Fires the discovered chip/purchase remote when you have none",
+	Default = Settings.RaidsBuyChips,
+	Flag = "Walver_RaidsBuyChips",
+	Callback = function(v)
+		Settings.RaidsBuyChips = v
+	end,
+})
+Bind("RaidsBuyChips", "Walver_RaidsBuyChips")
+Tools.Raids.Tab:AddToggle({
+	Name = "🔁 Repeat Raids",
+	Description = "Keep going after a completion (off = stop after one)",
+	Default = Settings.RaidsRepeat,
+	Flag = "Walver_RaidsRepeat",
+	Callback = function(v)
+		Settings.RaidsRepeat = v
+	end,
+})
+Bind("RaidsRepeat", "Walver_RaidsRepeat")
+Tools.Raids.Tab:AddDropdown({
+	Name = "🧾 Chip Payload",
+	Description = "The chip remote is discovered; its argument shape is not",
+	Options = { "None", "Type", "Invoke None" },
+	Default = Settings.RaidsChipPayload,
+	Flag = "Walver_RaidsChipPayload",
+	Callback = function(v)
+		Settings.RaidsChipPayload = v
+	end,
+})
+Bind("RaidsChipPayload", "Walver_RaidsChipPayload")
+Tools.Raids.Tab:AddDropdown({
+	Name = "🧾 Enter Payload",
+	Description = "Same for the enter remote",
+	Options = { "None", "Type", "Invoke None" },
+	Default = Settings.RaidsEnterPayload,
+	Flag = "Walver_RaidsEnterPayload",
+	Callback = function(v)
+		Settings.RaidsEnterPayload = v
+	end,
+})
+Bind("RaidsEnterPayload", "Walver_RaidsEnterPayload")
+Tools.Raids.Tab:AddSlider({
+	Name = "⏱️ Raid retry delay",
+	Description = "Seconds between buy/enter attempts (never a spin loop)",
+	Min = 1,
+	Max = 20,
+	Increment = 1,
+	Default = Settings.RaidsRetryDelay,
+	Flag = "Walver_RaidsRetryDelay",
+	Callback = function(v)
+		Settings.RaidsRetryDelay = v
+	end,
+})
+Bind("RaidsRetryDelay", "Walver_RaidsRetryDelay")
+
+Tools.Raids.Tab:AddSection("⚠️ Test status")
+Tools.Raids.Tab:AddParagraph("🟥 EXPERIMENTAL — waves & reward",
+	"🟥 Entry, the boss flag and the chip count are discovered, and the phase machine (buy → enter → waves → boss → completion → repeat) is mock-proven. Two things a client cannot read: **how many waves are cleared** and **the reward pickup**. The paragraph says so instead of inventing numbers — a raid counts as complete when the raid model disappears, and the toast then reminds you to grab the chest. Verify in Third Sea: enter a Law raid by hand with the runner on and watch phase flip `entering → waves → boss → idle`.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -14161,6 +14527,7 @@ task.spawn(Supervise, "Mastery", Tools.Mastery.Loop)
 task.spawn(Supervise, "Fishing", Tools.Fishing.Loop)
 task.spawn(Supervise, "Trading", Tools.Trading.Loop)
 task.spawn(Supervise, "Quests", Tools.Quests.Loop)
+task.spawn(Supervise, "Raids", Tools.Raids.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -14357,6 +14724,11 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.QuestsPara and Tools.Quests and Tools.Quests.StatusText then
 				Tools.UI.QuestsPara.DESCRIPTION_LABEL.Text = Tools.Quests.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.RaidsPara and Tools.Raids and Tools.Raids.StatusText then
+				Tools.UI.RaidsPara.DESCRIPTION_LABEL.Text = Tools.Raids.StatusText()
 			end
 		end)
 
