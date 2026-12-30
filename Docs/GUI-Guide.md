@@ -114,8 +114,8 @@ Type an **exact enemy name** (e.g. `Bandit`, `Sea Soldier`). The hub farms that 
 
 | When ticked | Steps the script runs |
 |---|---|
-| ☑️ WalkSpeed | Every 0.25s sets `Humanoid.WalkSpeed` = slider value. Untick → resets to the game default 16. |
-| ☑️ JumpPower | Every 0.25s forces `UseJumpPower=true`, `JumpPower` = slider value. Untick → resets to 50. |
+| ☑️ WalkSpeed | Every 0.25s sets `Humanoid.WalkSpeed` = slider value. Untick → resets to the game default 16. **Safe Mode caps it at 40** — you get a one-time notice explaining the clamp instead of a slider that silently does nothing. |
+| ☑️ JumpPower | Every 0.25s forces `UseJumpPower=true`, `JumpPower` = slider value. Untick → resets to 50. **Safe Mode caps it at 120** (with a notice). |
 | ☑️ Fly | Creates BodyVelocity + BodyGyro on your root part. **WASD** = move relative to camera, **Space** = up, **Ctrl** = down, speed = slider. Untick → both removed instantly. |
 | ☑️ Noclip | Every physics step sets all your character parts `CanCollide=false` — walk through walls. |
 | ☑️ Infinite Jump | On every jump request mid-air: re-triggers the Jumping state — unlimited jumps. |

@@ -2285,7 +2285,13 @@ local function PlayerModsLoop()
 			if Settings.WalkSpeedOn then
 				local ws = Settings.WalkSpeedValue
 				if Settings.SafeMode then
-					ws = math.min(ws, 40)
+					local capped = math.min(ws, 40)
+					if capped ~= ws then
+						-- Explain the clamp once, so a slider that "does nothing"
+						-- does not look broken.
+						Tools.Notice("safemode_walkspeed", "🛡️ Safe Mode caps WalkSpeed at 40 - turn Safe Mode off for the full speed.", 120, 7)
+					end
+					ws = capped
 				end
 				hum.WalkSpeed = ws
 				lastWalkSpeed = ws
@@ -2296,7 +2302,11 @@ local function PlayerModsLoop()
 			if Settings.JumpPowerOn then
 				local jp = Settings.JumpPowerValue
 				if Settings.SafeMode then
-					jp = math.min(jp, 120)
+					local capped = math.min(jp, 120)
+					if capped ~= jp then
+						Tools.Notice("safemode_jump", "🛡️ Safe Mode caps JumpPower at 120 - turn Safe Mode off for the full value.", 120, 7)
+					end
+					jp = capped
 				end
 				hum.UseJumpPower = true
 				hum.JumpPower = jp
