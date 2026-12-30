@@ -31,6 +31,16 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.2.0 — 🍒 Sniper
+
+- **New tab: 🍒 Sniper** — its own tab, its own `Supervise` loop (`"Sniper"`), killable on its own.
+- **Live spawns**, read from `Tools.Scan` (`fruitModels`): the six best spawns in range, each with tier and distance, re-rendered every second. No polling of `workspace` from the UI.
+- **Auto Snipe**: walks to the highest-tier spawn inside 📏 Snipe Range and fires its prompt, on a ⏱️ cooldown. Rarity filter (Any / Rare / Legendary / Mythical) uses a tier table, so a model rename cannot break it.
+- **Dealer stock**, parsed from whatever shop GUI is open (`PlayerGui` text that names a real fruit) plus dealer models the detector found — with 🔄 Refresh Stock and a stock list you can read.
+- **🏪 Walk To Dealer** opens the dealer when the stock holds something at your tier. The purchase click is **not** automated and never will be guessed: a shop remote's arguments cannot be discovered from the client — that leg carries a 🟥 **EXPERIMENTAL** badge.
+- Detector offline ⇒ the tab says **"detector offline — retry"**, the loop does a stated no-op, and nothing teleports. 8 new controls (229 total, 14 tabs).
+- Suite `test23`: **27/27** read → call → write checks, 0 errors (`Tests/v3.2.0-Sniper.md`).
+
 ## What's new in v3.1.0 — Tools.Scan (self-healing detector)
 
 - **`Tools.Scan`** is the one place the hub learns game names. It walks `workspace` + `ReplicatedStorage` + `Lighting` on a bounded budget (25,000 nodes, depth 9) and classifies what it finds into 16 kinds: combat / store / trade / shop / raid remotes, fishing prompts, fruits, chests, islands, enemies, NPCs, boats, shops, storage objects, world events and raw prompts.
