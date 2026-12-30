@@ -31,6 +31,32 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.7.0 — 📈 Mastery (tab 5 of the finalization brief)
+
+- **New tab: 📈 Mastery** (own `Supervise` slot `"Mastery"`, 0.25 s tick): reads the equipped weapon's
+  mastery through `Tools.Scan`, then hover-farms with Kill Aura + skills until 🎯 Target mastery.
+- **📈 Start / 🛑 Stop Mastery Farm** — Start arms the run; Stop ends it and turns the aura back off **only
+  if this tab switched it on**, so your own Kill Aura setting is never hijacked.
+- **Reaching the target stops the run** (`target reached (150/100) — stopped`) and flips its own toggle
+  off — it never keeps farming past the goal.
+- **No reading = no farming.** Blox Fruits does not always expose a mastery attribute; the paragraph then
+  reads `Mastery: detector offline — retry (…)`, Kill Aura stays off, and nothing claims progress. That
+  section carries a 🟥 **EXPERIMENTAL** badge with the live-verification step (equip a sword in Third Sea).
+- Controls: 📈 Auto Mastery · 🎯 Target mastery (10–600) · ☁️ Mastery hover height (5–80) ·
+  🌀 Use skills while farming · 🔤 Weapon name (blank = equipped) — all persisted in config v3 and reset by
+  Reset All.
+- 8 new controls (273 total, **18 tabs**). Suite `test31`: **33/33, `fails: 0`** (`Tests/v3.7.0-Mastery.md`).
+- Housekeeping: dropped the `Library/Scan.luau` entry from `Website/api/lua.js` — the detector lives inside
+  `Games/BloxFruits.luau` as `Tools.Scan`, so that path never existed.
+
+## What's new in v3.6.0 — 🧠 Universal Hit Engine + 🛟 Survival
+
+- `Tools.Hit` is now an ordered fallback chain (learned packet → tool → combat remote → skills → melee →
+  click) instead of a single guessed remote, so a Lv.1 fist-only account keeps hitting; a detector miss
+  shows the `⚠️ Fallback mode active` chip instead of switching features off.
+- Auto-learn captures your own M1 hit remote (executor hook) and replays it; First Sea mode, touch profile,
+  always-on `Tools.Survival`, and the floating-logo toggle fix. Evidence: `Tests/v3.6.0-HitEngine.md`.
+
 ## What's new in v3.5.0 — ⛵ Boat / Sail
 
 - **New tab: ⛵ Boat** (own `Supervise` slot `"Boat"`, 0.1 s tick): spawn → helm → steer → arrival, all read

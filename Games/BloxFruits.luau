@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.6.0"
+local VERSION = "v3.7.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -256,6 +256,13 @@ local Settings = {
 	BoatAuto = false,
 	BoatPayload = "None",
 	BoatArrive = 40,
+	-- v3.7.0 Mastery farm (📈 Mastery tab)
+	MasteryAuto = false,
+	MasteryTarget = 100,
+	MasteryWeapon = "",
+	MasteryUseSkills = true,
+	MasteryHoverHeight = 25,
+	MasteryFarmStarted = false,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -3529,6 +3536,156 @@ function Tools.Boat.Loop()
 	end
 end
 
+--// [20d] MASTERY FARM (v3.7.0)
+-- Reads the equipped weapon's mastery through Tools.Scan (no hardcoded item names), then runs the
+-- idle farm: hover at the configured height, Kill Aura on, skills on, until the target is reached.
+-- A nil reading is "detector offline": the tab shows the banner and the loop does nothing — it never
+-- guesses a mastery value and never claims progress it cannot see.
+Tools.Mastery = Tools.Mastery or {}
+Tools.Mastery.Auto = false
+Tools.Mastery.Ticks = 0
+Tools.Mastery.Last = "idle"
+Tools.Mastery.LastAt = -999
+Tools.Mastery.Offline = false
+Tools.Mastery.Done = false
+Tools.Mastery.Started = false
+Tools.Mastery.Reads = 0
+Tools.Mastery.Best = nil
+
+function Tools.Mastery.WeaponName()
+	local configured = tostring(Settings.MasteryWeapon or "")
+	if configured ~= "" then
+		return configured
+	end
+	local name = nil
+	pcall(function()
+		local tool = GetEquippedTool()
+		name = tool and tool.Name or nil
+	end)
+	return name
+end
+
+-- { name, mastery, target, offline } — mastery is nil when the game does not expose it.
+function Tools.Mastery.Read()
+	local name = Tools.Mastery.WeaponName()
+	Tools.Mastery.Reads = Tools.Mastery.Reads + 1
+	if not name then
+		return { name = nil, mastery = nil, target = Tools.Num(Settings.MasteryTarget, 100), offline = true, why = "no weapon equipped" }
+	end
+	local value = nil
+	pcall(function()
+		value = Tools.Scan.GetMastery(name)
+	end)
+	if type(value) ~= "number" then
+		return { name = name, mastery = nil, target = Tools.Num(Settings.MasteryTarget, 100), offline = true, why = "mastery not exposed for " .. tostring(name) }
+	end
+	if Tools.Mastery.Best == nil or value > Tools.Mastery.Best then
+		Tools.Mastery.Best = value
+	end
+	return { name = name, mastery = value, target = Tools.Num(Settings.MasteryTarget, 100), offline = false }
+end
+
+function Tools.Mastery.StatusText()
+	local read = Tools.Mastery.Read()
+	local equipped = read.name or "none"
+	if read.offline then
+		return table.concat({
+			string.format("Mastery: detector offline — retry (%s)", tostring(read.why or "unknown")),
+			string.format("Equipped: %s · target %d · auto %s", equipped, read.target, Settings.MasteryAuto and "ON" or "off"),
+			"Last: " .. tostring(Tools.Mastery.Last),
+		}, "\n")
+	end
+	local pct = read.target > 0 and math.floor((read.mastery / read.target) * 100) or 100
+	return table.concat({
+		string.format("Mastery: %s %d / %d (%d%%)", equipped, read.mastery, read.target, pct),
+		string.format("Auto %s · hover %d · skills %s · ticks %d", Settings.MasteryAuto and "ON" or "off",
+			Tools.Num(Settings.MasteryHoverHeight, 25), Settings.MasteryUseSkills and "ON" or "off", Tools.Mastery.Ticks),
+		"Last: " .. tostring(Tools.Mastery.Last),
+	}, "\n")
+end
+
+function Tools.Mastery.Start()
+	Tools.Mastery.Auto = true
+	Tools.Mastery.Done = false
+	Tools.Mastery.Last = "armed — waiting for a mastery reading"
+	Settings.MasteryAuto = true
+	pcall(function()
+		Library.Flags["Walver_MasteryAuto"] = true
+	end)
+	return true
+end
+
+function Tools.Mastery.Stop(reason)
+	Tools.Mastery.Auto = false
+	Settings.MasteryAuto = false
+	pcall(function()
+		Library.Flags["Walver_MasteryAuto"] = false
+	end)
+	-- Only undo what this module turned on; a player's own Kill Aura setting stays as they left it.
+	if Settings.MasteryFarmStarted then
+		Settings.MasteryFarmStarted = false
+		pcall(function()
+			Settings.KillAura = false
+		end)
+	end
+	Tools.Mastery.Last = tostring(reason or "stopped")
+	return true
+end
+
+function Tools.Mastery.Step()
+	if Settings.Paused or not Settings.MasteryAuto then
+		return
+	end
+	if tick() - (Tools.Mastery.LastAt or -999) < 0.5 then
+		return
+	end
+	Tools.Mastery.LastAt = tick()
+	Tools.Mastery.Ticks = Tools.Mastery.Ticks + 1
+	local read = Tools.Mastery.Read()
+	Tools.Mastery.Offline = read.offline
+	if read.offline then
+		Tools.Mastery.Last = "detector offline — retry (" .. tostring(read.why or "?") .. ")"
+		return
+	end
+	if read.mastery >= read.target then
+		Tools.Mastery.Done = true
+		Tools.Mastery.Stop(string.format("target reached (%d/%d) — stopped", read.mastery, read.target))
+		pcall(function()
+			Notify("Walver Mastery", string.format("%s is at %d/%d mastery — farm stopped.", tostring(read.name), read.mastery, read.target), 6)
+		end)
+		return
+	end
+	-- Farm: hover at the mastery height, Kill Aura on, skills as configured.
+	local hovered = false
+	pcall(function()
+		if not Tools.Hover.On then
+			hovered = Tools.Hover.Enable(Tools.Num(Settings.MasteryHoverHeight, 25))
+		end
+	end)
+	if not Settings.KillAura then
+		Settings.KillAura = true
+		Settings.MasteryFarmStarted = true
+	end
+	if Settings.MasteryUseSkills and not Settings.UseSkills then
+		Settings.UseSkills = true
+	end
+	Tools.Mastery.Last = string.format("farming %s · %d/%d mastery", tostring(read.name), read.mastery, read.target)
+	Tools.Mastery.Started = true
+	if hovered then
+		SetStatus("📈 Mastery: " .. tostring(read.name) .. " " .. tostring(read.mastery) .. "/" .. tostring(read.target))
+	end
+end
+
+function Tools.Mastery.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Mastery.Step)
+		if not ok then
+			Tools.Mastery.Last = "error: " .. tostring(err)
+		end
+		task.wait(0.25)
+	end
+end
+
 --// [21] Fullbright
 local LightingDefaults = {}
 pcall(function()
@@ -4861,6 +5018,14 @@ function Tools.Survival.ItemGuard()
 	local signature = table.concat(names, "|")
 	local count = #names
 	local previous = Tools.Survival.ItemCount
+	-- Baseline: the bag is legitimately empty at spawn and changes while a tool is equipped, so the
+	-- first two readings only record a signature. No alarm before that.
+	Tools.Survival.ItemReads = (Tools.Survival.ItemReads or 0) + 1
+	if Tools.Survival.ItemReads <= 2 then
+		Tools.Survival.ItemSignature = signature
+		Tools.Survival.ItemCount = count
+		return
+	end
 	if Tools.Survival.ItemSignature and previous and count < previous then
 		-- Something left the bag without us depositing it: record, then let the recovery hook speak.
 		table.insert(Tools.Survival.Missing, {
@@ -11020,6 +11185,111 @@ Tools.Boat.Tab:AddButton({
 Tools.Boat.Tab:AddSection("⚠️ Test status")
 Tools.Boat.Tab:AddParagraph("🟥 EXPERIMENTAL — helm & steer", "🟥 The spawn remote and the boat model are **discovered**, but a boat has no heading remote: it is driven through its `VehicleSeat`. The tab writes `ThrottleFloat`/`SteerFloat` (pcall'd) toward the nearest detected island. The flow is mock-proven; whether a live boat answers those seat properties is not — verify in Third Sea, and use 🛑 Stop Sailing if the boat drifts.")
 
+--// ---- 📈 MASTERY TAB ---- (v3.7.0, tab 5 of the finalization brief)
+Tools.Mastery.Tab = Window:MakeTab({ Name = "📈 Mastery", Icon = "award" })
+
+Tools.Mastery.Tab:AddSection("📈 Weapon mastery (Tools.Scan)")
+Tools.UI.MasteryPara = Tools.Mastery.Tab:AddParagraph("Mastery", "Reading the equipped weapon…")
+Tools.Mastery.Tab:AddButton({
+	Name = "🔄 Rescan Mastery",
+	Description = "Re-reads the equipped weapon and its mastery attribute",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Invalidate()
+			Tools.Scan.InvalidateState()
+			Tools.Scan.Refresh("mastery button")
+			pcall(function()
+				Tools.UI.MasteryPara.DESCRIPTION_LABEL.Text = Tools.Mastery.StatusText()
+			end)
+			Notify("Walver Hub", Tools.Mastery.StatusText(), 5)
+		end)
+	end,
+})
+Tools.Mastery.Tab:AddButton({
+	Name = "📈 Start Mastery Farm",
+	Description = "Hover-farms with Kill Aura + skills until the target mastery is reached",
+	Callback = function()
+		task.spawn(function()
+			Tools.Mastery.Start()
+			Notify("Walver Hub", "Mastery farm armed — target " .. tostring(Settings.MasteryTarget), 4)
+		end)
+	end,
+})
+Tools.Mastery.Tab:AddButton({
+	Name = "🛑 Stop Mastery Farm",
+	Description = "Stops the farm and turns off the Kill Aura it switched on",
+	Callback = function()
+		task.spawn(function()
+			Tools.Mastery.Stop("stopped by button")
+			Notify("Walver Hub", "Mastery farm stopped.", 4)
+		end)
+	end,
+})
+
+Tools.Mastery.Tab:AddSection("⚙️ Farm settings")
+Tools.Mastery.Tab:AddToggle({
+	Name = "📈 Auto Mastery",
+	Description = "Keeps farming while the equipped weapon is under the target",
+	Default = Settings.MasteryAuto,
+	Flag = "Walver_MasteryAuto",
+	Callback = function(v)
+		Settings.MasteryAuto = v
+		Tools.Mastery.Auto = v
+	end,
+})
+Bind("MasteryAuto", "Walver_MasteryAuto")
+Tools.Mastery.Tab:AddSlider({
+	Name = "🎯 Target mastery",
+	Description = "Stop once the equipped weapon reaches this mastery level",
+	Min = 10,
+	Max = 600,
+	Increment = 10,
+	Default = Settings.MasteryTarget,
+	Flag = "Walver_MasteryTarget",
+	Callback = function(v)
+		Settings.MasteryTarget = v
+	end,
+})
+Bind("MasteryTarget", "Walver_MasteryTarget")
+Tools.Mastery.Tab:AddSlider({
+	Name = "☁️ Mastery hover height",
+	Description = "Studs above the ground while the mastery farm is running",
+	Min = 5,
+	Max = 80,
+	Increment = 5,
+	Default = Settings.MasteryHoverHeight,
+	Flag = "Walver_MasteryHoverHeight",
+	Callback = function(v)
+		Settings.MasteryHoverHeight = v
+	end,
+})
+Bind("MasteryHoverHeight", "Walver_MasteryHoverHeight")
+Tools.Mastery.Tab:AddToggle({
+	Name = "🌀 Use skills while farming",
+	Description = "Fires the configured skill keys together with Kill Aura",
+	Default = Settings.MasteryUseSkills,
+	Flag = "Walver_MasteryUseSkills",
+	Callback = function(v)
+		Settings.MasteryUseSkills = v
+	end,
+})
+Bind("MasteryUseSkills", "Walver_MasteryUseSkills")
+Tools.Mastery.Tab:AddTextBox({
+	Name = "🔤 Weapon name",
+	Description = "Leave blank to use the equipped tool",
+	Default = Settings.MasteryWeapon,
+	Placeholder = "e.g. Dark Blade",
+	Flag = "Walver_MasteryWeapon",
+	Callback = function(v)
+		Settings.MasteryWeapon = v
+	end,
+})
+Bind("MasteryWeapon", "Walver_MasteryWeapon")
+
+Tools.Mastery.Tab:AddSection("⚠️ Test status")
+Tools.Mastery.Tab:AddParagraph("🟥 EXPERIMENTAL — the mastery number",
+	"🟥 The equipped weapon is read through `Tools.Scan` and the farm (hover + Kill Aura + skills) is mock-proven, but Blox Fruits does not always expose a mastery attribute on the tool. When it does not, the tab says **detector offline — retry** and stops: it never guesses a number or fakes progress. Live-verify in Third Sea with a sword equipped; if the reading stays offline, raise it with the weapon's own mastery UI open.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -12605,6 +12875,7 @@ task.spawn(Supervise, "Sniper", Tools.Sniper.Loop)
 task.spawn(Supervise, "Events", Tools.Events.Loop)
 task.spawn(Supervise, "Storage", Tools.Storage.Loop)
 task.spawn(Supervise, "Boat", Tools.Boat.Loop)
+task.spawn(Supervise, "Mastery", Tools.Mastery.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -12781,6 +13052,11 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.BoatPara and Tools.Boat and Tools.Boat.StatusText then
 				Tools.UI.BoatPara.DESCRIPTION_LABEL.Text = Tools.Boat.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.MasteryPara and Tools.Mastery and Tools.Mastery.StatusText then
+				Tools.UI.MasteryPara.DESCRIPTION_LABEL.Text = Tools.Mastery.StatusText()
 			end
 		end)
 
