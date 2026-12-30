@@ -1,13 +1,17 @@
 --// ============================================================================
---//  WALVER HUB  |  BLOX FRUITS  |  v2.2
+--//  WALVER HUB  |  BLOX FRUITS  |  v2.4
 --//  Standalone hub for Delta / any executor with HttpGet + loadstring.
 --//  Loaded by main.luau, which passes: (fetcher, Settings)
 --//  The loader auto-updates: it always fetches the latest version through
 --//  the website (https://walver-hub.vercel.app) with GitHub as fallback.
 --// ----------------------------------------------------------------------------
---//  Tabs: ⭐ Info | ⚔️ Main | 💥 Combat | 💀 Boss | 🏃 Player | 👁️ ESP
---//        🍒 Fruit | 🗺️ Teleport | 🛒 Shop | 🔧 Misc | 🛡️ Safety | ⚙️ Settings
+--//  Tabs: ⭐ Info | ⚔️ Main | 🎄 Christmas | 💥 Combat | 💀 Boss | 🏃 Player
+--//        👁️ ESP | 🍒 Fruit | 🗺️ Teleport | 🛒 Shop | 🔧 Misc | 🛡️ Safety
+--//        ⚙️ Settings
 --//  Sea-aware: only shows what works in your current sea (1 / 2 / 3).
+--//  v2.4: Christmas event automation (presents, elves, gift boxes, Krampus,
+--//        chimneys, shops), dedicated Leviathan hunt, and the Smart Guard
+--//        (anti-stuck, death resume, lag throttle, humanized remote pacing).
 --//  v2.2: no more frozen toggles (every loop yields), config restore fixed,
 --//        Safe Mode + random breaks, stuck-target protection, new themes.
 --// ============================================================================
@@ -16,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.3.0"
+local VERSION = "v2.4.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -120,6 +124,13 @@ local function SetStatus(text)
 	HubStatus = text
 	HubStatusTime = tick()
 end
+
+-- Everything reusable lives on ONE table: Lua allows only 200 top-level locals
+-- per chunk (this file is at the limit), so helpers and engines (sea naming,
+-- Christmas, Leviathan, Smart Guard) are added as fields of `Tools` instead of
+-- new top-level locals. Declared here so early helpers like InvokeCommF can
+-- consult Tools.Guard before the UI exists.
+local Tools = {}
 
 local HubInfo = {
 	FPS = 0,
@@ -262,6 +273,34 @@ local Settings = {
 	EscapeHPPercent = 50,
 	ResumeHPPercent = 90,
 	EscapeHeight = 300,
+	-- Christmas event (v2.4.0)
+	ChristmasMaster = false,
+	ChristmasPresents = true,
+	ChristmasGiftBoxes = true,
+	ChristmasElves = true,
+	ChristmasKrampus = true,
+	ChristmasPickups = true,
+	ChristmasChimneys = false,
+	ChristmasShops = false,
+	ChristmasShopExp = true,
+	ChristmasShopFragments = false,
+	ChristmasShopHats = false,
+	ChristmasGacha = false,
+	ChristmasHeight = 16,
+	ChristmasElfNames = "Elf",
+	ChristmasBoxNames = "Gift Box, GiftBox, Present Box, Crate",
+	-- Leviathan hunt (v2.4.0)
+	LeviathanAuto = false,
+	LeviathanBribeSpy = false,
+	LeviathanFragmentCap = 6000,
+	LeviathanDeliver = true,
+	LeviathanHeight = 25,
+	LeviathanFightLimit = 600,
+	-- Smart Guard (v2.4.0)
+	AntiStuck = true,
+	AutoRespawn = true,
+	LagGuard = true,
+	PingLimit = 600,
 }
 
 --// [6] Game data ---------------------------------------------------------------
@@ -573,6 +612,15 @@ local function InvokeCommF(...)
 	end
 	local args = table.pack(...)
 	local gap = Settings.SafeMode and 0.45 or 0.2
+	-- Human pacing: every remote call waits a slightly different amount, so the
+	-- traffic never looks like a fixed-timer bot. Lag guard doubles the gap when
+	-- the server is struggling (dropped calls are what get quests stuck).
+	if Settings.HumanizeAttacks then
+		gap = gap * (0.85 + math.random() * 0.4)
+	end
+	if Tools.Guard and Tools.Guard.Throttled then
+		gap = gap * 2
+	end
 	local pause = gap - (tick() - lastInvokeAt)
 	if pause > 0 then
 		task.wait(pause)
@@ -731,9 +779,14 @@ end
 
 local function TweenTo(pos, speed, timeout, opts)
 	opts = opts or {}
-	speed = speed or Settings.TweenSpeed
+	speed = tonumber(speed) or tonumber(Settings.TweenSpeed) or 350
 	if Settings.SafeMode then
-		speed = math.min(speed, Settings.TweenSafeCap or 350)
+		speed = math.min(speed, tonumber(Settings.TweenSafeCap) or 350)
+	end
+	-- Human path: the same trip is never flown at exactly the same speed twice,
+	-- so movement speed never reads as a constant.
+	if Settings.HumanizeAttacks then
+		speed = speed * (0.94 + math.random() * 0.12)
 	end
 	speed = math.max(speed, 20)
 	local cancelId = TweenCancelId
@@ -1021,15 +1074,15 @@ local function FindNearestElite()
 	return scan(workspace:FindFirstChild("Elite"))
 end
 
--- Name helpers live in one table: Lua allows only 200 top-level locals per chunk.
-local SeaNameTools = {}
+-- (The `Tools` table itself is declared at the top of the file: the remote
+-- pacing helper needs it before this point.)
 
-function SeaNameTools.Folder()
+function Tools.Folder()
 	return workspace:FindFirstChild("SeaBeasts")
 end
 
 -- Comma list -> lowercase array. Empty list means "match anything".
-function SeaNameTools.Parse(text)
+function Tools.Parse(text)
 	local out = {}
 	for item in string.gmatch(tostring(text or ""), "[^,]+") do
 		local trimmed = string.lower(string.match(item, "^%s*(.-)%s*$") or "")
@@ -1040,7 +1093,7 @@ function SeaNameTools.Parse(text)
 	return out
 end
 
-function SeaNameTools.Matches(name, list)
+function Tools.Matches(name, list)
 	if #list == 0 then
 		return true
 	end
@@ -1053,19 +1106,19 @@ function SeaNameTools.Matches(name, list)
 	return false
 end
 
-function SeaNameTools.NearestBeast()
+function Tools.NearestBeast()
 	local hrp = GetRoot()
 	if not hrp then
 		return nil
 	end
-	local filter = SeaNameTools.Parse(Settings.SeaBeastFilter)
+	local filter = Tools.Parse(Settings.SeaBeastFilter)
 	local function scan(container)
 		if not container then
 			return nil
 		end
 		local best, bestDist = nil, math.huge
 		for _, model in ipairs(container:GetChildren()) do
-			if Usable(model) and SeaNameTools.Matches(model.Name, filter) then
+			if Usable(model) and Tools.Matches(model.Name, filter) then
 				local root = ModelPart(model)
 				if root then
 					local dist = (root.Position - hrp.Position).Magnitude
@@ -1077,7 +1130,7 @@ function SeaNameTools.NearestBeast()
 		end
 		return best
 	end
-	local best = scan(SeaNameTools.Folder())
+	local best = scan(Tools.Folder())
 	if best then
 		return best
 	end
@@ -1088,20 +1141,20 @@ end
 
 -- Sea events (ships, sharks, sea crews): nearest usable model whose name matches
 -- Settings.SeaEventNames, searched in the sea beast folder and the enemies folder.
-function SeaNameTools.NearestEvent()
+function Tools.NearestEvent()
 	local hrp = GetRoot()
 	if not hrp then
 		return nil
 	end
-	local names = SeaNameTools.Parse(Settings.SeaEventNames)
+	local names = Tools.Parse(Settings.SeaEventNames)
 	if #names == 0 then
 		return nil
 	end
 	local best, bestDist = nil, math.huge
-	for _, container in ipairs({ SeaNameTools.Folder(), GetEnemiesFolder() }) do
+	for _, container in ipairs({ Tools.Folder(), GetEnemiesFolder() }) do
 		if container then
 			for _, model in ipairs(container:GetChildren()) do
-				if Usable(model) and SeaNameTools.Matches(model.Name, names) then
+				if Usable(model) and Tools.Matches(model.Name, names) then
 					local root = ModelPart(model)
 					if root then
 						local dist = (root.Position - hrp.Position).Magnitude
@@ -1254,7 +1307,10 @@ local function GetAttackDelay()
 		base = math.max(base, 0.2)
 	end
 	if Settings.HumanizeAttacks then
-		return base * (0.7 + math.random() * 0.6) -- ±30% jitter
+		base = base * (0.7 + math.random() * 0.6) -- ±30% jitter
+	end
+	if Tools.Guard and Tools.Guard.Throttled then
+		base = base * 1.6 -- high ping: fewer inputs, nothing gets dropped
 	end
 	return base
 end
@@ -1339,14 +1395,14 @@ local function FindTarget()
 	end
 	-- 4) Sea beast
 	if Settings.AutoSeaBeast then
-		local enemy = SeaNameTools.NearestBeast()
+		local enemy = Tools.NearestBeast()
 		if enemy then
 			return enemy, enemy.Name, "seabeast"
 		end
 	end
 	-- 4b) Sea event (ships, sharks, sea crews)
 	if Settings.AutoSeaEvent then
-		local enemy = SeaNameTools.NearestEvent()
+		local enemy = Tools.NearestEvent()
 		if enemy then
 			return enemy, enemy.Name, "seaevent"
 		end
@@ -1670,7 +1726,7 @@ local function ScanChests()
 end
 
 local function ScanSeaBeasts()
-	local folder = SeaNameTools.Folder()
+	local folder = Tools.Folder()
 	local out = {}
 	if folder then
 		for _, model in ipairs(folder:GetChildren()) do
@@ -2515,6 +2571,1143 @@ local function Bind(setting, flag, apply)
 	table.insert(Bindings, { setting = setting, flag = flag, apply = apply })
 end
 
+--// [29b] EVENT ENGINES: Christmas, Leviathan, Smart Guard ----------------------
+-- Everything here hangs off the `Tools` table (see note at [13]) so the file
+-- stays inside Roblox's 200 top-level local limit.
+--
+-- Design rules for this whole section:
+--   * NEVER assume an exact object name. Every lookup takes a list of name
+--     parts, so a rename in a game update degrades into "not found yet"
+--     instead of a broken feature.
+--   * Every scan is bounded (depth + node budget + distance) and nobody calls
+--     :GetDescendants() on the whole game, so the hub never becomes the lag.
+--   * Every remotely risky action is pcall'd and every loop yields.
+--   * Everything reports to the same status line / Notify / Diag.Errors the
+--     rest of the hub uses, so one health check shows the whole story.
+
+Tools.Christmas = Tools.Christmas or {}
+Tools.Leviathan = Tools.Leviathan or {}
+Tools.Guard = Tools.Guard or {}
+Tools.Hooks = Tools.Hooks or {}
+Tools.NoticeAt = Tools.NoticeAt or {}
+Tools.Cooldowns = Tools.Cooldowns or {}
+
+--// ---- shared utilities -------------------------------------------------------
+-- One notice per key per `seconds`: a failed lookup can never spam the screen.
+function Tools.Notice(key, text, seconds, duration)
+	local now = tick()
+	local last = Tools.NoticeAt[key]
+	if last and now - last < (seconds or 30) then
+		return false
+	end
+	Tools.NoticeAt[key] = now
+	SetStatus(text)
+	Notify("Walver Hub", text, duration or 4)
+	return true
+end
+
+-- "Am I allowed to do this again yet?" One shared cooldown table so prompts and
+-- dialogs are not spammed (a spammy prompt looks bot-like and can re-open UI).
+function Tools.Ready(key, seconds)
+	local at = Tools.Cooldowns[key] or 0
+	if tick() < at then
+		return false
+	end
+	Tools.Cooldowns[key] = tick() + (seconds or 3)
+	return true
+end
+
+-- Human pause: a random gap around `base` so timings never look timer-driven.
+function Tools.Pause(base, spread)
+	task.wait(math.max(0, (base or 0.2) + math.random() * (spread or 0)))
+end
+
+-- Saved configs can come back as strings, so every numeric setting is parsed
+-- once instead of blowing up inside arithmetic later.
+function Tools.Num(value, fallback)
+	local number = tonumber(value)
+	if number == nil then
+		return fallback
+	end
+	return number
+end
+
+-- Does `name` contain any of the (lowercase) keywords?
+function Tools.Has(name, keywords)
+	if type(keywords) ~= "table" then
+		return false
+	end
+	local lower = string.lower(tostring(name or ""))
+	for _, word in ipairs(keywords) do
+		if word ~= "" and string.find(lower, word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Bounded nearest-object search.
+-- opts: maxDepth (5), maxNodes (5000), maxDist (3000), containers (table).
+-- Returns instance, part.
+function Tools.FindNearest(keywords, opts)
+	opts = opts or {}
+	local hrp = GetRoot()
+	if not hrp or type(keywords) ~= "table" or #keywords == 0 then
+		return nil, nil
+	end
+	local maxNodes = opts.maxNodes or 5000
+	local maxDepth = opts.maxDepth or 5
+	local best, bestPart, bestDist = nil, nil, opts.maxDist or 3000
+	local nodes = 0
+
+	local function partOf(inst)
+		if inst:IsA("BasePart") then
+			return inst
+		end
+		return inst:FindFirstChild("HumanoidRootPart")
+			or inst.PrimaryPart
+			or inst:FindFirstChildWhichIsA("BasePart", false)
+	end
+
+	local function walk(inst, depth)
+		if nodes >= maxNodes then
+			return
+		end
+		nodes = nodes + 1
+		if inst ~= workspace and Tools.Has(inst.Name, keywords) then
+			local part = partOf(inst)
+			if part then
+				local dist = (part.Position - hrp.Position).Magnitude
+				if dist < bestDist then
+					best, bestPart, bestDist = inst, part, dist
+				end
+			end
+		end
+		if depth >= maxDepth then
+			return
+		end
+		for _, child in ipairs(inst:GetChildren()) do
+			if nodes >= maxNodes then
+				return
+			end
+			if child:IsA("Model") or child:IsA("Folder") or child:IsA("BasePart") then
+				walk(child, depth + 1)
+			end
+		end
+	end
+
+	local containers = opts.containers
+	if not containers then
+		containers = { workspace }
+		for _, name in ipairs({ "Map", "SeaBeasts", "Enemies", "ChestModels", "NPCs", "_WorldOrigin" }) do
+			local child = workspace:FindFirstChild(name)
+			if child then
+				table.insert(containers, child)
+			end
+		end
+	end
+	for _, container in ipairs(containers) do
+		if container then
+			walk(container, 0)
+		end
+	end
+	return best, bestPart
+end
+
+-- Fire a ProximityPrompt / ClickDetector without needing a real mouse.
+function Tools.Interact(inst)
+	if not inst or not inst.Parent then
+		return false
+	end
+	local prompt = nil
+	pcall(function()
+		prompt = inst:IsA("ProximityPrompt") and inst or inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+	end)
+	if prompt and prompt.Enabled then
+		local ok = pcall(function()
+			if fireproximityprompt then
+				fireproximityprompt(prompt)
+			else
+				prompt:InputHoldBegin()
+				task.wait(math.max(prompt.HoldDuration or 0, 0.1))
+				prompt:InputHoldEnd()
+			end
+		end)
+		if ok then
+			return true
+		end
+	end
+	local click = nil
+	pcall(function()
+		click = inst:FindFirstChildWhichIsA("ClickDetector", true)
+	end)
+	if click then
+		local ok = pcall(function()
+			if fireclickdetector then
+				fireclickdetector(click)
+			end
+		end)
+		if ok then
+			return true
+		end
+	end
+	return false
+end
+
+-- Click a GUI button whose text (or child label) contains one of the keywords.
+function Tools.GuiClick(keywords)
+	if type(keywords) ~= "table" or #keywords == 0 then
+		return false
+	end
+	local gui = Player:FindFirstChildOfClass("PlayerGui")
+	if not gui then
+		return false
+	end
+	local clicked = false
+	pcall(function()
+		for _, inst in ipairs(gui:GetDescendants()) do
+			if clicked then
+				return
+			end
+			if inst:IsA("GuiButton") and inst.Visible then
+				local label = ""
+				if inst:IsA("TextButton") then
+					label = inst.Text or ""
+				end
+				if label == "" and inst:FindFirstChildOfClass("TextLabel") then
+					label = inst:FindFirstChildOfClass("TextLabel").Text or ""
+				end
+				label = string.lower(tostring(label))
+				if label ~= "" and Tools.Has(label, keywords) then
+					clicked = true
+					if firesignal then
+						firesignal(inst.MouseButton1Click)
+					else
+						inst.MouseButton1Click:Fire()
+					end
+				end
+			end
+		end
+	end)
+	return clicked
+end
+
+function Tools.FindTool(keywords)
+	local char = GetCharacter()
+	local backpack = Player:FindFirstChild("Backpack")
+	for _, container in ipairs({ char, backpack }) do
+		if container then
+			for _, tool in ipairs(container:GetChildren()) do
+				if tool:IsA("Tool") and Tools.Has(tool.Name, keywords) then
+					return tool
+				end
+			end
+		end
+	end
+	return nil
+end
+
+function Tools.Equip(tool)
+	local char = GetCharacter()
+	local hum = GetHumanoid(char)
+	if not char or not hum or hum.Health <= 0 or not tool then
+		return false
+	end
+	if tool.Parent == char then
+		return true
+	end
+	local ok = pcall(function()
+		hum:EquipTool(tool)
+	end)
+	return ok and tool.Parent == char
+end
+
+-- Shared fight helper: hover over ONE object and attack it until it dies, goes
+-- away, or the time limit is reached. Returns true when it was killed/removed.
+function Tools.Engage(inst, part, label, height, limit, stillWanted)
+	if not inst or not inst.Parent then
+		return false
+	end
+	height = Tools.Num(height, 16)
+	limit = Tools.Num(limit, 120)
+	local started = tick()
+	local lastMove = 0
+	while Alive() and not Escaping do
+		-- Turning the toggle off must stop the fight immediately, not 90s later.
+		if stillWanted and not stillWanted() then
+			return false
+		end
+		if not inst.Parent then
+			return true
+		end
+		local hum = inst:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health <= 0 then
+			return true
+		end
+		local root = (part and part.Parent) and part
+			or inst:FindFirstChild("HumanoidRootPart")
+			or inst.PrimaryPart
+			or inst:FindFirstChildWhichIsA("BasePart", true)
+		if not root then
+			return false
+		end
+		local myRoot = GetRoot()
+		local myHum = GetHumanoid()
+		if not myRoot or not myHum or myHum.Health <= 0 then
+			return false
+		end
+		if tick() - started > limit then
+			IgnoredUntil[inst] = tick() + 45
+			SetStatus("⏭️ " .. tostring(label) .. " took too long - skipping")
+			return false
+		end
+		local dist = (root.Position - myRoot.Position).Magnitude
+		if dist > height + 25 and tick() - lastMove > 4 then
+			lastMove = tick()
+			SetStatus("✈️ Moving to " .. tostring(label))
+			TweenTo(root.Position + Vector3.new(0, height, 0), Settings.TweenSpeed, 15)
+		else
+			local jitter = Vector3.zero
+			if Settings.HumanizeAttacks then
+				jitter = Vector3.new(math.random(-2, 2), math.random(-1, 1), math.random(-2, 2))
+			end
+			SetAnchor(CFrame.lookAt(root.Position + Vector3.new(0, height, 0) + jitter, root.Position))
+			if tick() - lastEquipTry > 2 then
+				lastEquipTry = tick()
+				EquipSelected()
+			end
+			if Settings.AutoClick then
+				AttackOnce(root.Position)
+			end
+			UseSkills()
+			SetStatus("⚔️ Fighting: " .. tostring(label))
+		end
+		task.wait(GetAttackDelay())
+	end
+	return false
+end
+
+-- Event loops must not fight the main farm loop (or each other) for the same
+-- character. `Tools.Hooks.Busy` is wired up in the start section because the
+-- farm mode helpers are declared after this block.
+function Tools.FarmConflict(tag)
+	local busy = false
+	if Tools.Hooks.Busy then
+		busy = Tools.Hooks.Busy(tag) == true
+	elseif Tools.Hooks.Farming then
+		busy = Tools.Hooks.Farming() == true
+	end
+	if busy then
+		Tools.Notice(tag .. "_busy", "⚠️ Another farm/event mode is ON - turn it off so " .. tag .. " can run.", 45, 5)
+		task.wait(2)
+		return true
+	end
+	return false
+end
+
+--// ---- CHRISTMAS EVENT (Update 31) -------------------------------------------
+-- North Pole exists in every sea during the event:
+--   First Sea  : beside Frozen Village
+--   Second Sea : near Cursed Ship
+--   Third Sea  : the Candy Cane island in Sea of Treats
+-- The island is found through the game's own Locations folder, so it works in
+-- every sea without hardcoded coordinates.
+
+Tools.Christmas.Marked = nil
+Tools.Christmas.PoleCache = { at = 0, pos = nil }
+Tools.Christmas.PoleNames = { "north pole", "northpole", "christmas" }
+Tools.Christmas.BoxNames = { "gift box", "giftbox", "gift_box", "present box", "crate", "lootbox" }
+
+function Tools.Christmas.Candy()
+	local value = GetDataValue("Candy")
+	if value == nil then
+		value = GetDataValue("Candies")
+	end
+	if value == nil then
+		pcall(function()
+			value = Player:GetAttribute("Candy")
+		end)
+	end
+	return value
+end
+
+function Tools.Christmas.PolePos()
+	if Tools.Christmas.Marked then
+		return Tools.Christmas.Marked
+	end
+	local cache = Tools.Christmas.PoleCache
+	if cache.pos and tick() - cache.at < 20 then
+		return cache.pos
+	end
+	local pos = nil
+	pcall(function()
+		for _, name in ipairs(GetLocationNames()) do
+			if Tools.Has(name, Tools.Christmas.PoleNames) then
+				pos = GetLocationPos(name)
+				if pos then
+					break
+				end
+			end
+		end
+	end)
+	if not pos then
+		local ok, _, part = pcall(function()
+			return Tools.FindNearest(Tools.Christmas.PoleNames, { maxDepth = 2, maxNodes = 1200, maxDist = 20000 })
+		end)
+		if ok then
+			pos = part and part.Position or nil
+		end
+	end
+	cache.at, cache.pos = tick(), pos
+	return pos
+end
+
+function Tools.Christmas.GoToPole()
+	local pos = Tools.Christmas.PolePos()
+	if not pos then
+		return false
+	end
+	local root = GetRoot()
+	if not root then
+		return false
+	end
+	-- Island-level check only: the shops, chimney houses and gift boxes sit
+	-- 50-250 studs apart, so the individual steps do the precise approach and
+	-- the route never ping-pongs back to the tree.
+	if (root.Position - pos).Magnitude > 300 then
+		SetStatus("🎄 Flying to the North Pole...")
+		TweenTo(pos + Vector3.new(0, 25, 0), Settings.TweenSpeed, 60)
+	end
+	return true
+end
+
+function Tools.Christmas.Active()
+	return Settings.ChristmasMaster == true
+end
+
+-- Present on the tree circle: walk into it, talk to it if it has a prompt.
+function Tools.Christmas.StepPresents()
+	local inst, part = Tools.FindNearest({ "present", "holiday gift" }, { maxDepth = 4, maxDist = 800, maxNodes = 4500 })
+	if not inst or not part then
+		return false
+	end
+	local boxNames = Tools.Parse(Settings.ChristmasBoxNames)
+	for _, extra in ipairs(Tools.Christmas.BoxNames) do
+		table.insert(boxNames, extra)
+	end
+	if Tools.Has(inst.Name, boxNames) then
+		return false -- a breakable box, handled by StepBoxes
+	end
+	local root = GetRoot()
+	if not root then
+		return false
+	end
+	if (part.Position - root.Position).Magnitude > 12 then
+		SetStatus("🎁 Moving to a present...")
+		TweenTo(part.Position + Vector3.new(0, 5, 0), Settings.TweenSpeed, 20)
+		return true
+	end
+	SetAnchor(CFrame.lookAt(part.Position + Vector3.new(0, 5, 0), part.Position))
+	-- One interaction attempt every 3 s: the circle prompt should not be spammed.
+	if tick() >= (Tools.Christmas.NextPresentAt or 0) then
+		Tools.Christmas.NextPresentAt = tick() + 3
+		if Tools.Interact(inst) then
+			Tools.Notice("xmas_present", "🎁 Present collected!", 20, 4)
+		end
+	end
+	task.wait(0.4)
+	return true
+end
+
+-- Candy / Ornament / Stocking drops: just walk over them.
+function Tools.Christmas.StepPickups()
+	local inst, part = Tools.FindNearest({ "ornament", "stocking", "candy" }, { maxDepth = 4, maxDist = 600, maxNodes = 4500 })
+	if not inst or not part then
+		return false
+	end
+	if inst:FindFirstChildOfClass("Humanoid") then
+		return false -- that's a mob, not a drop
+	end
+	local world = workspace:FindFirstChild("_WorldOrigin")
+	if world and inst:IsDescendantOf(world) then
+		return false -- a map decoration (Candy Cane island part), not a drop
+	end
+	if inst:IsA("Model") and #inst:GetDescendants() > 6 then
+		return false -- a decoration model, not a pickup
+	end
+	if (IgnoredUntil[inst] or 0) > tick() then
+		return false
+	end
+	local root = GetRoot()
+	if not root then
+		return false
+	end
+	if (part.Position - root.Position).Magnitude > 6 then
+		SetStatus("🍬 Collecting " .. tostring(inst.Name) .. "...")
+		TweenTo(part.Position + Vector3.new(0, 3, 0), Settings.TweenSpeed, 15)
+	else
+		SetAnchor(CFrame.new(part.Position + Vector3.new(0, 3, 0)))
+	end
+	Tools.Interact(inst)
+	task.wait(0.3)
+	return true
+end
+
+-- Elves, Krampus and thieves: everything with a Humanoid whose name matches.
+function Tools.Christmas.FightMob(keywords, limit)
+	local folder = GetEnemiesFolder()
+	local root = GetRoot()
+	if folder and root then
+		local best, bestPart, bestDist = nil, nil, 1200
+		for _, model in ipairs(folder:GetChildren()) do
+			if Usable(model) and Tools.Has(model.Name, keywords) then
+				local part = EnemyRoot(model)
+				if part then
+					local dist = (part.Position - root.Position).Magnitude
+					if dist < bestDist then
+						best, bestPart, bestDist = model, part, dist
+					end
+				end
+			end
+		end
+		if best then
+			Tools.Engage(best, bestPart, best.Name, math.max(10, Settings.ChristmasHeight), limit, Tools.Christmas.Active)
+			return true
+		end
+	end
+	local inst, part = Tools.FindNearest(keywords, { maxDepth = 4, maxDist = 900, maxNodes = 4000 })
+	if inst and part and inst:FindFirstChildOfClass("Humanoid") and (IgnoredUntil[inst] or 0) <= tick() then
+		Tools.Engage(inst, part, inst.Name, math.max(10, Settings.ChristmasHeight), limit, Tools.Christmas.Active)
+		return true
+	end
+	return false
+end
+
+function Tools.Christmas.StepElves()
+	local names = Tools.Parse(Settings.ChristmasElfNames)
+	if #names == 0 then
+		names = { "elf" }
+	end
+	return Tools.Christmas.FightMob(names, 90)
+end
+
+function Tools.Christmas.StepKrampus()
+	return Tools.Christmas.FightMob({ "krampus" }, 240)
+end
+
+-- Breakable gift boxes / crates around the island.
+function Tools.Christmas.StepBoxes()
+	local names = Tools.Parse(Settings.ChristmasBoxNames)
+	if #names == 0 then
+		names = Tools.Christmas.BoxNames
+	end
+	local inst, part = Tools.FindNearest(names, { maxDepth = 5, maxDist = 600, maxNodes = 5000 })
+	if not inst or not part then
+		return false
+	end
+	if (IgnoredUntil[inst] or 0) > tick() then
+		return false -- this box already timed out; let the route move on
+	end
+	Tools.Engage(inst, part, "Gift box", math.max(8, Settings.ChristmasHeight), 45, Tools.Christmas.Active)
+	return true
+end
+
+-- Chimney route: hover over the chimney, then drop into it.
+function Tools.Christmas.StepChimneys()
+	local inst, part = Tools.FindNearest({ "chimney" }, { maxDepth = 5, maxDist = 600, maxNodes = 5000 })
+	if not inst or not part then
+		return false
+	end
+	SetStatus("🏠 Chimney route")
+	TweenTo(part.Position + Vector3.new(0, 30, 0), Settings.TweenSpeed, 20)
+	SetAnchor(CFrame.new(part.Position + Vector3.new(0, 4, 0)))
+	if Tools.Ready("xmas_chimney", 4) then
+		Tools.Interact(inst)
+	end
+	task.wait(1)
+	return true
+end
+
+-- Candy shops (Magic Elf / Greedy Elf / Santa Claws). Off by default: it spends.
+function Tools.Christmas.WantedShopItems()
+	local wanted = {}
+	if Settings.ChristmasShopExp then
+		table.insert(wanted, "2x exp")
+	end
+	if Settings.ChristmasShopFragments then
+		table.insert(wanted, "fragment")
+	end
+	if Settings.ChristmasShopHats then
+		table.insert(wanted, "elf hat")
+		table.insert(wanted, "santa hat")
+		table.insert(wanted, "sleigh")
+	end
+	return wanted
+end
+
+function Tools.Christmas.StepShops()
+	local wanted = Tools.Christmas.WantedShopItems()
+	if #wanted == 0 then
+		return false
+	end
+	local npc, part = Tools.FindNearest({ "magic elf", "greedy elf", "santa claws" }, { maxDepth = 4, maxDist = 600, maxNodes = 5000 })
+	if not npc or not part then
+		return false
+	end
+	local root = GetRoot()
+	if not root then
+		return false
+	end
+	if (part.Position - root.Position).Magnitude > 10 then
+		SetStatus("🛒 Walking to " .. tostring(npc.Name) .. "...")
+		TweenTo(part.Position + Vector3.new(0, 3, 6), Settings.TweenSpeed, 20)
+		task.wait(0.3)
+		return true
+	end
+	if Tools.Ready("xmas_shop", 4) then
+		Tools.Interact(npc)
+	end
+	task.wait(0.8)
+	if Tools.GuiClick(wanted) then
+		Tools.Notice("xmas_shop", "🛒 Bought from " .. tostring(npc.Name) .. ".", 30, 5)
+	else
+		Tools.GuiClick({ "buy", "purchase", "confirm", "yes" })
+	end
+	task.wait(1)
+	return true
+end
+
+-- Winter Gacha. Off by default: it spends 250 candy per roll.
+function Tools.Christmas.StepGacha()
+	local machine, part = Tools.FindNearest({ "gacha" }, { maxDepth = 4, maxDist = 700, maxNodes = 5000 })
+	if not machine or not part then
+		return false
+	end
+	local root = GetRoot()
+	if not root then
+		return false
+	end
+	if (part.Position - root.Position).Magnitude > 12 then
+		SetStatus("🎰 Walking to the Winter Gacha...")
+		TweenTo(part.Position + Vector3.new(0, 4, 8), Settings.TweenSpeed, 20)
+		task.wait(0.3)
+		return true
+	end
+	if Tools.Ready("xmas_gacha", 6) then
+		Tools.Interact(machine)
+	end
+	task.wait(0.8)
+	if Tools.GuiClick({ "roll", "spin", "gacha", "250" }) then
+		Tools.Notice("xmas_gacha", "🎰 Roll requested (250 candy). The machine has a 1 hour cooldown.", 30, 5)
+	end
+	task.wait(2)
+	return true
+end
+
+function Tools.Christmas.StatusText()
+	local lines = {}
+	local pole = Tools.Christmas.PolePos()
+	local root = GetRoot()
+	if pole then
+		local dist = root and math.floor((root.Position - pole).Magnitude) or 0
+		table.insert(lines, "🧭 North Pole: found, " .. tostring(dist) .. " studs away")
+	else
+		table.insert(lines, "🧭 North Pole: not found (event live? or press 'Mark North Pole Here' while standing on it)")
+	end
+	local candy = Tools.Christmas.Candy()
+	table.insert(lines, "🍬 Candy: " .. (candy ~= nil and tostring(candy) or "not shown in Data"))
+	table.insert(lines, "🎁 Presents: " .. (Settings.ChristmasPresents and "watching the tree circle" or "off"))
+	table.insert(lines, "🧝 Elves: " .. (Settings.ChristmasElves and tostring(Settings.ChristmasElfNames) or "off")
+		.. "   📦 Boxes: " .. (Settings.ChristmasGiftBoxes and "on" or "off")
+		.. "   👹 Krampus: " .. (Settings.ChristmasKrampus and "on" or "off"))
+	table.insert(lines, "🧺 Pickups: " .. (Settings.ChristmasPickups and "on" or "off")
+		.. "   🏠 Chimneys: " .. (Settings.ChristmasChimneys and "on" or "off"))
+	table.insert(lines, "🛒 Shops: " .. (Settings.ChristmasShops and "on (spends candy)" or "off")
+		.. "   🎰 Gacha: " .. (Settings.ChristmasGacha and "on (spends candy)" or "off"))
+	return table.concat(lines, "\n")
+end
+
+-- One pass of the Christmas route, highest value first.
+function Tools.Christmas.Step()
+	Settings.ChristmasHeight = Tools.Num(Settings.ChristmasHeight, 16)
+	if Tools.FarmConflict("🎄 Christmas") then
+		return
+	end
+	if not Tools.Christmas.GoToPole() then
+		Tools.Notice("xmas_pole", "🎄 North Pole not found yet. If the event is live and you are on the island, press 'Mark North Pole Here'.", 60, 6)
+		task.wait(3)
+		return
+	end
+	if Settings.ChristmasPickups and Tools.Christmas.StepPickups() then
+		return
+	end
+	if Settings.ChristmasKrampus and Tools.Christmas.StepKrampus() then
+		return
+	end
+	if Settings.ChristmasElves and Tools.Christmas.StepElves() then
+		return
+	end
+	if Settings.ChristmasGiftBoxes and Tools.Christmas.StepBoxes() then
+		return
+	end
+	if Settings.ChristmasChimneys and Tools.Christmas.StepChimneys() then
+		return
+	end
+	if Settings.ChristmasShops and Tools.Christmas.StepShops() then
+		return
+	end
+	if Settings.ChristmasGacha and Tools.Christmas.StepGacha() then
+		return
+	end
+	if Settings.ChristmasPresents then
+		-- A present that is actually in the world (or its circle) comes first;
+		-- otherwise just hold the tree circle and wait for the drop.
+		if Tools.Christmas.StepPresents() then
+			return
+		end
+		local pole = Tools.Christmas.PolePos()
+		local root = GetRoot()
+		if pole and root then
+			if (root.Position - pole).Magnitude > 30 then
+				TweenTo(pole + Vector3.new(0, 10, 0), Settings.TweenSpeed, 25)
+			else
+				local bob = math.sin(tick()) * 1.5
+				SetAnchor(CFrame.new(pole + Vector3.new(0, 10 + bob, 0)))
+				SetStatus("🎁 Holding the present circle - free gifts drop at the big tree (hourly-ish)")
+			end
+		end
+		task.wait(0.5)
+		return
+	end
+	task.wait(0.3)
+end
+
+function Tools.Christmas.Loop()
+	local lastUi = 0
+	while Alive() do
+		if not Settings.ChristmasMaster then
+			task.wait(0.5)
+		elseif Escaping then
+			task.wait(0.5)
+		else
+			local ok, err = pcall(Tools.Christmas.Step)
+			if not ok then
+				RecordError("Christmas", err)
+				SetStatus("🎄 Christmas error: " .. tostring(err))
+				warn("[Walver Hub] Christmas error: " .. tostring(err))
+				task.wait(2)
+			end
+			if tick() - lastUi > 2 and Tools.Christmas.Para then
+				lastUi = tick()
+				pcall(function()
+					Tools.Christmas.Para.DESCRIPTION_LABEL.Text = Tools.Christmas.StatusText()
+				end)
+			end
+			task.wait(0.2)
+		end
+	end
+end
+
+--// ---- LEVIATHAN HUNT (Third Sea) --------------------------------------------
+-- Requirement chain the hub follows:
+--   Sea Danger Level 6 -> group of 5+ -> Spy bribe (fragments) or a Frozen
+--   Dimension sea event -> Frozen Watcher summons it -> break tails/segments
+--   -> harpoon the Heart -> deliver it to Tiki Outpost.
+
+Tools.Leviathan.Para = nil
+
+function Tools.Leviathan.Active()
+	return Settings.LeviathanAuto == true
+end
+
+function Tools.Leviathan.TikiPos()
+	local pos = nil
+	pcall(function()
+		for _, name in ipairs(GetLocationNames()) do
+			if Tools.Has(name, { "tiki" }) then
+				pos = GetLocationPos(name)
+				if pos then
+					break
+				end
+			end
+		end
+	end)
+	if pos then
+		return pos
+	end
+	local ok, _, part = pcall(function()
+		return Tools.FindNearest({ "tiki" }, { maxDepth = 2, maxNodes = 1500, maxDist = 20000 })
+	end)
+	if ok and part then
+		return part.Position
+	end
+	return nil
+end
+
+-- Tails / segments first: the head cannot be damaged before they are gone.
+function Tools.Leviathan.Part(keywords, exclude)
+	local root = GetRoot()
+	if not root then
+		return nil, nil
+	end
+	local containers = { workspace:FindFirstChild("SeaBeasts"), workspace:FindFirstChild("Leviathan"), workspace }
+	local best, bestPart, bestDist = nil, nil, 3000
+	for _, container in ipairs(containers) do
+		if container then
+			for _, model in ipairs(container:GetChildren()) do
+				local name = model.Name
+				if Tools.Has(name, keywords) and not (exclude and Tools.Has(name, exclude))
+					and (IgnoredUntil[model] or 0) <= tick() then
+					local part = ModelPart(model)
+					if part then
+						local dist = (part.Position - root.Position).Magnitude
+						if dist < bestDist then
+							best, bestPart, bestDist = model, part, dist
+						end
+					end
+				end
+			end
+		end
+	end
+	if best then
+		return best, bestPart
+	end
+	-- Deeper fallback: some servers parent the boss inside an event folder.
+	local ok, inst, part = pcall(function()
+		return Tools.FindNearest(keywords, { maxDepth = 4, maxNodes = 4000, maxDist = 3000 })
+	end)
+	if ok and inst and part and not (exclude and Tools.Has(inst.Name, exclude)) then
+		return inst, part
+	end
+	return nil, nil
+end
+
+function Tools.Leviathan.Segment()
+	return Tools.Leviathan.Part({ "leviathan", "segment", "tail" }, { "head" })
+end
+
+function Tools.Leviathan.Head()
+	return Tools.Leviathan.Part({ "leviathan head", "leviathan_head", "leviathan" }, { "segment", "tail" })
+end
+
+function Tools.Leviathan.Heart()
+	local heart, part = Tools.FindNearest({ "heart" }, { maxDepth = 4, maxDist = 600, maxNodes = 4000 })
+	if not heart then
+		return nil, nil
+	end
+	-- Never chase a Heart that another player already carries.
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= Player and plr.Character and heart:IsDescendantOf(plr.Character) then
+			return nil, nil
+		end
+	end
+	return heart, part
+end
+
+function Tools.Leviathan.Facts()
+	local frags = GetDataValue("Fragments")
+	local danger = nil
+	pcall(function()
+		danger = Player:GetAttribute("SeaDangerLevel")
+			or workspace:GetAttribute("SeaDangerLevel")
+			or workspace:GetAttribute("DangerLevel")
+	end)
+	return {
+		sea = CurrentSea,
+		level = GetLevel(),
+		fragments = frags or 0,
+		players = #Players:GetPlayers(),
+		danger = danger,
+	}
+end
+
+function Tools.Leviathan.StatusText()
+	local facts = Tools.Leviathan.Facts()
+	local lines = {}
+	table.insert(lines, "🌊 Sea: " .. tostring(SeaNames[facts.sea] or "unknown"))
+	table.insert(lines, "⚔️ Level: " .. tostring(facts.level) .. "   💎 Fragments: " .. tostring(facts.fragments))
+	table.insert(lines, "👥 Players in server: " .. tostring(facts.players) .. " (the hunt needs a group of 5+)")
+	table.insert(lines, "☠️ Sea Danger: " .. (facts.danger ~= nil and tostring(facts.danger) or "not visible - raise it to 6 in game"))
+	table.insert(lines, "🕵️ Bribe Spy: " .. (Settings.LeviathanBribeSpy and ("on, cap " .. tostring(Settings.LeviathanFragmentCap)) or "off"))
+	table.insert(lines, "🚚 Deliver heart: " .. (Settings.LeviathanDeliver and "on" or "off"))
+	local beast = Tools.Leviathan.Segment() or Tools.Leviathan.Head()
+	table.insert(lines, "🐋 Leviathan: " .. (beast and ("engaged (" .. beast.Name .. ")") or "not up yet"))
+	return table.concat(lines, "\n")
+end
+
+function Tools.Leviathan.DeliverHeart(heart, heartPart)
+	local root = GetRoot()
+	if not root then
+		return
+	end
+	local harpoon = Tools.FindTool({ "harpoon", "beast hunter" })
+	if (heartPart.Position - root.Position).Magnitude > 18 then
+		SetStatus("🫀 Heart spotted - moving onto it")
+		TweenTo(heartPart.Position + Vector3.new(0, 6, 0), Settings.TweenSpeed, 20)
+		Tools.Interact(heart)
+		if harpoon then
+			Tools.Equip(harpoon)
+			pcall(function()
+				harpoon:Activate()
+			end)
+		end
+		task.wait(0.6)
+		return
+	end
+	SetAnchor(CFrame.lookAt(heartPart.Position + Vector3.new(0, 4, 6), heartPart.Position))
+	if harpoon then
+		Tools.Equip(harpoon)
+		pcall(function()
+			harpoon:Activate()
+		end)
+	end
+	Tools.Interact(heart)
+	Tools.Notice("levi_heart", "🫀 Heart! Deliver it to Tiki Outpost before it expires (about 1 minute).", 20, 6)
+	local tiki = Tools.Leviathan.TikiPos()
+	if tiki then
+		SetStatus("🚚 Delivering the heart to Tiki Outpost...")
+		TweenTo(tiki + Vector3.new(0, 8, 0), Settings.TweenSpeed, 40)
+	else
+		Tools.Notice("levi_tiki", "🚚 Tiki Outpost not found - open 🗺️ Teleport and go there fast.", 30, 6)
+	end
+	task.wait(0.5)
+end
+
+function Tools.Leviathan.Step()
+	Settings.LeviathanHeight = Tools.Num(Settings.LeviathanHeight, 25)
+	Settings.LeviathanFightLimit = Tools.Num(Settings.LeviathanFightLimit, 600)
+	if CurrentSea ~= 3 then
+		Tools.Notice("levi_sea", "🐋 Leviathan is Third Sea only - travel there from the 🗺️ Teleport tab first.", 90, 6)
+		task.wait(3)
+		return
+	end
+	if Tools.FarmConflict("🐋 Leviathan") then
+		return
+	end
+	local root = GetRoot()
+	local hum = GetHumanoid()
+	if not root or not hum or hum.Health <= 0 then
+		task.wait(0.5)
+		return
+	end
+
+	-- 1) The Heart is time-limited: drop everything and take it.
+	local heart, heartPart = Tools.Leviathan.Heart()
+	if heart and heartPart and Settings.LeviathanDeliver then
+		Tools.Leviathan.DeliverHeart(heart, heartPart)
+		return
+	end
+
+	-- 2) Tails / segments, then the head.
+	local segment, segPart = Tools.Leviathan.Segment()
+	if segment and segPart then
+		Tools.Engage(segment, segPart, "Leviathan segment", Settings.LeviathanHeight, Settings.LeviathanFightLimit, Tools.Leviathan.Active)
+		return
+	end
+	local head, headPart = Tools.Leviathan.Head()
+	if head and headPart then
+		Tools.Engage(head, headPart, "Leviathan head", Settings.LeviathanHeight, Settings.LeviathanFightLimit, Tools.Leviathan.Active)
+		return
+	end
+
+	-- 3) Summon: the Frozen Watcher inside the Frozen Dimension.
+	local watcher, watcherPart = Tools.FindNearest({ "frozen watcher" }, { maxDepth = 4, maxDist = 1500, maxNodes = 4000 })
+	if watcher and watcherPart then
+		if (watcherPart.Position - root.Position).Magnitude > 12 then
+			SetStatus("❄️ Walking to the Frozen Watcher...")
+			TweenTo(watcherPart.Position + Vector3.new(0, 3, 6), Settings.TweenSpeed, 25)
+		else
+			if Tools.Ready("levi_watcher", 4) then
+				Tools.Interact(watcher)
+				Tools.Notice("levi_watcher", "❄️ Asked the Frozen Watcher to summon the Leviathan.", 30, 5)
+			end
+		end
+		task.wait(0.8)
+		return
+	end
+
+	-- 4) Frozen Dimension event: fly into it (it spawns a portal/whirlpool).
+	local dimension, dimPart = Tools.FindNearest({ "frozen dimension" }, { maxDepth = 3, maxDist = 5000, maxNodes = 4000 })
+	if dimension and dimPart then
+		SetStatus("❄️ Frozen Dimension found - entering")
+		TweenTo(dimPart.Position + Vector3.new(0, 10, 0), Settings.TweenSpeed, 30)
+		if Tools.Ready("levi_dimension", 4) then
+			Tools.Interact(dimension)
+		end
+		task.wait(0.5)
+		return
+	end
+
+	-- 5) Spy bribe (the reliable way to trigger the dimension).
+	if Settings.LeviathanBribeSpy then
+		local spy, spyPart = Tools.FindNearest({ "spy" }, { maxDepth = 4, maxDist = 800, maxNodes = 4000 })
+		if spy and spyPart then
+			local facts = Tools.Leviathan.Facts()
+			local cap = tonumber(Settings.LeviathanFragmentCap) or 6000
+			if facts.fragments >= cap then
+				if (spyPart.Position - root.Position).Magnitude > 10 then
+					SetStatus("🕵️ Walking to the Spy...")
+					TweenTo(spyPart.Position + Vector3.new(0, 3, 6), Settings.TweenSpeed, 20)
+				elseif Tools.Ready("levi_spy", 6) then
+					Tools.Interact(spy)
+					task.wait(1)
+					Tools.GuiClick({ "bribe", "pay", "accept", "yes" })
+					local after = Tools.Leviathan.Facts()
+					if after.fragments < facts.fragments then
+						Tools.Notice("levi_spy", "🕵️ Spy bribed (" .. tostring(facts.fragments - after.fragments) .. " fragments). Sail around for the Frozen Dimension.", 60, 6)
+					else
+						Tools.Notice("levi_spy_wait", "🕵️ Spy dialog opened - press Bribe once if the hub could not click it.", 60, 6)
+					end
+				end
+			else
+				Tools.Notice("levi_frag", "🕵️ Not enough fragments to bribe the Spy (" .. tostring(facts.fragments) .. " / " .. tostring(cap) .. ").", 120, 5)
+			end
+			task.wait(1)
+			return
+		end
+	end
+
+	-- 6) Nothing to do yet: explain exactly what is missing.
+	local facts = Tools.Leviathan.Facts()
+	if facts.players < 5 then
+		Tools.Notice("levi_group", "🐋 The hunt needs a group of 5+ players. Invite people or hop to a busier server.", 90, 6)
+	elseif facts.danger ~= nil and tonumber(facts.danger) and tonumber(facts.danger) < 6 then
+		Tools.Notice("levi_danger", "🐋 Sea Danger Level is " .. tostring(facts.danger) .. " - raise it to 6 (sea events) for the Frozen Dimension.", 90, 6)
+	else
+		Tools.Notice("levi_wait", "🐋 No Leviathan yet: bribe the Spy or sail at Danger 6 until the Frozen Dimension appears.", 60, 6)
+	end
+	task.wait(3)
+end
+
+function Tools.Leviathan.Loop()
+	local lastUi = 0
+	while Alive() do
+		if not Settings.LeviathanAuto then
+			task.wait(0.5)
+		elseif Escaping then
+			task.wait(0.5)
+		else
+			local ok, err = pcall(Tools.Leviathan.Step)
+			if not ok then
+				RecordError("Leviathan", err)
+				SetStatus("🐋 Leviathan error: " .. tostring(err))
+				warn("[Walver Hub] Leviathan error: " .. tostring(err))
+				task.wait(2)
+			end
+			if tick() - lastUi > 3 and Tools.Leviathan.Para then
+				lastUi = tick()
+				pcall(function()
+					Tools.Leviathan.Para.DESCRIPTION_LABEL.Text = Tools.Leviathan.StatusText()
+				end)
+			end
+			task.wait(0.2)
+		end
+	end
+end
+
+--// ---- SMART GUARD (anti-stuck / death resume / lag throttle) -----------------
+Tools.Guard.Throttled = false
+Tools.Guard.DeadSince = nil
+Tools.Guard.LastPos = nil
+Tools.Guard.LastMove = tick()
+Tools.Guard.PingStreak = 0
+Tools.Guard.StuckStage = 0
+
+function Tools.Guard.Tick()
+	local char = GetCharacter()
+	local hum = GetHumanoid(char)
+	local root = GetRoot(char)
+	local alive = char ~= nil and hum ~= nil and hum.Health > 0
+
+	-- Death: report once, let Roblox respawn, then resume cleanly.
+	if not alive then
+		if not Tools.Guard.DeadSince then
+			Tools.Guard.DeadSince = tick()
+			SetStatus("💀 Character is down - waiting for respawn (loops pause safely)")
+			Notify("🛡️ Walver Guard", "You died. The hub pauses and resumes automatically after respawn.", 4)
+		end
+		return
+	end
+	if Tools.Guard.DeadSince then
+		local downtime = math.floor(tick() - Tools.Guard.DeadSince)
+		Tools.Guard.DeadSince = nil
+		Tools.Guard.LastPos = nil
+		Tools.Guard.StuckStage = 0
+		IgnoredUntil = {}
+		if Settings.AutoRespawn then
+			SetStatus("✅ Respawned after " .. tostring(downtime) .. "s - resuming")
+			Notify("🛡️ Walver Guard", "Back up. Farming resumes where it left off.", 4)
+		end
+	end
+
+	-- Anti-stuck: a farm loop is on but nothing is happening. Kills count as
+	-- progress too, so a long boss fight never looks like a freeze.
+	if Tools.Hooks.Kills then
+		local kills = Tools.Hooks.Kills()
+		if kills ~= nil and Tools.Guard.LastKills ~= nil and kills ~= Tools.Guard.LastKills then
+			Tools.Guard.LastMove = tick()
+			Tools.Guard.StuckStage = 0
+		end
+		Tools.Guard.LastKills = kills
+	end
+	if root then
+		if Settings.AntiStuck and Tools.Hooks.Farming and Tools.Hooks.Farming() then
+			local moved = Tools.Guard.LastPos and (root.Position - Tools.Guard.LastPos).Magnitude or 999
+			if moved < 3 then
+				if tick() - Tools.Guard.LastMove > 240 then
+					Tools.Guard.LastMove = tick()
+					Tools.Guard.StuckStage = Tools.Guard.StuckStage + 1
+					IgnoredUntil = {}
+					TweenCancelId = TweenCancelId + 1 -- cancel the stuck move, the loop re-plans
+					SetStatus("🧠 Anti-stuck: re-planning movement")
+					if Tools.Guard.StuckStage >= 3 then
+						Tools.Guard.StuckStage = 0
+						Notify("🛡️ Walver Guard", "Stuck 3 times in a row. Try another target / mode, or rejoin.", 8)
+					end
+				end
+			else
+				Tools.Guard.LastMove = tick()
+				Tools.Guard.StuckStage = 0
+			end
+			Tools.Guard.LastPos = root.Position
+		else
+			Tools.Guard.LastPos = root.Position
+			Tools.Guard.LastMove = tick()
+		end
+	end
+
+	-- Lag guard: when the server is dropping packets, slow down instead of
+	-- hammering it (dropped inputs are the #1 cause of "the script is stuck").
+	if Settings.LagGuard then
+		local limit = tonumber(Settings.PingLimit) or 600
+		if HubInfo.Ping and HubInfo.Ping > limit then
+			Tools.Guard.PingStreak = Tools.Guard.PingStreak + 1
+		else
+			Tools.Guard.PingStreak = 0
+		end
+		local was = Tools.Guard.Throttled
+		Tools.Guard.Throttled = Tools.Guard.PingStreak >= 10
+		if Tools.Guard.Throttled and not was then
+			Notify("🛡️ Walver Guard", "High ping (" .. tostring(HubInfo.Ping) .. " ms): slowing actions so inputs are not dropped.", 6)
+		elseif not Tools.Guard.Throttled and was then
+			Notify("🛡️ Walver Guard", "Ping recovered - normal speed restored.", 4)
+		end
+	else
+		Tools.Guard.Throttled = false
+		Tools.Guard.PingStreak = 0
+	end
+end
+
+function Tools.Guard.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Guard.Tick)
+		if not ok then
+			RecordError("Guard", err)
+		end
+		task.wait(1)
+	end
+end
+
 --// [29] Safety & watchdog loops -------------------------------------------------
 local function ParseList(text)
 	local out = {}
@@ -2859,7 +4052,7 @@ local function BuildDiagReport()
 			running = running + 1
 		end
 	end
-	add("Loops running: " .. tostring(running) .. "/15")
+	add("Loops running: " .. tostring(running) .. "/18")
 	add("Status: " .. tostring(HubStatus))
 	if #Diag.Errors == 0 then
 		add("Recent errors: none")
@@ -3099,6 +4292,233 @@ MainTab:AddButton({
 		Notify("Walver Hub", "Added " .. tostring(Settings.StatPoints) .. " to " .. Settings.StatType, 4)
 	end,
 })
+
+
+--// ---- 🎄 CHRISTMAS TAB (sits right below ⚔️ Main) ---------------------------
+-- Stored on Tools, not a new local: the chunk is exactly at Roblox's 200 local
+-- limit, so every added feature has to reuse a table instead of a name.
+Tools.Christmas.Tab = Window:MakeTab({ Name = "🎄 Christmas", Icon = "gift" })
+
+Tools.Christmas.Tab:AddSection("🎄 Christmas Event (Update 31)")
+Tools.Christmas.Tab:AddParagraph(
+	"How the route works",
+	"While the event is live the North Pole exists in EVERY sea (First: beside Frozen Village | Second: near Cursed Ship | Third: the Candy Cane island in Sea of Treats).\n"
+		.. "The hub finds the island from the game's own Locations list, so there are no hardcoded spots and nothing to update when the map changes.\n"
+		.. "Turn the ⚔️ Main farm toggles OFF while the Christmas route runs - one character can only do one thing at a time."
+)
+Tools.Christmas.Tab:AddToggle({
+	Name = "🎄 Auto Christmas Event",
+	Description = "Runs the whole route below: Krampus > elves > gift boxes > chimneys > presents > shops",
+	Default = Settings.ChristmasMaster,
+	Flag = "Walver_ChristmasMaster",
+	Callback = function(v)
+		Settings.ChristmasMaster = v
+		SetStatus(v and "🎄 Christmas automation ON - flying to the North Pole" or "🌙 Christmas automation off")
+	end,
+})
+Bind("ChristmasMaster", "Walver_ChristmasMaster")
+Tools.Christmas.Tab:AddButton({
+	Name = "🧭 Teleport To North Pole",
+	Description = "Flies to the island the hub found",
+	Callback = function()
+		task.spawn(function()
+			if Tools.Christmas.GoToPole() then
+				Notify("🎄 Christmas", "On the way to the North Pole.", 4)
+			else
+				Notify("🎄 Christmas", "North Pole not found. If you are standing on it, press 'Mark North Pole Here'.", 7)
+			end
+		end)
+	end,
+})
+Tools.Christmas.Tab:AddButton({
+	Name = "📌 Mark North Pole Here",
+	Description = "Use this once if the hub cannot find the island: stand on it, then press",
+	Callback = function()
+		local root = GetRoot()
+		if root then
+			Tools.Christmas.Marked = root.Position
+			Tools.Christmas.PoleCache = { at = tick(), pos = root.Position }
+			Notify("🎄 Christmas", "North Pole pinned to your current position.", 4)
+		else
+			Notify("🎄 Christmas", "Character not ready yet.", 4)
+		end
+	end,
+})
+Tools.Christmas.Tab:AddButton({
+	Name = "🧹 Clear North Pole Mark",
+	Callback = function()
+		Tools.Christmas.Marked = nil
+		Tools.Christmas.PoleCache = { at = 0, pos = nil }
+		Notify("🎄 Christmas", "Mark cleared - the hub will auto-detect again.", 4)
+	end,
+})
+Tools.Christmas.Tab:AddButton({
+	Name = "🎁 Collect Everything (one pass)",
+	Description = "Runs a single Christmas pass with the toggles below",
+	Callback = function()
+		task.spawn(function()
+			local ok, err = pcall(Tools.Christmas.Step)
+			if not ok then
+				RecordError("Christmas", err)
+				Notify("🎄 Christmas", "Pass failed: " .. tostring(err), 6)
+			else
+				Notify("🎄 Christmas", "One pass done - see the status above.", 4)
+			end
+		end)
+	end,
+})
+Tools.Christmas.Para = Tools.Christmas.Tab:AddParagraph("Christmas status", "Turn on Auto Christmas Event to start.")
+
+Tools.Christmas.Tab:AddSection("🎁 Gifts, Elves & Candy")
+Tools.Christmas.Tab:AddToggle({
+	Name = "🎁 Free Fruit Presents",
+	Description = "Holds the present circle at the big tree and opens any present that spawns",
+	Default = Settings.ChristmasPresents,
+	Flag = "Walver_ChristmasPresents",
+	Callback = function(v)
+		Settings.ChristmasPresents = v
+	end,
+})
+Bind("ChristmasPresents", "Walver_ChristmasPresents")
+Tools.Christmas.Tab:AddToggle({
+	Name = "📦 Break Gift Boxes",
+	Description = "Fights the gift boxes scattered around the island (Candy / Ornaments / Stockings / thieves)",
+	Default = Settings.ChristmasGiftBoxes,
+	Flag = "Walver_ChristmasGiftBoxes",
+	Callback = function(v)
+		Settings.ChristmasGiftBoxes = v
+	end,
+})
+Bind("ChristmasGiftBoxes", "Walver_ChristmasGiftBoxes")
+Tools.Christmas.Tab:AddToggle({
+	Name = "🧝 Farm Elves (Candy)",
+	Description = "Farms every enemy whose name matches the list below - Elves drop Candy",
+	Default = Settings.ChristmasElves,
+	Flag = "Walver_ChristmasElves",
+	Callback = function(v)
+		Settings.ChristmasElves = v
+	end,
+})
+Bind("ChristmasElves", "Walver_ChristmasElves")
+Tools.Christmas.Tab:AddTextBox({
+	Name = "🧝 Elf Name Parts",
+	Description = "Comma separated. Add names here if the event renames its mobs",
+	Default = Settings.ChristmasElfNames,
+	Placeholder = "Elf, Thief, Festive",
+	Flag = "Walver_ChristmasElfNames",
+	Callback = function(v)
+		Settings.ChristmasElfNames = v
+	end,
+})
+Bind("ChristmasElfNames", "Walver_ChristmasElfNames")
+Tools.Christmas.Tab:AddToggle({
+	Name = "👹 Fight Krampus",
+	Description = "Krampus needs 10 Stockings + 30 Ornaments - the hub fights it whenever it is up",
+	Default = Settings.ChristmasKrampus,
+	Flag = "Walver_ChristmasKrampus",
+	Callback = function(v)
+		Settings.ChristmasKrampus = v
+	end,
+})
+Bind("ChristmasKrampus", "Walver_ChristmasKrampus")
+Tools.Christmas.Tab:AddToggle({
+	Name = "🧺 Pick Up Drops",
+	Description = "Walks over Ornaments, Stockings and Candy drops",
+	Default = Settings.ChristmasPickups,
+	Flag = "Walver_ChristmasPickups",
+	Callback = function(v)
+		Settings.ChristmasPickups = v
+	end,
+})
+Bind("ChristmasPickups", "Walver_ChristmasPickups")
+Tools.Christmas.Tab:AddToggle({
+	Name = "🏠 Santa Chimney Deliveries",
+	Description = "Tries the chimney route on the island houses (10-70 Candy each). Off by default because the route is timing sensitive",
+	Default = Settings.ChristmasChimneys,
+	Flag = "Walver_ChristmasChimneys",
+	Callback = function(v)
+		Settings.ChristmasChimneys = v
+	end,
+})
+Bind("ChristmasChimneys", "Walver_ChristmasChimneys")
+Tools.Christmas.Tab:AddTextBox({
+	Name = "📦 Gift Box Name Parts",
+	Description = "Comma separated names of the breakable boxes",
+	Default = Settings.ChristmasBoxNames,
+	Placeholder = "Gift Box, Crate",
+	Flag = "Walver_ChristmasBoxNames",
+	Callback = function(v)
+		Settings.ChristmasBoxNames = v
+	end,
+})
+Bind("ChristmasBoxNames", "Walver_ChristmasBoxNames")
+Tools.Christmas.Tab:AddSlider({
+	Name = "🛫 Christmas Hover Height",
+	Description = "How high above elves / boxes / presents the hub hovers",
+	Min = 5,
+	Max = 60,
+	Increment = 1,
+	Default = Settings.ChristmasHeight,
+	Flag = "Walver_ChristmasHeight",
+	Callback = function(v)
+		Settings.ChristmasHeight = v
+	end,
+})
+Bind("ChristmasHeight", "Walver_ChristmasHeight")
+
+Tools.Christmas.Tab:AddSection("🛒 Shops & Gacha (spends your candy)")
+Tools.Christmas.Tab:AddParagraph(
+	"Heads up",
+	"These options SPEND Candy: Magic Elf 2x EXP (50), Greedy Elf fragments (50/100), Santa Claws Elf Hat (250) / Santa Hat (500) / Sleigh (1,000), Winter Gacha (250 per roll, 1 hour cooldown). They are OFF by default so nothing is spent unless you ask for it."
+)
+Tools.Christmas.Tab:AddToggle({
+	Name = "🛒 Auto Buy From Candy Shops",
+	Description = "Walks to Magic Elf / Greedy Elf / Santa Claws and buys the items ticked below",
+	Default = Settings.ChristmasShops,
+	Flag = "Walver_ChristmasShops",
+	Callback = function(v)
+		Settings.ChristmasShops = v
+	end,
+})
+Bind("ChristmasShops", "Walver_ChristmasShops")
+Tools.Christmas.Tab:AddToggle({
+	Name = "⚡ Buy 2x EXP (50 Candy)",
+	Default = Settings.ChristmasShopExp,
+	Flag = "Walver_ChristmasShopExp",
+	Callback = function(v)
+		Settings.ChristmasShopExp = v
+	end,
+})
+Bind("ChristmasShopExp", "Walver_ChristmasShopExp")
+Tools.Christmas.Tab:AddToggle({
+	Name = "💎 Buy Fragments (50/100 Candy)",
+	Default = Settings.ChristmasShopFragments,
+	Flag = "Walver_ChristmasShopFragments",
+	Callback = function(v)
+		Settings.ChristmasShopFragments = v
+	end,
+})
+Bind("ChristmasShopFragments", "Walver_ChristmasShopFragments")
+Tools.Christmas.Tab:AddToggle({
+	Name = "🎩 Buy Elf / Santa Hat & Sleigh",
+	Description = "250 / 500 / 1,000 Candy",
+	Default = Settings.ChristmasShopHats,
+	Flag = "Walver_ChristmasShopHats",
+	Callback = function(v)
+		Settings.ChristmasShopHats = v
+	end,
+})
+Bind("ChristmasShopHats", "Walver_ChristmasShopHats")
+Tools.Christmas.Tab:AddToggle({
+	Name = "🎰 Roll Winter Gacha",
+	Description = "Spends 250 Candy per roll. The machine allows one roll per hour",
+	Default = Settings.ChristmasGacha,
+	Flag = "Walver_ChristmasGacha",
+	Callback = function(v)
+		Settings.ChristmasGacha = v
+	end,
+})
+Bind("ChristmasGacha", "Walver_ChristmasGacha")
 
 --// ---- 💥 COMBAT TAB ----
 local CombatTab = Window:MakeTab({ Name = "💥 Combat", Icon = "crosshair" })
@@ -3364,6 +4784,140 @@ BossTab:AddToggle({
 	end,
 })
 Bind("AutoKillMob", "Walver_AutoKillMob")
+
+
+BossTab:AddSection("🐋 Leviathan Hunt (Third Sea)")
+BossTab:AddParagraph(
+	"What the hub does",
+	"Leviathan needs: Third Sea, a group of 5+ players, Sea Danger Level 6, then either a Spy bribe (6,000 Fragments over two payments) or a Frozen Dimension sea event.\n"
+		.. "Inside the dimension the Frozen Watcher summons it. Break the tails/segments first (the head cannot be hurt before them), then harpoon the Heart that spawns and deliver it to Tiki Outpost within about a minute."
+)
+BossTab:AddToggle({
+	Name = "🐋 Auto Leviathan Hunt",
+	Description = "Runs the whole chain: heart > segments > head > watcher > dimension > spy",
+	Default = Settings.LeviathanAuto,
+	Flag = "Walver_LeviathanAuto",
+	Callback = function(v)
+		Settings.LeviathanAuto = v
+		SetStatus(v and "🐋 Leviathan hunt ON" or "🌙 Leviathan hunt off")
+	end,
+})
+Bind("LeviathanAuto", "Walver_LeviathanAuto")
+BossTab:AddToggle({
+	Name = "🕵️ Bribe The Spy (Fragments)",
+	Description = "Pays the Spy when you have at least the fragment cap below. Never spends below it",
+	Default = Settings.LeviathanBribeSpy,
+	Flag = "Walver_LeviathanBribeSpy",
+	Callback = function(v)
+		Settings.LeviathanBribeSpy = v
+	end,
+})
+Bind("LeviathanBribeSpy", "Walver_LeviathanBribeSpy")
+BossTab:AddSlider({
+	Name = "💎 Fragment Cap For Bribe",
+	Description = "Only bribe when you have this many Fragments (two payments total about 6,000)",
+	Min = 2000,
+	Max = 20000,
+	Increment = 500,
+	Default = Settings.LeviathanFragmentCap,
+	Flag = "Walver_LeviathanFragmentCap",
+	Callback = function(v)
+		Settings.LeviathanFragmentCap = v
+	end,
+})
+Bind("LeviathanFragmentCap", "Walver_LeviathanFragmentCap")
+BossTab:AddToggle({
+	Name = "🚚 Auto Deliver The Heart",
+	Description = "Harpoons the Heart and flies it to Tiki Outpost (needs a Beast Hunter harpoon)",
+	Default = Settings.LeviathanDeliver,
+	Flag = "Walver_LeviathanDeliver",
+	Callback = function(v)
+		Settings.LeviathanDeliver = v
+	end,
+})
+Bind("LeviathanDeliver", "Walver_LeviathanDeliver")
+BossTab:AddSlider({
+	Name = "🛫 Leviathan Hover Height",
+	Description = "How high above a segment / head the hub hovers",
+	Min = 10,
+	Max = 80,
+	Increment = 5,
+	Default = Settings.LeviathanHeight,
+	Flag = "Walver_LeviathanHeight",
+	Callback = function(v)
+		Settings.LeviathanHeight = v
+	end,
+})
+Bind("LeviathanHeight", "Walver_LeviathanHeight")
+BossTab:AddSlider({
+	Name = "⏱️ Leviathan Max Fight (s)",
+	Description = "Give up on one segment / head after this long and re-plan",
+	Min = 60,
+	Max = 1200,
+	Increment = 60,
+	Default = Settings.LeviathanFightLimit,
+	Flag = "Walver_LeviathanFightLimit",
+	Callback = function(v)
+		Settings.LeviathanFightLimit = v
+	end,
+})
+Bind("LeviathanFightLimit", "Walver_LeviathanFightLimit")
+BossTab:AddButton({
+	Name = "📊 Check Leviathan Readiness",
+	Description = "Shows sea, fragments, players and danger level",
+	Callback = function()
+		Notify("🐋 Leviathan", Tools.Leviathan.StatusText(), 10)
+	end,
+})
+BossTab:AddButton({
+	Name = "🧭 Go To Frozen Dimension",
+	Description = "Flies to the dimension if it is up",
+	Callback = function()
+		task.spawn(function()
+			local dimension, part = Tools.FindNearest({ "frozen dimension" }, { maxDepth = 3, maxDist = 8000, maxNodes = 4000 })
+			if dimension and part then
+				TweenTo(part.Position + Vector3.new(0, 10, 0), Settings.TweenSpeed, 45)
+				Tools.Interact(dimension)
+			else
+				Notify("🐋 Leviathan", "No Frozen Dimension right now. Bribe the Spy or keep sailing at Danger 6.", 7)
+			end
+		end)
+	end,
+})
+BossTab:AddButton({
+	Name = "📍 Go To Tiki Outpost",
+	Description = "Flies to Tiki Outpost (heart delivery spot)",
+	Callback = function()
+		task.spawn(function()
+			local pos = Tools.Leviathan.TikiPos()
+			if pos then
+				TweenTo(pos + Vector3.new(0, 10, 0), Settings.TweenSpeed, 60)
+			else
+				Notify("🐋 Leviathan", "Tiki Outpost not found in this server.", 6)
+			end
+		end)
+	end,
+})
+BossTab:AddButton({
+	Name = "⚔️ Attack Leviathan Now",
+	Description = "One manual pass: tails/segments first, then the head",
+	Callback = function()
+		task.spawn(function()
+			local segment, segPart = Tools.Leviathan.Segment()
+			if segment then
+				Tools.Engage(segment, segPart, "Leviathan segment", Settings.LeviathanHeight, Settings.LeviathanFightLimit)
+				return
+			end
+			local head, headPart = Tools.Leviathan.Head()
+			if head then
+				Tools.Engage(head, headPart, "Leviathan head", Settings.LeviathanHeight, Settings.LeviathanFightLimit)
+				return
+			end
+			Notify("🐋 Leviathan", "No Leviathan in range. Summon it first.", 6)
+		end)
+	end,
+})
+Tools.Leviathan.Para = BossTab:AddParagraph("Leviathan status", "Turn on Auto Leviathan Hunt to start.")
 
 --// ---- 🏃 PLAYER TAB ----
 local PlayerTab = Window:MakeTab({ Name = "🏃 Player", Icon = "user" })
@@ -4143,6 +5697,59 @@ SafetyTab:AddSlider({
 	end,
 })
 Bind("FPSLimit", "Walver_FPSLimit")
+
+SafetyTab:AddSection("🧠 Smart Guard (v2.4)")
+SafetyTab:AddParagraph(
+	"What it does",
+	"Three small watchdogs that fix the most common \"the script stopped working\" moments:\n"
+		.. "• Anti-Stuck notices when a farm/event loop is on but you have not moved for 2 minutes and re-plans the route.\n"
+		.. "• Death Resume clears every stale target when you respawn, so the hub never keeps chasing a dead mob.\n"
+		.. "• Lag Guard slows attacks and remote calls when ping is high, because dropped inputs are what really break a farm."
+)
+SafetyTab:AddToggle({
+	Name = "🧠 Anti-Stuck Re-Planning",
+	Description = "Cancels a frozen move and picks a fresh target instead of hovering forever",
+	Default = Settings.AntiStuck,
+	Flag = "Walver_AntiStuck",
+	Callback = function(v)
+		Settings.AntiStuck = v
+	end,
+})
+Bind("AntiStuck", "Walver_AntiStuck")
+SafetyTab:AddToggle({
+	Name = "💀 Resume After Death",
+	Description = "Pauses cleanly while dead, clears ignored targets and resumes when you respawn",
+	Default = Settings.AutoRespawn,
+	Flag = "Walver_AutoRespawn",
+	Callback = function(v)
+		Settings.AutoRespawn = v
+	end,
+})
+Bind("AutoRespawn", "Walver_AutoRespawn")
+SafetyTab:AddToggle({
+	Name = "📶 Lag Guard",
+	Description = "Slows attacks / remote calls when ping stays above the limit (fewer dropped inputs)",
+	Default = Settings.LagGuard,
+	Flag = "Walver_LagGuard",
+	Callback = function(v)
+		Settings.LagGuard = v
+	end,
+})
+Bind("LagGuard", "Walver_LagGuard")
+SafetyTab:AddSlider({
+	Name = "📶 Ping Limit (ms)",
+	Description = "Above this ping the hub slows down until the connection recovers",
+	Min = 200,
+	Max = 1500,
+	Increment = 50,
+	Default = Settings.PingLimit,
+	Flag = "Walver_PingLimit",
+	Callback = function(v)
+		Settings.PingLimit = v
+	end,
+})
+Bind("PingLimit", "Walver_PingLimit")
+
 SafetyTab:AddParagraph("🛡️ Reminder", "No script is 100% undetectable. Play smart: use humanized attacks, moderate speeds, an alt account, and these safety toggles.")
 
 --// ---- ⚙️ SETTINGS TAB ----
@@ -4620,6 +6227,32 @@ task.spawn(Supervise, "FPS watch", FPSWatchLoop)
 task.spawn(Supervise, "Low-HP escape", HealthGuardLoop)
 task.spawn(Supervise, "Insurance", Diag.Insure.Loop)
 
+-- v2.4 engines. The hooks let the new loops see the farm modes without the
+-- engines having to be declared after them (Lua locals are not hoisted).
+--   Farming : the classic ⚔️ Main / 💀 Boss farm modes (used by Smart Guard).
+--   Busy    : "is anything else already driving the character?" (event loops).
+Tools.Hooks.Farming = function()
+	return AnyFarmActive()
+end
+Tools.Hooks.Kills = function()
+	return SessionStats.Kills
+end
+Tools.Hooks.Busy = function(tag)
+	if AnyFarmActive() then
+		return true
+	end
+	if tag == "🎄 Christmas" then
+		return Settings.LeviathanAuto
+	end
+	if tag == "🐋 Leviathan" then
+		return Settings.ChristmasMaster
+	end
+	return false
+end
+task.spawn(Supervise, "Christmas", Tools.Christmas.Loop)
+task.spawn(Supervise, "Leviathan", Tools.Leviathan.Loop)
+task.spawn(Supervise, "Smart guard", Tools.Guard.Loop)
+
 -- Live Info tab updater (status / profile / server) — Void-hub style.
 local lastDiagAt = 0
 task.spawn(function()
@@ -4734,7 +6367,7 @@ if LoaderSettings.JoinTeam == "Pirates" or LoaderSettings.JoinTeam == "Marines" 
 	end)
 end
 
-SetStatus("🌙 Idle — turn on Auto Farm in the ⚔️ Main tab (" .. SeaNames[CurrentSea] .. ")")
+SetStatus("🌙 Idle — turn on Auto Farm (⚔️ Main), the 🎄 Christmas route, or 🐋 Leviathan (" .. SeaNames[CurrentSea] .. ")")
 Notify("Walver Hub", "Loaded " .. VERSION .. " in " .. SeaNames[CurrentSea] .. "! Tap the floating logo to open/close.", 6)
 warn("[Walver Hub] Loaded " .. VERSION .. " for " .. Player.Name .. " via " .. HubInfo.Executor .. " | " .. SeaNames[CurrentSea])
 

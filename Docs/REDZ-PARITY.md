@@ -1,4 +1,4 @@
-# Walver Hub vs Redz Hub: feature parity (v2.2.3)
+# Walver Hub vs Redz Hub: feature parity (v2.4.0)
 
 This is an honest status list. ✅ = built and configurable. 🟡 = partly built or the names are a best guess that needs checking in game. ❌ = not built yet.
 
@@ -13,12 +13,17 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 | Farming | Auto Elite Hunter | ✅ | Boss |
 | Farming | Kill a specific mob | ✅ | Boss |
 | Farming | Cake Prince progress | ✅ | Boss |
-| Sea | Auto Sea Beast (Leviathan) | 🟡 | Boss → Elite / Sea Beast |
+| Sea | Auto Sea Beast (generic) | 🟡 | Boss → Elite / Sea Beast |
 | Sea | Sea Beast Filter (e.g. `Leviathan`) | ✅ | Boss → Sea Beast Filter |
 | Sea | Sea Beast Hover Height | ✅ | Boss → Sea Beast Hover Height |
 | Sea | Sea Beast Max Fight time | ✅ | Boss → Sea Beast Max Fight |
 | Sea | Auto Sea Event (ships, sharks, sea crews) | 🟡 names are a guess | Boss → Auto Sea Event + Sea Event Names |
 | Sea | Sea-to-sea travel | 🟡 server-side, depends on story and level | Teleport → Travel Between Seas |
+| Leviathan | Dedicated hunt chain: heart > tails/segments > head > Frozen Watcher > Frozen Dimension > Spy | 🟡 built (v2.4.0), object names need checking in game | Boss → 🐋 Leviathan Hunt |
+| Leviathan | Spy bribe with a fragment cap, readiness check, Tiki Outpost delivery | ✅ (v2.4.0) | Boss → 🐋 Leviathan Hunt |
+| Christmas | Auto route: presents, gift boxes, Elves/Candy, Krampus, pickups, chimneys | 🟡 built (v2.4.0), object names need checking in game | 🎄 Christmas |
+| Christmas | North Pole auto-detect (all seas) + manual mark, live status | ✅ (v2.4.0) | 🎄 Christmas |
+| Christmas | Candy shops (2x EXP / fragments / hats / Sleigh) and Winter Gacha | ✅ (v2.4.0, spend only when ticked, off by default) | 🎄 Christmas → Shops & Gacha |
 | Movement | Tween system (through walls, speed, arc, modes, stop) | ✅ | Settings → Tween System |
 | Movement | Hover that does not drop, low-HP escape | ✅ | Safety → Low-HP Escape |
 | Stats | Auto Stats, Auto Haki, Buso, skills | ✅ | Main, Combat |
@@ -31,10 +36,18 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 | Insurance | Item insurance: list items to protect. If one goes missing for ~9s, the hub grinds to get it back | ✅ (v2.3.0, not live-tested) | Safety → 🛡️ Item Insurance |
 | Teleport | Islands, NPCs, safe spots | ✅ | Teleport |
 | Safety | Anti-AFK, staff auto-leave, auto-rejoin, safe mode, random breaks | ✅ | Safety, Misc |
+| Safety | Smart Guard: anti-stuck re-planning, resume after death, lag guard | ✅ (v2.4.0, mock-tested) | Safety → 🧠 Smart Guard |
+| Safety | Humanized pacing on attacks **and** remote calls | ✅ (v2.4.0) | Safety → 🎲 Humanized Attacks |
 | UI | Themes, Info tab, Diagnostics report | ✅ | Settings, Info |
 
 ## How to read the ❌ rows
 Each one needs game-specific names (remotes, NPC names, raid chips, race items). Those are not checked in this codebase, so the hub doesn't guess them. Adding a feature without checking the names would make a toggle that does nothing, which is what caused the earlier stuck-toggle problems.
 
+## What v2.4.0 adds and how it was checked
+- **Christmas**: the island is found from the game's own `_WorldOrigin.Locations` list (no hardcoded coordinates), then the route picks the highest-value step that is currently available. Presents, boxes, Elves, Krampus, drops, chimneys and the shops all match by **name parts**, so a rename in a future update degrades to "not found yet" instead of breaking.
+- **Leviathan**: segment/head detection by name parts, heart priority over everything else, harpoon via the Beast Hunter tool, delivery to Tiki Outpost.
+- **Smart Guard**: anti-stuck only fires when a farm mode is ON and nothing has moved (or been killed) for 4 minutes; the lag guard only slows pacing, it never stops the farm.
+- **Testing**: all of the above plus every new toggle/button callback was run in a mock Roblox harness (route to the island, present prompt, gift box fight, shop/gacha prompts, chimney prompt, heart harpoon + delivery, spy interaction, death/resume, 800 s idle anti-stuck run, farm/event conflicts, turning a mode off mid-fight). Event object names still need a live check.
+
 ## Hub limits to know about
-- Roblox allows 200 top-level locals per script chunk. The main hub file is at 199 of 200, so new features must go into tables (see `SeaNameTools`), not new top-level locals.
+- Roblox allows 200 top-level locals per script chunk. The main hub file is exactly at 200, so new features must go into the existing `Tools` table (`Tools.Christmas`, `Tools.Leviathan`, `Tools.Guard`), never new top-level locals.

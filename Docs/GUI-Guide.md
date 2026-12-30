@@ -11,9 +11,9 @@ This is the exact flow the script runs for every option. All loops watch a **ses
 3. Downloads the latest script **through the website** (GitHub fallback) — this is why updates are automatic.
 4. Bumps a session counter → any old copy of the hub stops its loops.
 5. Loads quest data + NPC list for the current sea.
-6. Builds the Settings table, starts **9 background loops** (they all sleep until you tick something).
+6. Builds the Settings table, starts **18 background loops** (they all sleep until you tick something).
 7. Loads the UI library, opens the window, restores your **saved config from last time**.
-8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.0!".
+8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.4.0!".
 
 ---
 
@@ -229,6 +229,55 @@ The window opens by growing out of the floating logo with a paint splash, and cl
 Tapping the logo again during an animation reverses it right away. Open animations are checked with a mock harness only. Confirm them in Roblox.
 
 ---
+
+## 🎄 Christmas tab (v2.4.0)
+
+Sits right below ⚔️ Main. Every option is a toggle; when **🎄 Auto Christmas Event** is on the hub runs one pass every ~0.2 s and picks the highest-value step that is currently available.
+
+| Control | What it does |
+|---|---|
+| 🎄 Auto Christmas Event | Master switch. If a ⚔️ Main / 💀 Boss farm mode is on, the hub tells you to turn it off (one character cannot do both). |
+| 🧭 Teleport To North Pole | Flies to the island. The island is found from the game's own location list, so it works in all three seas. |
+| 📌 Mark North Pole Here | Pin the island to where you stand, for servers the hub cannot detect. Kept for the session. |
+| 🎁 Free Fruit Presents | Walks onto a present / the present circle and fires its prompt, otherwise hovers in the circle waiting for the drop. |
+| 📦 Break Gift Boxes | Fights the scattered gift boxes. A box that does not die in 45 s is skipped for 45 s. |
+| 🧝 Farm Elves (Candy) | Farms every enemy whose name contains the Elf Name Parts list. Elves drop Candy. |
+| 👹 Fight Krampus | Fights Krampus whenever it is up (needs 10 Stockings + 30 Ornaments to summon in game). |
+| 🧺 Pick Up Drops | Walks over Ornament / Stocking / Candy drops. Map decorations and NPCs are ignored. |
+| 🏠 Santa Chimney Deliveries | Hovers over a chimney, drops into it and fires its prompt. Off by default (timing sensitive). |
+| 🛒 / 🎰 Shops & Gacha | Spend Candy: 2x EXP (50), fragments (50/100), Elf Hat (250), Santa Hat (500), Sleigh (1,000), Winter Gacha (250/roll). **All off by default.** |
+| Status box | Live: pole distance, candy count, which steps are on. |
+
+Turning the master switch off stops the current fight immediately (the fight loop asks the toggle every attack).
+
+## 🐋 Leviathan Hunt (v2.4.0)
+
+💀 Boss tab → 🐋 Leviathan Hunt. Order the hub follows:
+
+1. **Heart first** — if a Heart is on the water within 600 studs (and is not carried by another player), the hub harpoons it with your Beast Hunter harpoon and flies it to Tiki Outpost.
+2. **Tails / segments** — attacks anything named like a Leviathan segment/tail (the head cannot be damaged before them).
+3. **Head** — attacks the Leviathan head.
+4. **Frozen Watcher** — walks up and fires its prompt to summon the Leviathan.
+5. **Frozen Dimension** — flies into the sea event if it is up.
+6. **Spy** — if 🕵️ Bribe The Spy is on *and* you have at least the fragment cap, it opens the Spy and clicks Bribe, then verifies your fragment count dropped.
+7. Otherwise it tells you exactly what is missing: Third Sea, 5+ players, Danger Level 6, or the Spy/Frozen Dimension.
+
+| Control | What it does |
+|---|---|
+| 🐋 Auto Leviathan Hunt | Master switch for the chain above. |
+| 🕵️ Bribe The Spy | Pays the Spy only above the fragment cap (never spends below it). |
+| 🚚 Auto Deliver The Heart | Harpoon + Tiki Outpost delivery. Turn this off if you only want the fight. |
+| 📊 Check Leviathan Readiness | Sea, level, fragments, players, danger level, whether the boss is up. |
+
+## 🧠 Smart Guard (v2.4.0)
+
+🛡️ Safety → 🧠 Smart Guard.
+
+| Control | What it does |
+|---|---|
+| 🧠 Anti-Stuck Re-Planning | If a farm mode is ON and the character has not moved for 4 minutes (kills count as progress), the hub cancels the frozen move, clears skipped targets and re-plans. Fires at most once per 4 minutes; after the third time it suggests a rejoin. |
+| 💀 Resume After Death | Pauses cleanly while dead, clears stale targets on respawn, and tells you it is back. |
+| 📶 Lag Guard | When ping stays above the limit for ~10 checks, attacks get 1.6× slower and remote calls get 2× slower until it recovers. Dropped inputs are the usual reason a farm "freezes". |
 
 ## 🛡️ Safety tab (v2.1) — the anti-ban suite
 
