@@ -36,9 +36,10 @@ SUITES = {
     "safety": ("test_safety.lua", "0 failed"),
     "combat": ("test_combat.lua", "0 failed"),
     "farm": ("test_farm.lua", "0 failed"),
+    "utility": ("test_utility.lua", "0 failed"),
 }
 
-ORDER = ["ui", "hostile", "mount", "safety", "combat", "farm", "clickall", "soak"]
+ORDER = ["ui", "hostile", "mount", "safety", "combat", "farm", "utility", "clickall", "soak"]
 
 
 def run(name, verbose=False):

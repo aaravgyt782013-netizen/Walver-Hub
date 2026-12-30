@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.13.0"
+local VERSION = "v3.14.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -392,6 +392,20 @@ local Settings = {
 	HopPreset = "Lowest players",
 	BlackScreen = false,
 	PurgeEffects = false,
+	-- Utility kit (v3.14)
+	StoreFruit = false,
+	StoreFruitMode = "Keep N",
+	StoreFavourites = "Dragon, Leopard, Kitsune, Dough, Venom",
+	BuyHaki = "Off",
+	BuyStyle = "Off",
+	BuyMoneyFloor = 500000,
+	AutoSaber = false,
+	SaberNpc = "Saber Expert",
+	SaberIsland = "Jungle",
+	RaceTarget = "Off",
+	RaceIsland = "",
+	RaceNpc = "",
+	RaceRunning = false,
 	-- Bring mobs v2 (v2.5)
 	BringOffset = 8,
 	BringMaxMobs = 10,
@@ -3197,10 +3211,22 @@ function Tools.Storage.Keep()
 	return math.max(0, Tools.Num(Settings.StorageKeep, 3))
 end
 
--- How many are over the threshold right now.
+-- How many are over the threshold right now. The threshold itself comes from the v3.14 store mode
+-- (keep N / store all / keep favourites) when Tools.Utility is loaded.
 function Tools.Storage.Excess()
-	local n = #Tools.Storage.Fruits()
-	return math.max(0, n - Tools.Storage.Keep()), n
+	local fruits = Tools.Storage.Fruits()
+	local total = #fruits
+	if Tools.Utility and type(Tools.Utility.KeepSet) == "function" then
+		local keep = Tools.Utility.KeepSet(fruits)
+		local kept = 0
+		for _, item in ipairs(fruits) do
+			if keep[item.name] then
+				kept = kept + 1
+			end
+		end
+		return math.max(0, total - kept), total
+	end
+	return math.max(0, total - Tools.Storage.Keep()), total
 end
 
 function Tools.Storage.Payload(remote, name)
@@ -3317,6 +3343,16 @@ function Tools.Storage.Step()
 		return
 	end
 	local fruits = Tools.Storage.Fruits()
+	if Tools.Utility and type(Tools.Utility.KeepSet) == "function" then
+		local keep = Tools.Utility.KeepSet(fruits)
+		for _, item in ipairs(fruits) do
+			if not keep[item.name] then
+				pcall(Tools.Storage.Store, item)
+				return
+			end
+		end
+		return
+	end
 	-- store the lowest-value fruit first so a mythical is never dumped by accident
 	table.sort(fruits, function(a, b)
 		local _, ra = Tools.Scan.RarityOf(a.name)
@@ -5527,6 +5563,351 @@ function Tools.FarmKit.GraphicsLoop()
 			end)
 		end
 		task.wait(1)
+	end
+end
+
+--// [26c] UTILITY KIT (v3.14) — store fruit, haki/style buying, saber + race machines
+Tools.Utility = Tools.Utility or { Buys = 0, SaberTries = 0, RaceStep = 1, Last = "", State = "idle" }
+
+function Tools.Utility.Say(title, text, seconds)
+	local ok = pcall(function()
+		Tools.Toast.Show(tostring(title), tostring(text), tonumber(seconds) or 5)
+	end)
+	if not ok then
+		pcall(SetStatus, tostring(title) .. ": " .. tostring(text))
+	end
+end
+
+--// ---- 📦 Auto Store Fruit ------------------------------------------------------
+-- The storage loop already existed; what was missing is *what* counts as excess. Redz-style modes:
+-- keep N, store everything, or keep only the fruits you list as favourites.
+function Tools.Utility.Favourites()
+	local out = {}
+	for item in string.gmatch(tostring(Settings.StoreFavourites or ""), "[^,]+") do
+		local name = string.lower((string.gsub(item, "^%s*(.-)%s*$", "%1")))
+		if name ~= "" then
+			out[name] = true
+		end
+	end
+	return out
+end
+
+function Tools.Utility.IsFavourite(name)
+	local lower = string.lower(tostring(name or ""))
+	if lower == "" then
+		return false
+	end
+	for favourite in pairs(Tools.Utility.Favourites()) do
+		if string.find(lower, favourite, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Which fruits the store loop should keep, as a set of item names.
+function Tools.Utility.KeepSet(fruits)
+	local mode = tostring(Settings.StoreFruitMode or "Keep N")
+	local keep = {}
+	if mode == "Store all" then
+		return keep
+	end
+	if mode == "Keep favourites" then
+		for _, item in ipairs(fruits or {}) do
+			if Tools.Utility.IsFavourite(item.name) then
+				keep[item.name] = true
+			end
+		end
+		return keep
+	end
+	-- Keep N: keep the N most valuable fruits (the storage step already sorts by rarity)
+	local sorted = {}
+	for index, item in ipairs(fruits or {}) do
+		sorted[index] = item
+	end
+	table.sort(sorted, function(a, b)
+		local _, ra = Tools.Scan.RarityOf(a.name)
+		local _, rb = Tools.Scan.RarityOf(b.name)
+		return (ra or 0) > (rb or 0)
+	end)
+	for index = 1, math.min(Tools.Storage.Keep(), #sorted) do
+		keep[sorted[index].name] = true
+	end
+	return keep
+end
+
+--// ---- 🥋 Auto buy Haki / fighting styles ----------------------------------------
+-- Command names are the community-known CommF_ calls; every one is pcall'd and only fired when the
+-- money floor is met. "Custom" lets you correct one without waiting for a release.
+Tools.Utility.Buys = {
+	Haki = {
+		["Buso"] = { "BuyHaki", "Buso" },
+		["Ken"] = { "BuyHaki", "Ken" },
+		["Geppo"] = { "BuyHaki", "Geppo" },
+		["Soru"] = { "BuyHaki", "Soru" },
+	},
+	Style = {
+		["Black Leg"] = { "BuyBlackLeg" },
+		["Fishman Karate"] = { "BuyFishmanKarate" },
+		["Superhuman"] = { "BuySuperhuman" },
+		["Death Step"] = { "BuyDeathStep" },
+		["Sharkman Karate"] = { "BuySharkmanKarate" },
+		["Dragon Talon"] = { "BuyDragonTalon" },
+		["Electric Claw"] = { "BuyElectricClaw" },
+		["Godhuman"] = { "BuyGodhuman" },
+	},
+}
+
+function Tools.Utility.BuyCommand(kind, name)
+	local table_ = Tools.Utility.Buys[kind]
+	return table_ and table_[tostring(name)] or nil
+end
+
+function Tools.Utility.Fire(command)
+	if type(command) ~= "table" or #command == 0 then
+		return false, "no command"
+	end
+	local function send()
+		local ok, err = pcall(function()
+			InvokeCommF(unpack(command))
+		end)
+		if not ok then
+			Tools.Utility.Last = "buy error: " .. tostring(err)
+			return false
+		end
+		Tools.Utility.Sent = (Tools.Utility.Sent or 0) + 1
+		return true
+	end
+	-- InvokeCommF waits between calls, and a UI callback is not a coroutine: spawning is the only
+	-- way a button press can buy without throwing "attempt to yield across metamethod".
+	if coroutine.isyieldable and not coroutine.isyieldable() then
+		task.spawn(send)
+		return true, "queued"
+	end
+	local ok, sent = pcall(send)
+	if ok and sent then
+		return true, "sent"
+	end
+	return false, tostring(sent)
+end
+
+function Tools.Utility.BuyLoop()
+	local lastTry = 0
+	while Alive() do
+		local wanted = {}
+		local haki = tostring(Settings.BuyHaki or "Off")
+		local style = tostring(Settings.BuyStyle or "Off")
+		if haki ~= "Off" then
+			if haki == "All" then
+				for name in pairs(Tools.Utility.Buys.Haki) do
+					table.insert(wanted, { "Haki", name })
+				end
+			else
+				table.insert(wanted, { "Haki", haki })
+			end
+		end
+		if style ~= "Off" then
+			table.insert(wanted, { "Style", style })
+		end
+		if #wanted == 0 or Settings.Paused or OnBreak then
+			task.wait(2)
+		elseif tick() - lastTry < 10 then
+			task.wait(1)
+		else
+			lastTry = tick()
+			pcall(function()
+				local money = Tools.FarmKit.Money()
+				local floor = Tools.Num(Settings.BuyMoneyFloor, 500000)
+				if money and money < floor then
+					SetStatus("🥋 Buy: waiting for money (" .. tostring(math.floor(money)) .. "/" .. tostring(floor) .. ")")
+					return
+				end
+				for _, entry in ipairs(wanted) do
+					local command = Tools.Utility.BuyCommand(entry[1], entry[2])
+					local ok, reason = Tools.Utility.Fire(command)
+					Tools.Utility.Last = tostring(entry[2]) .. " → " .. (ok and "sent" or tostring(reason))
+					SetStatus("🥋 Buy " .. entry[1] .. ": " .. Tools.Utility.Last)
+				end
+			end)
+			task.wait(2)
+		end
+	end
+end
+
+--// ---- 🗡️ / 🏃 guided machines (Saber, Race) -------------------------------------
+function Tools.Utility.FindIsland(name)
+	name = string.lower(tostring(name or ""))
+	if name == "" then
+		return nil
+	end
+	for _, island in ipairs(Tools.ESP.ScanIslands()) do
+		if string.find(string.lower(tostring(island.Name or "")), name, 1, true) then
+			return island
+		end
+	end
+	return nil
+end
+
+function Tools.Utility.TravelTo(name)
+	local island = Tools.Utility.FindIsland(name)
+	if not island then
+		return false, "island not found"
+	end
+	local part = ModelPart(island)
+	if not part then
+		return false, "island has no part"
+	end
+	local hrp = GetRoot()
+	if hrp and (hrp.Position - part.Position).Magnitude < 120 then
+		return true, "already there"
+	end
+	pcall(function()
+		Tools.Safe.Go(part.Position + Vector3.new(0, 5, 0), { noSkyHop = true, timeout = 30 })
+	end)
+	return true, "travelling"
+end
+
+function Tools.Utility.TalkTo(keyword)
+	local npc, part = Tools.FindNearest({ string.lower(tostring(keyword or "")) },
+		{ maxDepth = 4, maxDist = 500, maxNodes = 4000 })
+	if not npc then
+		return false, "npc not found"
+	end
+	if part then
+		pcall(function()
+			Tools.Safe.Go(part.Position + Vector3.new(0, 3, 0), { noSkyHop = true, timeout = 12 })
+		end)
+	end
+	FirePrompts(npc)
+	local clicked = false
+	pcall(function()
+		clicked = Tools.GuiClick({ "next", "accept", "quest", "yes", "talk" }) == true
+	end)
+	return true, clicked and "dialog clicked" or "prompt fired"
+end
+
+function Tools.Utility.HasTool(keyword)
+	local lower = string.lower(tostring(keyword or ""))
+	if lower == "" then
+		return false
+	end
+	local backpack = Player:FindFirstChild("Backpack")
+	for _, container in ipairs({ backpack, Player.Character }) do
+		if container then
+			for _, item in ipairs(container:GetChildren()) do
+				if item:IsA("Tool") and string.find(string.lower(item.Name), lower, 1, true) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- Saber: the well-known loop — go to the jungle island, talk to the Saber Expert, fight what he
+-- spawns, and stop the moment a Saber tool is in the bag. Every step is reported, so if a game
+-- version changed the order you can see exactly where it stopped instead of watching nothing happen.
+function Tools.Utility.SaberLoop()
+	local lastReport = 0
+	while Alive() do
+		if not (Settings.AutoSaber and not Settings.Paused and not OnBreak and not Escaping) then
+			task.wait(2)
+		else
+			pcall(function()
+				if Tools.Utility.HasTool("saber") then
+					Settings.AutoSaber = false
+					Tools.FarmKit.SyncFlags({ Walver_AutoSaber = false })
+					Tools.Utility.Say("🗡️ Auto Saber", "Saber is in your inventory — switched off.", 10)
+					return
+				end
+				local island = tostring(Settings.SaberIsland or "Jungle")
+				local npc = tostring(Settings.SaberNpc or "Saber Expert")
+				local okTravel, travelReason = Tools.Utility.TravelTo(island)
+				if not okTravel then
+					Tools.Utility.Last = "saber: " .. tostring(travelReason) .. " (" .. island .. ")"
+				else
+					local okTalk, talkReason = Tools.Utility.TalkTo(npc)
+					Tools.Utility.Last = "saber: " .. tostring(talkReason)
+					Tools.Utility.SaberTries = Tools.Utility.SaberTries + 1
+					-- he spawns a fight: make sure the aura is on so it dies while you stand there
+					if okTalk and not Settings.KillAura then
+						Settings.KillAura = true
+						Tools.FarmKit.SyncFlags({ Walver_KillAura = true })
+					end
+				end
+				if tick() - lastReport > 6 then
+					lastReport = tick()
+					SetStatus("🗡️ Auto Saber: " .. tostring(Tools.Utility.Last))
+				end
+			end)
+			task.wait(6)
+		end
+	end
+end
+
+Tools.Utility.RaceSteps = {
+	V2 = { "Travel to the Race V2 trial island", "Talk to the trial NPC", "Survive / finish the trial", "Confirm Race V2" },
+	V3 = { "Travel to the Race V3 island", "Talk to the trial NPC", "Pay the fragment cost", "Finish the trial", "Confirm Race V3" },
+	V4 = { "Travel to the Trial of God", "Talk to the trial NPC", "Finish the trial with your team", "Confirm Race V4" },
+}
+
+function Tools.Utility.RaceStep()
+	local target = tostring(Settings.RaceTarget or "Off")
+	local steps = Tools.Utility.RaceSteps[target]
+	if not steps then
+		return nil
+	end
+	local index = math.clamp(tonumber(Settings.RaceStep) or 1, 1, #steps)
+	return steps[index], index, #steps
+end
+
+function Tools.Utility.RaceNext()
+	local step, index, total = Tools.Utility.RaceStep()
+	if not step then
+		return false, "no race target"
+	end
+	Settings.RaceStep = (index >= total) and 1 or (index + 1)
+	Tools.Utility.Say("🏃 Race machine", "Step " .. tostring(index + 1) .. "/" .. tostring(total), 4)
+	return true, step
+end
+
+function Tools.Utility.RaceLoop()
+	local lastReport = 0
+	while Alive() do
+		if not (Settings.RaceRunning and not Settings.Paused and not OnBreak) then
+			task.wait(2)
+		else
+			pcall(function()
+				local step, index, total = Tools.Utility.RaceStep()
+				if not step then
+					Settings.RaceRunning = false
+					Tools.FarmKit.SyncFlags({ Walver_RaceRunning = false })
+					return
+				end
+				local island = tostring(Settings.RaceIsland or "")
+				local npc = tostring(Settings.RaceNpc or "")
+				if island == "" and npc == "" then
+					Tools.Utility.Last = "set the race island / npc name first"
+				else
+					local travelText = "no island set"
+					if island ~= "" then
+						local okTravel, travelReason = Tools.Utility.TravelTo(island)
+						travelText = okTravel and "travelled to " .. island or tostring(travelReason)
+					end
+					local talkText = "no npc set"
+					if npc ~= "" then
+						local okTalk, talkReason = Tools.Utility.TalkTo(npc)
+						talkText = okTalk and tostring(talkReason) or "npc: " .. tostring(talkReason)
+					end
+					Tools.Utility.Last = string.format("%s (%d/%d) · %s · %s", step, index, total, travelText, talkText)
+				end
+				if tick() - lastReport > 6 then
+					lastReport = tick()
+					SetStatus("🏃 Race " .. tostring(Settings.RaceTarget) .. ": " .. tostring(Tools.Utility.Last))
+				end
+			end)
+			task.wait(6)
+		end
 	end
 end
 
@@ -11449,6 +11830,191 @@ Bind("ToastsOn", "Walver_ToastsOn")
 --// ---- ⚔️ MAIN TAB ----
 local MainTab = Window:MakeTab({ Name = "⚔️ Main", Icon = "sword" })
 
+MainTab:AddSection("🧰 v3.14 Utility Kit — store fruit · haki/styles · saber · race")
+MainTab:AddToggle({
+	Name = "📦 Auto Store Fruit",
+	Description = "Stores fruits at the storage NPC using the mode below (needs you in storage range)",
+	Default = Settings.StorageAuto,
+	Flag = "Walver_StorageAuto",
+	Callback = function(v)
+		Settings.StorageAuto = v
+	end,
+})
+Bind("StorageAuto", "Walver_StorageAuto")
+MainTab:AddDropdown({
+	Name = "📦 Store Mode",
+	Description = "Keep N = old behaviour · Store all = dump every fruit · Keep favourites = only your list survives",
+	Options = { "Keep N", "Store all", "Keep favourites" },
+	Default = Settings.StoreFruitMode,
+	Flag = "Walver_StoreFruitMode",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.StoreFruitMode = v
+		end
+	end,
+})
+Bind("StoreFruitMode", "Walver_StoreFruitMode")
+MainTab:AddTextBox({
+	Name = "📦 Favourite Fruits",
+	Description = "Comma list that 'Keep favourites' protects, e.g. Dragon, Leopard, Kitsune",
+	Default = Settings.StoreFavourites,
+	Placeholder = "Dragon, Leopard, Kitsune",
+	Flag = "Walver_StoreFavourites",
+	Callback = function(v)
+		Settings.StoreFavourites = tostring(v or "")
+	end,
+})
+Bind("StoreFavourites", "Walver_StoreFavourites", function(v)
+	Settings.StoreFavourites = tostring(v or "")
+end)
+MainTab:AddDropdown({
+	Name = "🥋 Auto Buy Haki",
+	Description = "Buys the haki you are missing at the haki teacher (Buso / Ken / Geppo / Soru), respecting the money floor",
+	Options = { "Off", "Buso", "Ken", "Geppo", "Soru", "All" },
+	Default = Settings.BuyHaki,
+	Flag = "Walver_BuyHaki",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.BuyHaki = v
+		end
+	end,
+})
+Bind("BuyHaki", "Walver_BuyHaki")
+MainTab:AddDropdown({
+	Name = "🥋 Auto Buy Style",
+	Description = "Buys a fighting style from its teacher (Black Leg … Godhuman) when you can afford it",
+	Options = { "Off", "Black Leg", "Fishman Karate", "Superhuman", "Death Step", "Sharkman Karate", "Dragon Talon", "Electric Claw", "Godhuman" },
+	Default = Settings.BuyStyle,
+	Flag = "Walver_BuyStyle",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.BuyStyle = v
+		end
+	end,
+})
+Bind("BuyStyle", "Walver_BuyStyle")
+MainTab:AddSlider({
+	Name = "🥋 Buy Money Floor",
+	Description = "Never buy below this much money (0 = buy as soon as it is possible)",
+	Min = 0,
+	Max = 5000000,
+	Increment = 50000,
+	Default = Settings.BuyMoneyFloor,
+	Flag = "Walver_BuyMoneyFloor",
+	Callback = function(v)
+		Settings.BuyMoneyFloor = v
+	end,
+})
+Bind("BuyMoneyFloor", "Walver_BuyMoneyFloor")
+
+MainTab:AddSection("🗡️ Auto Saber · 🏃 Race Awakening (guided)")
+MainTab:AddToggle({
+	Name = "🗡️ Auto Saber",
+	Description = "Travels to the Saber island, talks to the expert, keeps the aura on for the fight, and stops when a Saber is in your bag",
+	Default = Settings.AutoSaber,
+	Flag = "Walver_AutoSaber",
+	Callback = function(v)
+		Settings.AutoSaber = v
+		if v then
+			Tools.Utility.Say("🗡️ Auto Saber", "Island: " .. tostring(Settings.SaberIsland) .. " · NPC: " .. tostring(Settings.SaberNpc), 6)
+		end
+	end,
+})
+Bind("AutoSaber", "Walver_AutoSaber")
+MainTab:AddTextBox({
+	Name = "🗡️ Saber Island",
+	Description = "Island name the machine travels to (default Jungle)",
+	Default = Settings.SaberIsland,
+	Placeholder = "Jungle",
+	Flag = "Walver_SaberIsland",
+	Callback = function(v)
+		Settings.SaberIsland = tostring(v or "")
+	end,
+})
+Bind("SaberIsland", "Walver_SaberIsland", function(v)
+	Settings.SaberIsland = tostring(v or "")
+end)
+MainTab:AddTextBox({
+	Name = "🗡️ Saber NPC",
+	Description = "NPC keyword the machine talks to (default Saber Expert)",
+	Default = Settings.SaberNpc,
+	Placeholder = "Saber Expert",
+	Flag = "Walver_SaberNpc",
+	Callback = function(v)
+		Settings.SaberNpc = tostring(v or "")
+	end,
+})
+Bind("SaberNpc", "Walver_SaberNpc", function(v)
+	Settings.SaberNpc = tostring(v or "")
+end)
+MainTab:AddDropdown({
+	Name = "🏃 Race Target",
+	Description = "Which race awakening you are going for — the machine shows the checklist and does the travel/talk",
+	Options = { "Off", "V2", "V3", "V4" },
+	Default = Settings.RaceTarget,
+	Flag = "Walver_RaceTarget",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.RaceTarget = v
+			Settings.RaceStep = 1
+		end
+	end,
+})
+Bind("RaceTarget", "Walver_RaceTarget")
+MainTab:AddTextBox({
+	Name = "🏃 Race Island",
+	Description = "Island the trial is on for your version (leave empty to only use the NPC)",
+	Default = Settings.RaceIsland,
+	Placeholder = "island name",
+	Flag = "Walver_RaceIsland",
+	Callback = function(v)
+		Settings.RaceIsland = tostring(v or "")
+	end,
+})
+Bind("RaceIsland", "Walver_RaceIsland", function(v)
+	Settings.RaceIsland = tostring(v or "")
+end)
+MainTab:AddTextBox({
+	Name = "🏃 Race NPC",
+	Description = "NPC keyword for the trial (leave empty to only use the island)",
+	Default = Settings.RaceNpc,
+	Placeholder = "npc name",
+	Flag = "Walver_RaceNpc",
+	Callback = function(v)
+		Settings.RaceNpc = tostring(v or "")
+	end,
+})
+Bind("RaceNpc", "Walver_RaceNpc", function(v)
+	Settings.RaceNpc = tostring(v or "")
+end)
+MainTab:AddToggle({
+	Name = "🏃 Run Race Machine",
+	Description = "Walks the checklist: travels to the island and talks to the NPC every pass",
+	Default = Settings.RaceRunning,
+	Flag = "Walver_RaceRunning",
+	Callback = function(v)
+		Settings.RaceRunning = v
+	end,
+})
+Bind("RaceRunning", "Walver_RaceRunning")
+MainTab:AddButton({
+	Name = "✅ Race: Next Step",
+	Description = "Mark the current checklist step done and move to the next one",
+	Callback = function()
+		local ok, step = Tools.Utility.RaceNext()
+		Notify("🏃 Race machine", ok and ("Next: " .. tostring(step)) or ("No step: " .. tostring(step)), 6)
+	end,
+})
+MainTab:AddButton({
+	Name = "🗺️ Where am I in the checklist?",
+	Description = "Shows the current race step in a toast",
+	Callback = function()
+		local step, index, total = Tools.Utility.RaceStep()
+		Notify("🏃 Race " .. tostring(Settings.RaceTarget),
+			step and (tostring(index) .. "/" .. tostring(total) .. " — " .. tostring(step)) or "Pick a race target first.", 8)
+	end,
+})
+
 MainTab:AddSection("🌾 v3.13 Farm Kit — mode · fast level · endless · gacha · hop")
 MainTab:AddDropdown({
 	Name = "🎯 Farm Mode",
@@ -16184,6 +16750,9 @@ task.spawn(Supervise, "Fast Level", Tools.FarmKit.FastLevelLoop)
 task.spawn(Supervise, "Endless", Tools.FarmKit.EndlessLoop)
 task.spawn(Supervise, "Auto Gacha", Tools.FarmKit.GachaLoop)
 task.spawn(Supervise, "Farm graphics", Tools.FarmKit.GraphicsLoop)
+task.spawn(Supervise, "Auto buy", Tools.Utility.BuyLoop)
+task.spawn(Supervise, "Auto Saber", Tools.Utility.SaberLoop)
+task.spawn(Supervise, "Race machine", Tools.Utility.RaceLoop)
 task.spawn(Supervise, "Staff watch", StaffWatchLoop)
 task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)

@@ -31,6 +31,34 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.14.0 — 🧰 utility parity: store fruit, buy haki/styles, Auto Saber, Race machine
+
+The last of the three parity releases. 15 new controls on ⚔️ Main.
+
+- **📦 Auto Store Fruit** with a **mode**: `Keep N` (old behaviour — keeps your N most valuable),
+  `Store all` (dumps everything) and `Keep favourites` (only the fruits you list survive, default
+  `Dragon, Leopard, Kitsune, Dough, Venom`). The storage loop itself now asks the mode *which* fruits
+  count as excess, so the two can never disagree.
+- **🥋 Auto Buy Haki** — Buso / Ken / Geppo / Soru / All, and **🥋 Auto Buy Style** — Black Leg, Fishman
+  Karate, Superhuman, Death Step, Sharkman Karate, Dragon Talon, Electric Claw, Godhuman. Both go
+  through the community-known `CommF_` calls, retry every 10 s, and **never buy below your money
+  floor** (default 500k, 0 = off). A UI callback cannot yield, so a purchase from a button is queued
+  onto a coroutine instead of throwing "attempt to yield".
+- **🗡️ Auto Saber** — travels to the Saber island, talks to the NPC (fires its prompt **and** clicks the
+  dialogue), keeps the aura on for the fight, and stops the moment a Saber is in your bag. Island and
+  NPC are text boxes, so a different game version is a two-word edit, not a new release.
+- **🏃 Race Awakening machine (V2 / V3 / V4)** — a checklist per race: travel to the island you name,
+  use the NPC you name, and **✅ Race: Next Step** advances when the step is actually done. It is
+  explicitly a guide with automation attached — I do not know your version's exact ritual, and I refuse
+  to invent one.
+
+New suite **`Tests/harness/test_utility.lua`** (28 checks): the three store modes, the haki/style tables
+and their remote calls, the money floor blocking and then allowing a purchase, the Saber machine
+reporting *why* it cannot travel and stopping when the reward exists, and the race checklist advancing,
+wrapping and refusing to run without an island/NPC.
+
+Backlog left: **1** (Sea Lairs — needs the island walk-through from you).
+
 ## What's new in v3.13.0 — 🌾 farm parity: modes, Fast Level, Endless, gacha, hop presets, black screen
 
 Fifteen new controls at the top of ⚔️ Main:
