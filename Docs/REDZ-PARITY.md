@@ -1,4 +1,4 @@
-# Walver Hub vs Redz Hub: feature parity (v2.4.2)
+# Walver Hub vs Redz Hub: feature parity (v2.5.0)
 
 This is an honest status list. ✅ = built and configurable. 🟡 = partly built or the names are a best guess that needs checking in game. ❌ = not built yet.
 
@@ -46,9 +46,33 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 | Safety | Auto respawn clicks the game's respawn button | ✅ (v2.4.1) | Safety → 💀 Auto Respawn |
 | Safety | Humanized pacing on attacks **and** remote calls | ✅ (v2.4.0) | Safety → 🎲 Humanized Attacks |
 | UI | Themes, Info tab, Diagnostics report | ✅ | Settings, Info |
+| Combat | Hover aura: float at a fixed height above the target, velocity/CFrame lock, ceiling clamp | ✅ (v2.5.0, mock-tested) | Combat → 🛰️ Hover Engine |
+| Combat | Sphere kill aura (hits mobs below you), per-enemy cooldown, global hits/sec cap | ✅ (v2.5.0) | Combat → 💥 Kill Aura v2 |
+| Combat | Silent hit through combat remotes | ⚠️ opt-in only, OFF by default (remote names need a live check) | Combat → ⚡ Hit Through Combat Remotes |
+| Combat | Aim assist with lead + miss chance, dodge on damage | ✅ (v2.5.0, defaults off) | Combat → 🎯 Aim & Dodge |
+| Farming | Bring mobs in front of you, offset/spread/cap/throttle/boss skip | ✅ (v2.5.0) | Main → 🧲 Bring Mobs (Void style) |
+| Config | Schema v2 file, auto-save, auto-load, named profiles, clipboard export/import | ✅ (v2.5.0) | Settings → 🗂️ Config v2 |
+| Config | Rebindable keybinds | ✅ (v2.5.0, 6 actions) | Settings → ⌨️ Keybinds |
+| UI | Command palette over every control | ✅ (v2.5.0, 215 entries) | Settings → 🔎 Command Palette |
+| UI | Log ring buffer + rate-limited toasts | ✅ (v2.5.0) | Info → 📜 Log & Toasts |
+| Travel | Named waypoints using safe landing | ✅ (v2.5.0, mock-tested) | Teleport → 📍 Waypoints |
+| Safety | Whitelist by name / user ID / friends | ✅ (v2.5.0) | Safety → 🤝 Whitelist & Friends |
 
 ## How to read the ❌ rows
 Each one needs game-specific names (remotes, NPC names, raid chips, race items). Those are not checked in this codebase, so the hub doesn't guess them. Adding a feature without checking the names would make a toggle that does nothing, which is what caused the earlier stuck-toggle problems.
+
+## What v2.5.0 adds and how it was checked
+- **Hover engine** — `Tools.Hover` creates a `BodyVelocity` (+`BodyForce`) or a CFrame lock/platform, follows the ground height under you, and is torn down the moment the aura/feature turns off. Mock check: player at Y=20 with ground at Y=0 and Hover Height 30 ends at **Y≈32** with the body mover parented.
+- **Sphere aura** — ranged targets are no longer filtered by Y, so a mob **30 studs below** the player is still hit (`test17`: 72 hits, 0 errors).
+- **Silent hit is opt-in.** `Tools.Hit.Scan()` only picks the remote path when `⚡ Hit Through Combat Remotes` is ticked; default builds "Hit mode: weapon" and sends **zero** remote calls (`test18`), and with the toggle on, 44 remote fires and **0** local clicks (no double-attack).
+- **Bring mobs v2** — placement is in front of the player with spread and caps; `test17` pulls a mob from 150 studs to **8 studs** in front.
+- **Config v2** — save → mutate → load round-trips a value through `WalverHub/config_v2.json`; export writes schema 2 JSON to the clipboard and import restores it; profiles round-trip separately (`test17`).
+- **Keybinds** — exact-name matching means one press toggles once (press L twice with Pause bound to L: on, then off) and "P" can never fire for "LeftShift".
+- **Palette** — installed between `MakeWindow` and the first `MakeTab`, so its index is the real window (215 entries; `Find("hover")` returns 7).
+- **Waypoints** — save at (500,60,500), teleport from the origin lands at **(500,65,500)** via `exact` landing; the dropdown refreshes after save/delete.
+- **Dodge** — 30-stud dodge now moves ~15–30 studs instead of being pulled to the nearest island (the old `NearbyLand` fallback could jump 300+ studs).
+- **Whitelist** — name and user-ID matching both verified against a mock player.
+- **Local budget** — the whole pass still compiles to **199 top-level locals** (Roblox hard limit: 200); new UI state lives on `Tools.*` instead of new `local`s.
 
 ## What v2.4.2 fixes and how it was checked
 - **Teleport drowned you / left you under the island.** The old code placed you `marker + 5 studs`. Location markers sit inside the island mesh or out on the water, and under Safe Mode the "instant" button fell back to a 350 studs/s straight flight across open sea — both fatal. `Tools.Safe` now: raycasts down from 400 studs to find the walkable **top** surface (ignoring water, cliff faces, mobs and players), falls back to the nearest island part's top when there is no floor under the marker, sky-hops (default 240 studs up) then descends vertically for trips over 250 studs, re-checks your height after landing, and runs a **water guard** once a second that returns you to the last solid ground if you swim or drop under the map.

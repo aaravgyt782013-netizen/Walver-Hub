@@ -13,7 +13,7 @@ This is the exact flow the script runs for every option. All loops watch a **ses
 5. Loads quest data + NPC list for the current sea.
 6. Builds the Settings table, starts **18 background loops** (they all sleep until you tick something).
 7. Loads the UI library, opens the window, restores your **saved config from last time**.
-8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.4.2!".
+8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.5.0!".
 
 ---
 
@@ -172,7 +172,33 @@ One shared loop refreshes every **2 seconds** while any ESP is on. Each target g
 - 📜 **Teleport To Quest NPC** → computes your level's quest and flies you to its giver (also uses safe landing).
 - 🏴‍☠️ Join Pirates / 🔫 Join Marines → fires the `SetTeam` remote.
 
-### 🛡️ Safe Travel (v2.4.2) — why you no longer drown
+### 🆕 v2.5.0 additions (same tabs, new sections)
+
+Five tabs grew new sections; nothing was removed and no default changed for the old controls.
+
+### ⚔️ Main → 🧲 Bring Mobs (Void style)
+Enable/pull radius, in-front offset, max mobs per pass, throttle, Y offset, and a boss skip. Mobs land in front of you (random spread) instead of on top of you.
+
+### 💥 Combat → 🛰️ Hover Engine · 💥 Kill Aura v2 · 🎯 Aim & Dodge
+- **Hover Engine** — Auto Hover, Hover Height, Hover Style (velocity lock / CFrame lock / platform part), Anti-Fall Strength, Ceiling Handling, Smooth XZ.
+- **Kill Aura v2** — teleport-to-target, per-enemy cooldown, hits-per-second cap, aura tick, "hits players", team filter, and **⚡ Hit Through Combat Remotes** (OFF by default; turn it on only if you know your executor's remote list matches this game version).
+- **Aim & Dodge** — aim lead, miss chance, dodge on damage, dodge distance/cooldown.
+
+### 🗺️ Teleport → 📍 Waypoints
+Type a name → **💾 Save Waypoint Here** → later **📍 Teleport To Waypoint**. The dropdown lists every saved waypoint and refreshes after save/delete. Trips go through the safe-landing path, so a waypoint never drops you into the sea.
+
+### 🛡️ Safety → 🤝 Whitelist & Friends
+Names, user IDs and friends are skipped by the aura, the player hunter and bring-mobs.
+
+### ⚙️ Settings → 🗂️ Config v2 · ⌨️ Keybinds · 🔎 Command Palette
+- **Config v2** — auto-save (5 s), auto-load on join, profile name + Save/Load/Delete, **Export/Import through the clipboard** as schema 2 JSON. A v1 file is migrated on first read.
+- **Keybinds** — one text box per action (Pause, Kill Aura, Fly, ESP, Hover, Palette). Empty box = default.
+- **Command Palette** — type part of a control name, press **▶️ Run**. **🔍 List Palette Matches** prints the matches to the console.
+
+### ⭐ Info → 📜 Log & Toasts
+The last N events (retention slider), a verbosity dropdown, **📋 Copy Log**, and a master **Toasts** toggle.
+
+## 🛡️ Safe Travel (v2.4.2) — why you no longer drown
 
 The old teleport put you **5 studs above the location marker**. In Blox Fruits that marker is usually inside the island mesh or out on the water beside it, so you arrived inside geometry, fell into the sea and died — and the "smooth" trip flew you across open water at sea level the whole way.
 

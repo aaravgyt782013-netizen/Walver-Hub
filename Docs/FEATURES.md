@@ -1,37 +1,33 @@
-# Walver Hub — every GUI feature (v2.4.2)
+# Walver Hub — every GUI feature (v2.5.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **13 tabs**, **161 interactive controls** in the Third Sea (**160** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 48 section headers and 23 live info blocks.
-- Counts below are what the running hub actually builds: 71 toggles · 40 buttons · 31 sliders ·
-  11 dropdowns · 8 text boxes (the generated file was verified against the live control list).
+- **13 tabs**, **215 interactive controls** in the Third Sea (**214** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 58 section headers and 26 live info blocks (**27** in First/Second — the 🍰 Cake Prince Progress block is the placeholder shown outside the Third Sea).
+- What the running hub builds: 84 toggles · 52 buttons · 45 sliders · 15 dropdowns · 19 text boxes.
+- Six of those text boxes are the keybind rebinders, generated from the action table instead of
+  being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
-  that flips all 69 boolean and 28 numeric settings with zero loop errors.
+  that flips every boolean and numeric setting with zero loop errors (`/tmp/mock/test*.py`).
 - Mock-tested only — the hub has never been run in a live Blox Fruits client.
 
 | Tab | Toggles | Buttons | Sliders | Dropdowns | Text boxes | Sections |
 |---|---|---|---|---|---|---|
-| ⭐ Info | 0 | 5 | 0 | 0 | 0 | 8 |
-| ⚔️ Main | 5 | 3 | 3 | 2 | 0 | 3 |
+| ⭐ Info | 1 | 6 | 1 | 1 | 0 | 9 |
+| ⚔️ Main | 6 | 3 | 7 | 2 | 0 | 4 |
 | 🎄 Christmas | 13 | 4 | 1 | 0 | 2 | 3 |
-| 💥 Combat | 4 | 0 | 2 | 1 | 0 | 3 |
+| 💥 Combat | 11 | 0 | 11 | 3 | 0 | 6 |
 | 💀 Boss | 9 | 5 | 5 | 1 | 3 | 5 |
 | 🏃 Player | 7 | 1 | 3 | 0 | 0 | 2 |
 | 👁️ ESP | 10 | 1 | 1 | 0 | 0 | 3 |
 | 🍒 Fruit | 2 | 1 | 1 | 0 | 0 | 1 |
-| 🗺️ Teleport | 2 | 11 | 2 | 2 | 0 | 5 |
+| 🗺️ Teleport | 2 | 14 | 2 | 3 | 1 | 6 |
 | 🛒 Shop | 0 | 2 | 0 | 1 | 0 | 2 |
 | 🔧 Misc | 3 | 3 | 1 | 0 | 0 | 2 |
-| 🛡️ Safety | 13 | 2 | 6 | 1 | 3 | 7 |
-| ⚙️ Settings | 3 | 2 | 6 | 3 | 0 | 4 |
-| **Total** | **71** | **40** | **31** | **11** | **8** | **48** |
-
-Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨️ text box · *italic = live info block*
-
-> **Total clarifies one thing:** 71 toggles counts the Third-Sea-only Cake Prince toggle, so a
-> First/Second Sea session shows 160 controls and a Third Sea session shows 161.
+| 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
+| ⚙️ Settings | 6 | 10 | 6 | 3 | 8 | 7 |
+| **Total** | **84** | **52** | **45** | **15** | **19** | **58** |
 
 ---
 
@@ -39,21 +35,26 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 > *live info block*
 
+
 ### 📌 Status — what the hub is doing right now
 
 > *live info block*
+
 
 ### 👤 Player Profile
 
 > *live info block*
 
+
 ### 🌍 Server Info
 
 > *live info block*
 
+
 ### 📊 Session Stats
 
 > *live info block*
+
 
 ### 🛡️ Protection
 
@@ -69,14 +70,26 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 ### 💬 Community
 
+
 ### 🔗 Quick Links
 
 - 🔘 **📋 Copy Loadstring** — Copies the always-up-to-date loadstring
 - 🔘 **🆔 Copy Job ID** — Share your server's Job ID
 - 🔘 **💬 Copy Discord Invite**
+
+### 📜 Log & Toasts
+
+> *live info block*
+
+- 🔘 **📋 Copy Log** — Copies the ring buffer (last N lines) to your clipboard
+- 🎚️ **📜 Log Retention** — How many log lines to keep in memory *(50–1000, step 50; default 200)*
+- 📋 **🔊 Log Verbosity** *(default "INFO")*
+- ☑️ **💬 Toast Notifications** — Show the popup notifications (everything is always written to the log) *(on by default)*
+
 ---
 
 ## ⚔️ Main
+
 
 ### ⚔️ Auto Farm
 
@@ -99,20 +112,31 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - 🎚️ **📊 Points Per Click** *(10–1000, step 10; default 50)*
 - ☑️ **🧠 Auto Add Points** — Repeatedly spends points on the selected stat *(off by default)*
 - 🔘 **⚡ Add Points Now**
+
+### 🧲 Bring Mobs (Void style)
+
+- 🎚️ **🧲 Bring Offset** — How far IN FRONT of you the mobs are placed *(5–30, step 1; default 8)*
+- 🎚️ **👥 Max Mobs Per Pass** — Never move more than this many mobs per gather tick *(1–50, step 1; default 10)*
+- 🎚️ **⏱️ Bring Throttle** — Seconds between gather passes *(0.05–0.5, step 0.05; default 0.1)*
+- 🎚️ **⬆️ Bring Y Offset** — Vertical offset where mobs are placed in front of you *(0–20, step 1; default 2)*
+- ☑️ **👹 Ignore Bosses When Bringing** — Bosses/anchored mobs are never teleported (Void Hub guard) *(on by default)*
+
 ---
 
 ## 🎄 Christmas
 
+
 ### 🎄 Christmas Event (Update 31)
 
-> *live: While the event is live the North Pole exists in EVERY sea (First: beside Frozen Village | Second: near Cursed Ship | Third: the Candy Cane island in Sea of Treats). *
+> *live info block*
 
 - ☑️ **🎄 Auto Christmas Event** — Runs the whole route below: Krampus > elves > gift boxes > chimneys > presents > shops *(off by default)*
 - 🔘 **🧭 Teleport To North Pole** — Flies to the island the hub found
 - 🔘 **📌 Mark North Pole Here** — Use this once if the hub cannot find the island: stand on it, then press
 - 🔘 **🧹 Clear North Pole Mark**
 - 🔘 **🎁 Collect Everything (one pass)** — Runs a single Christmas pass with the toggles below
-> *live: Turn on Auto Christmas Event to start.*
+> *live info block*
+
 
 ### 🎁 Gifts, Elves & Candy
 
@@ -124,21 +148,23 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - ☑️ **👹 Fight Krampus** — Krampus needs 10 Stockings + 30 Ornaments - the hub fights it whenever it is up *(on by default)*
 - ☑️ **🧺 Pick Up Drops** — Walks over Ornaments, Stockings and Candy drops *(on by default)*
 - ☑️ **🏠 Santa Chimney Deliveries** — Tries the chimney route on the island houses (10-70 Candy each). Off by default because the route is timing sensitive *(off by default)*
-- ⌨️ **📦 Gift Box Name Parts** — Comma separated names of the breakable boxes *(default "Gift Box, GiftBox, Present Box, Crate")*
+- ⌨️ **📦 Gift Box Name Parts** — Comma separated names of the breakable boxes *(default ""Gift Box")*
 - 🎚️ **🛫 Christmas Hover Height** — How high above elves / boxes / presents the hub hovers *(5–60, step 1; default 16)*
 
 ### 🛒 Shops & Gacha (spends your candy)
 
-> *live: These options SPEND Candy: Magic Elf 2x EXP (50), Greedy Elf fragments (50/100), Santa Claws Elf Hat (250) / Santa Hat (500) / Sleigh (1,000), Winter Gacha (250 per roll, 1 hour cooldown). They are OF…*
+> *live info block*
 
 - ☑️ **🛒 Auto Buy From Candy Shops** — Walks to Magic Elf / Greedy Elf / Santa Claws and buys the items ticked below *(off by default)*
 - ☑️ **⚡ Buy 2x EXP (50 Candy)** *(on by default)*
 - ☑️ **💎 Buy Fragments (50/100 Candy)** *(off by default)*
 - ☑️ **🎩 Buy Elf / Santa Hat & Sleigh** — 250 / 500 / 1,000 Candy *(off by default)*
 - ☑️ **🎰 Roll Winter Gacha** — Spends 250 Candy per roll. The machine allows one roll per hour *(off by default)*
+
 ---
 
 ## 💥 Combat
+
 
 ### 💥 Kill Aura
 
@@ -153,11 +179,40 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 ### 🌀 Skills & Haki
 
 - ☑️ **🌀 Use Skills** — Presses the selected skill keys while farming *(off by default)*
-- 📋 **🎮 Skill Keys** — Which keys count as skills
+- 📋 **🎮 Skill Keys** — Which keys count as skills *(default "{ "Z"")*
 - ☑️ **🥋 Auto Buso Haki** — Turns Buso Haki on automatically (needs it unlocked) *(off by default)*
+
+### 🛰️ Hover Engine (RedzHub hover-and-kill)
+
+- ☑️ **🛰️ Auto Hover** — Keeps you floating at the hover height while Kill Aura / farm runs - attacks land straight down *(off by default)*
+- 📋 **🛰️ Hover Style** *(default "velocity lock")*
+- 🎚️ **🛰️ Hover Height** — Global hover height above the ground *(0–100, step 1; default 30)*
+- 🎚️ **🧲 Anti-Fall Strength** — How hard the hover corrects when you get knocked down *(0–100, step 5; default 80)*
+- 📋 **🚧 Ceiling Handling** *(default "clamp")*
+
+### 💥 Kill Aura v2 (sphere + silent hit)
+
+- ☑️ **🎯 Teleport To Target** — RedzHub look: float directly above each target before hitting it *(off by default)*
+- 🎚️ **⏱️ Per-Enemy Hit Cooldown** — Seconds before the same enemy can be hit again *(0.2–2, step 0.05; default 0.35)*
+- 🎚️ **🚀 Hits Per Second Cap** — Global cap so the aura never becomes a packet cannon *(5–50, step 1; default 20)*
+- 🎚️ **🔁 Aura Tick** — Seconds between aura scans *(0.05–0.5, step 0.05; default 0.15)*
+- ☑️ **👤 Aura Hits Players** — Include other players in the aura sphere (whitelist/friends still respected) *(on by default)*
+- ☑️ **⚡ Hit Through Combat Remotes** — Opt in to silent remote hits. Only enable if your executor's remote list matches this game version - otherwise leaves damage to the equipped weapon *(off by default)*
+- ☑️ **🤐 Silent Hit Remote** — Scan ReplicatedStorage for a damage remote at startup and fire it directly (falls back to weapon activate) *(on by default)*
+
+### 🎯 Aim & Dodge
+
+- ☑️ **🎯 Auto Aim** — Aims the camera at the target with velocity lead *(off by default)*
+- 🎚️ **🎯 Aim Lead** — How far ahead of the target's velocity to aim *(0–2, step 0.1; default 1)*
+- 🎚️ **🎲 Aim Miss Chance %** — Deliberately miss this often so aim does not look robotic *(0–30, step 1; default 0)*
+- ☑️ **💨 Auto Dodge** — When you take damage, dash sideways to break the combo *(off by default)*
+- 🎚️ **💨 Dodge Distance** *(5–60, step 5; default 25)*
+- 🎚️ **⏱️ Dodge Cooldown** *(0.5–5, step 0.5; default 1.5)*
+
 ---
 
 ## 💀 Boss
+
 
 ### 💀 Boss Farm
 
@@ -167,8 +222,9 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 ### 🍰 Cake Prince Progress
 
-- ☑️ **🍰 Farm Cake Mobs (Prince Progress)** — Kills Head Baker / Baking Staff / Cake Guard / Cookie Crafter to fill the Cake Prince spawn bar *(off by default; Third Sea only)*
-> *live: Cake mobs only exist in the Third Sea — this section activates automatically when you travel there.*
+- ☑️ **🍰 Farm Cake Mobs (Prince Progress)** — Kills Head Baker / Baking Staff / Cake Guard / Cookie Crafter to fill the Cake Prince spawn bar *(off by default)*
+> *live info block*
+
 
 ### 👾 Elite / Sea Beast
 
@@ -178,7 +234,7 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - 🎚️ **🐙 Sea Beast Hover Height** — Studs above the sea beast while you attack *(10–150, step 5; default 40)*
 - 🎚️ **⏱️ Sea Beast Max Fight (s)** — Skip a sea beast that takes longer than this *(60–600, step 30; default 240)*
 - ☑️ **⛵ Auto Sea Event** — Farms sea event enemies (names below). Names are a best guess - check them in game *(off by default)*
-- ⌨️ **⛵ Sea Event Names** — Comma-separated name parts to farm during sea events *(default "Shark, Piranha, Terror Shark, Fish Crew, Ghost Ship")*
+- ⌨️ **⛵ Sea Event Names** — Comma-separated name parts to farm during sea events *(default ""Shark")*
 
 ### 🧟 Kill Specific Mob
 
@@ -187,7 +243,7 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 ### 🐋 Leviathan Hunt (Third Sea)
 
-> *live: Leviathan needs: Third Sea, a group of 5+ players, Sea Danger Level 6, then either a Spy bribe (6,000 Fragments over two payments) or a Frozen Dimension sea event. *
+> *live info block*
 
 - ☑️ **🐋 Auto Leviathan Hunt** — Runs the whole chain: heart > segments > head > watcher > dimension > spy *(off by default)*
 - ☑️ **🕵️ Bribe The Spy (Fragments)** — Pays the Spy when you have at least the fragment cap below. Never spends below it *(off by default)*
@@ -199,11 +255,13 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - 🔘 **🧭 Go To Frozen Dimension** — Flies to the dimension if it is up
 - 🔘 **📍 Go To Tiki Outpost** — Flies to Tiki Outpost (heart delivery spot)
 - 🔘 **⚔️ Attack Leviathan Now** — One manual pass: tails/segments first, then the head
-> *live: Turn on Auto Leviathan Hunt to start.*
+> *live info block*
+
 
 ---
 
 ## 🏃 Player
+
 
 ### 🏃 Movement
 
@@ -221,9 +279,11 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - ☑️ **🛡️ No Stun** — Disables ragdoll / knockdown states *(off by default)*
 - ☑️ **💤 Anti AFK** — Stops the 20 minute idle kick *(on by default)*
 - 🔘 **💀 Reset Character** — Respawn (stuck? use this)
+
 ---
 
 ## 👁️ ESP
+
 
 ### 🔆 Visuals
 
@@ -245,9 +305,11 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - ☑️ **📐 Distance In Labels** — Shows the distance to every ESP label (e.g. Bandit [42] · 118m) *(on by default)*
 - ☑️ **⭐ Rare Fruit Alert** — Notifies you when a rare fruit (Dragon, Kitsune, Leopard, Dough, Spirit...) spawns in the server *(off by default)*
 - 🔘 **🧹 Clear All ESP**
+
 ---
 
 ## 🍒 Fruit
+
 
 ### 🍒 Collect
 
@@ -255,15 +317,17 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - ☑️ **🎁 Auto Collect Chest** — Flies to chests and opens them *(off by default)*
 - 🎚️ **📏 Auto Collect Range** — Only fruit/chests within this distance are picked up (keeps the grind on track) *(100–5000, step 100; default 800)*
 - 🔘 **🍒 Collect Nearest Fruit Now**
-> *live: Enable 🟢 Fruit ESP + 🍒 Auto Collect Fruit and the hub handles the rest. While a farm mode is running the farmer picks fruit/chests up itself (a fruit becomes the top-priority target), so you never get…*
+> *live info block*
+
 
 ---
 
 ## 🗺️ Teleport
 
+
 ### 🗺️ Locations
 
-- 📋 **🗺️ Location** — Islands / key locations in the current sea
+- 📋 **🗺️ Location** — Islands / key locations in the current sea *(default "locationNames[1]")*
 - 🔘 **⚡ Teleport** — Safe instant teleport: hops to the sky above the island, then drops onto its top surface (never inside it or in the sea)
 - 🔘 **🕊️ Tween To Location** — Same safe landing, but you watch the flight
 - 🔘 **📜 Teleport To Quest NPC** — Moves you to the NPC for your current level quest
@@ -271,7 +335,7 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 ### 🛡️ Safe Travel
 
-> *live: Every teleport lands on the TOP surface below the marker (raycast), not at the marker itself - that is why you used to arrive inside the island or under it. Long trips jump to the sky above the destin…*
+> *live info block*
 
 - ☑️ **🛡️ Safe Landing** — Raycast onto real ground under every teleport / NPC move / fruit pickup. Turn off for the old raw CFrame behaviour *(on by default)*
 - ☑️ **🌊 Water Guard** — If you ever end up swimming or under the map, the hub lifts you back to the last solid ground you stood on *(on by default)*
@@ -280,7 +344,7 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 ### 🧍 NPCs
 
-- 📋 **🧍 NPC** — Every quest giver / NPC in this sea
+- 📋 **🧍 NPC** — Every quest giver / NPC in this sea *(default "npcNames[1]")*
 - 🔘 **⚡ Teleport To NPC**
 - 🔘 **🔄 Refresh NPCs**
 
@@ -291,27 +355,40 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 ### 🌊 Travel Between Seas
 
-> *live: — the hub shows only what works here.*
+> *live info block*
 
 - 🔘 **🌊 1️⃣ Travel To First Sea** — Needs to be unlocked in-game (story progress)
 - 🔘 **🏝️ 2️⃣ Travel To Second Sea** — Needs Level 700 + story progress
 - 🔘 **🌴 3️⃣ Travel To Third Sea** — Needs Level 1500 + story progress
+
+### 📍 Waypoints
+
+- ⌨️ **📍 Waypoint Name** — Type a name, stand where you want it, then Save *(default "home")*
+- 📋 **📍 Saved Waypoints** *(default "Tools.Waypoints.Names()[1]")*
+- 🔘 **💾 Save Waypoint Here** — Stores your current position under the name above
+- 🔘 **📍 Teleport To Waypoint**
+- 🔘 **🗑️ Delete Waypoint**
+
 ---
 
 ## 🛒 Shop
 
+
 ### 🛒 Buy
 
-- 📋 **🛒 Item** — Swords, guns, fighting styles, Haki
+- 📋 **🛒 Item** — Swords, guns, fighting styles, Haki *(default "selectedShopItem")*
 - 🔘 **💰 Buy Selected** — Stand near the correct NPC, then click
-> *live: Purchases only work while standing near the matching NPC (sword dealer, fighting style teacher, item shop). The game rejects them otherwise.*
+> *live info block*
+
 
 ### 🎁 Codes
 
 - 🔘 **🎁 Redeem All Codes** — Redeems every known code at once
+
 ---
 
 ## 🔧 Misc
+
 
 ### 🚀 Performance (no lag)
 
@@ -325,13 +402,15 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - 🔘 **🆔 Copy Job ID**
 - ☑️ **👥 Auto Hop Empty Servers** — If the server stays at or below the player count below for 45 s, hops to a busier one *(off by default)*
 - 🎚️ **👥 Min Players To Stay** — Hop when the server has this many players or fewer *(1–10, step 1; default 1)*
+
 ---
 
 ## 🛡️ Safety
 
+
 ### 🛡️ Item Insurance
 
-> *live: List items you never want to lose. If one goes missing from your backpack for about 9 seconds, the hub grinds to get it back using the method below. Items are matched by name part, so Kitsune matches …*
+> *live info block*
 
 - ☑️ **🛡️ Item Insurance** — Watch the insured items and recover any that go missing *(off by default)*
 - 📋 **🔁 Recovery Method** — How to get a missing item back. Pick the one that fits where the item comes from *(default "Farm Nearest Mobs")*
@@ -340,9 +419,10 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - 🔘 **🧹 Clear Insurance List** — Removes every insured item
 > *live info block*
 
+
 ### 🚨 Staff Watch
 
-> *live: There is no public 'admin' API in Roblox, so you list the staff's names / user IDs here (comma separated). When one joins, the hub notifies you and acts.*
+> *live info block*
 
 - ☑️ **🚪 Auto Leave On Staff Join** — Disconnects instantly when a listed name/user joins *(off by default)*
 - ☑️ **🔁 Auto Rejoin On Staff Join** — Hops to a fresh server instead of leaving (keeps farming) *(off by default)*
@@ -375,17 +455,27 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 
 ### 🧠 Smart Guard (v2.4)
 
-> *live: Three small watchdogs that fix the most common \*
+> *live info block*
 
 - ☑️ **🧠 Anti-Stuck Re-Planning** — Cancels a frozen move and picks a fresh target instead of hovering forever *(on by default)*
 - ☑️ **💀 Resume After Death** — Pauses cleanly while dead, clears ignored targets and resumes when you respawn *(on by default)*
 - ☑️ **📶 Lag Guard** — Slows attacks / remote calls when ping stays above the limit (fewer dropped inputs) *(on by default)*
 - 🎚️ **📶 Ping Limit (ms)** — Above this ping the hub slows down until the connection recovers *(200–1500, step 50; default 600)*
-> *live: No script is 100% undetectable. Play smart: use humanized attacks, moderate speeds, an alt account, and these safety toggles.*
+> *live info block*
+
+
+### 🤝 Whitelist & Friends
+
+> *live info block*
+
+- ⌨️ **🤝 Whitelisted Names** — Comma separated player names *(default "")*
+- ⌨️ **🆔 Whitelisted User IDs** — Comma separated numeric IDs (works even after a rename) *(default "")*
+- ☑️ **🤝 Whitelist Roblox Friends** — Anyone on your friends list is protected automatically *(on by default)*
 
 ---
 
 ## ⚙️ Settings
+
 
 ### ⚙️ Farm Settings
 
@@ -412,14 +502,34 @@ Legend: ☑️ toggle · 🔘 button · 🎚️ slider · 📋 dropdown · ⌨�
 - 📋 **🎨 Theme** — Nebula Violet (default), Abyss Ocean, Ember Gold or the classic Darker *(default "Nebula Violet")*
 - 🎚️ **🔍 UI Scale (%)** *(60–160, step 5; default 100)*
 - 🔘 **🗑️ Destroy UI** — Stops Walver Hub completely (re-execute to bring it back)
-> *live: Walver Hub*
+> *live info block*
+
+
+### 🗂️ Config v2 (profiles + clipboard)
+
+> *live info block*
+
+- ☑️ **💾 Auto-Save Config** — Writes config_v2.json whenever something changes (5s check) *(on by default)*
+- ☑️ **🔁 Auto-Load Config On Join** — Reads config_v2.json (or the v1 file) at startup *(on by default)*
+- ⌨️ **📛 Profile Name** — Name used by Save / Load / Delete below *(default "default")*
+- 🔘 **💾 Save Profile** — Snapshots every setting under the profile name
+- 🔘 **📂 Load Profile**
+- 🔘 **🗑️ Delete Profile**
+- 🔘 **📤 Export Config To Clipboard** — JSON (schema 2) copied to clipboard - paste it anywhere to back it up
+- 🔘 **📥 Import Config From Clipboard** — Accepts schema 2 JSON and migrates old keys; re-execute to apply everything
+
+### ⌨️ Keybinds
+
+> *live info block*
+
+- ⌨️ **⌨️ Keybind boxes (one per action: Pause, KillAura, Fly, ESP, Palette, Hover)** — Type any Roblox key name; leave it empty to use the default
+- 🔘 **🔄 Reset Keybinds**
+
+### 🔎 Command Palette
+
+- ☑️ **🔎 Command Palette Enabled** — Search any control by name and run it from one box *(off by default)*
+- ⌨️ **🔎 Search Control** — Type part of a control name (e.g. 'island esp', 'hover', 'gacha') and press Run *(default "")*
+- 🔘 **▶️ Run Palette Search**
+- 🔘 **🔍 List Palette Matches** — Prints every control that matches the search
 
 ---
-
-## Notes
-
-- **Saved config:** every control is persisted to `WalverHub/LibrarySettings.json` and restored on the next execute.
-- **Master pause:** ⏸ Pause / Resume All Automation (Info → 🛡️ Protection) freezes farm, events, collector and guard without re-executing.
-- **Safe Travel:** every teleport, NPC move, fruit pickup, Christmas step and Leviathan trip uses raycast landing + sky hop + water guard.
-- **Window chrome:** draggable floating logo button (tap = open/close), title bar shows the sea, minimiser, Discord invite card, saved-config banner.
-
