@@ -81,6 +81,7 @@ loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))
 - **🐙 Sea beast options.** Sea Beast Filter (name parts such as `Leviathan`), Sea Beast Hover Height, and Sea Beast Max Fight time are all configurable in the Boss tab.
 - **⛵ Auto Sea Event.** Farms sea event enemies (ships, sharks, sea crews). The Sea Event Names box is a best guess, so check the names in game.
 - **📋 Parity list.** `Docs/REDZ-PARITY.md` lists what is built, what is partial, and what is still missing compared with Redz Hub.
+- **🗂️ Every control, listed.** `Docs/FEATURES.md` is the full inventory of the window (13 tabs, 161 controls) with each description, range and default.
 
 ## What's new in v2.2.2
 
