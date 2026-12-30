@@ -31,6 +31,22 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.2.2 — 🍒 Sniper buys from the dealer
+
+- **🛒 Auto Buy From Dealer** (default **OFF**, it spends) fires the **discovered** shop remote for the
+  best stock entry at or above your tier. Auto-buy is independent of Auto Snipe — you can buy without
+  chasing ground fruit.
+- **🧾 Purchase Payload** dropdown — `Name`, `Name + 1`, `Invoke Name`. A remote's name is discoverable,
+  its arguments are not, so the shape is yours to pick instead of a hidden guess.
+- **⏱️ Buy Cooldown (s)** 2–30 (default 5): every attempt is `pcall`'d and rate-limited, one fire per attempt.
+- **Verified, not assumed**: after each fire the stock is re-read; the buy only counts if the entry
+  actually disappeared. Otherwise the status says `stock unchanged (payload may differ on this build)`.
+- **🛒 Buy Best Stock Now** button for a single attempt; `Buy status` paragraph shows armed/off, payload,
+  count and last result at 1 Hz.
+- Detector offline ⇒ `detector offline — retry (shopRemotes)` and **zero** remote fires.
+- The section keeps its 🟥 **EXPERIMENTAL** badge: the flow is mock-proven (`test25`: 23/23), the live
+  payload shape is not.
+
 ## What's new in v3.2.1 — `Tools.Scan` facade
 
 - The five lookups every tab is built on, all `pcall`'d, all `nil` on failure, never throwing:

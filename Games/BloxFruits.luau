@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.2.1"
+local VERSION = "v3.2.2"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -240,6 +240,9 @@ local Settings = {
 	SnipeTier = "Any",
 	SnipeCooldown = 3,
 	SnipeDealer = false,
+	SnipeBuy = false,
+	SnipeBuyPayload = "Name",
+	SnipeBuyCooldown = 5,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -5085,7 +5088,7 @@ Tools.Sniper.Sniped = 0
 Tools.Sniper.Skipped = 0
 Tools.Sniper.Last = "idle"
 Tools.Sniper.LastAt = 0
-Tools.Sniper.LastSnatch = 0
+Tools.Sniper.LastSnatch = -999
 Tools.Sniper.Armed = false
 Tools.Sniper.Stock = {}
 Tools.Sniper.StockAt = 0
@@ -5367,16 +5370,134 @@ function Tools.Sniper.Dealer()
 	return false
 end
 
+--// Purchase leg. The remote's NAME is discovered through Tools.Scan; its arguments are not, so
+-- the payload is explicit (dropdown), pcall'd, rate-limited, and the result is VERIFIED against a
+-- fresh stock read instead of assumed.
+Tools.Sniper.BuyAt = -999
+Tools.Sniper.Buys = 0
+Tools.Sniper.LastBuy = "—"
+
+function Tools.Sniper.Payload(remote, name)
+	local mode = tostring(Settings.SnipeBuyPayload or "Name")
+	if string.find(mode, "Invoke", 1, true) then
+		return remote:InvokeServer(name)
+	elseif string.find(mode, "1", 1, true) then
+		return remote:FireServer(name, 1)
+	end
+	return remote:FireServer(name)
+end
+
+function Tools.Sniper.BuyText()
+	return string.format("Buy: %s · payload %s · bought %d · last: %s", Settings.SnipeBuy and "armed" or "off", tostring(Settings.SnipeBuyPayload or "Name"), Tools.Sniper.Buys, tostring(Tools.Sniper.LastBuy))
+end
+
+-- Best stock entry at or above the tier floor (nil when nothing qualifies).
+function Tools.Sniper.BuyTarget()
+	local floor = Tools.Sniper.Floor()
+	for _, item in ipairs(Tools.Sniper.Stock) do
+		if item.Rank >= floor then
+			return item
+		end
+	end
+	return nil
+end
+
+-- Pattern first ("buy", "shop"), then any detected shop remote — the kind already encodes the
+-- meaning, so a remote named "PurchaseFruitStock" still works. nil when nothing was discovered.
+function Tools.Sniper.ShopRemote()
+	local remote = nil
+	pcall(function()
+		remote = Tools.Scan.GetRemote("buy") or Tools.Scan.GetRemote("shop")
+		if not remote then
+			local list = Tools.Scan.Get("shopRemotes")
+			if list[1] then
+				remote = list[1].instance
+			end
+		end
+	end)
+	return remote
+end
+
+function Tools.Sniper.Buy(name)
+	if not name or tostring(name) == "" then
+		Tools.Sniper.LastBuy = "no stock entry selected"
+		return false
+	end
+	if not Tools.Sniper.DetectorUp("shopRemotes") then
+		Tools.Sniper.LastBuy = "detector offline — retry (shopRemotes)"
+		return false
+	end
+	local gap = Tools.Num(Settings.SnipeBuyCooldown, 5)
+	if tick() - (Tools.Sniper.BuyAt or 0) < gap then
+		Tools.Sniper.LastBuy = string.format("cooling down (%.1fs left)", gap - (tick() - Tools.Sniper.BuyAt))
+		return false
+	end
+	local remote = Tools.Sniper.ShopRemote()
+	if not remote then
+		Tools.Sniper.LastBuy = "detector offline — retry (no shop remote discovered)"
+		return false
+	end
+	Tools.Sniper.BuyAt = tick()
+	-- snapshot before: the entry must be gone from a fresh read for the buy to count
+	if Tools.Scan.Invalidate then
+		Tools.Scan.Invalidate()
+	end
+	Tools.Sniper.StockScan()
+	local ok, err = pcall(Tools.Sniper.Payload, remote, name)
+	if not ok then
+		Tools.Sniper.LastBuy = "remote error: " .. tostring(err)
+		return false
+	end
+	task.wait(0.6)
+	if Tools.Scan.Invalidate then
+		Tools.Scan.Invalidate()
+	end
+	local after = Tools.Sniper.StockScan()
+	local stillThere = false
+	for _, item in ipairs(after) do
+		if string.lower(tostring(item.Name)) == string.lower(tostring(name)) then
+			stillThere = true
+		end
+	end
+	if not stillThere then
+		Tools.Sniper.Buys = Tools.Sniper.Buys + 1
+		Tools.Sniper.LastBuy = string.format("bought %s via %s", tostring(name), tostring(remote.Name))
+		SetStatus("🛒 Sniper: bought " .. tostring(name))
+		return true
+	end
+	Tools.Sniper.LastBuy = string.format("%s via %s → stock unchanged (payload may differ on this build)", tostring(name), tostring(remote.Name))
+	return false
+end
+
 function Tools.Sniper.Step()
-	if Settings.Paused or not Settings.AutoSnipe then
+	if Settings.Paused then
+		Tools.Sniper.Armed = false
+		return
+	end
+	if not (Tools.Scan and Tools.Scan.Online) then
+		Tools.Sniper.Last = "detector offline — retry"
+		Tools.Sniper.LastBuy = "detector offline — retry"
+		return
+	end
+	-- Buy leg: independent of sniping on purpose — buying stock should not need Auto Snipe.
+	if Settings.SnipeBuy then
+		if Tools.Sniper.DetectorUp("shopRemotes") then
+			if tick() - (Tools.Sniper.StockAt or 0) > 5 then
+				pcall(Tools.Sniper.StockScan)
+			end
+			local target = Tools.Sniper.BuyTarget()
+			if target then
+				pcall(Tools.Sniper.Buy, target.Name)
+			end
+		else
+			Tools.Sniper.LastBuy = "detector offline — retry (shopRemotes)"
+		end
+	end
+	if not Settings.AutoSnipe then
 		Tools.Sniper.Armed = false
 		return
 	end
 	Tools.Sniper.Armed = true
-	if not (Tools.Scan and Tools.Scan.Online) then
-		Tools.Sniper.Last = "detector offline — retry"
-		return
-	end
 	if not Tools.Sniper.DetectorUp("fruitModels") then
 		Tools.Sniper.Last = "detector offline — retry (fruitModels)"
 		-- ask for a fresh walk, but never more than once every 10 s
@@ -8594,7 +8715,57 @@ Tools.Sniper.Tab:AddToggle({
 	end,
 })
 Bind("SnipeDealer", "Walver_SnipeDealer")
-Tools.Sniper.Tab:AddParagraph("🟥 EXPERIMENTAL — buying", "🟥 The **purchase click** is not automated. A shop remote's arguments cannot be discovered from the client (only its name can), so the hub opens the dealer and stops there — it will never fire a guessed buy payload. That leg is red-badged until a live server confirms an argument shape.")
+Tools.Sniper.Tab:AddToggle({
+	Name = "🛒 Auto Buy From Dealer",
+	Description = "Fires the discovered shop remote for the best stock entry at or above your tier",
+	Default = Settings.SnipeBuy,
+	Flag = "Walver_SnipeBuy",
+	Callback = function(v)
+		Settings.SnipeBuy = v
+	end,
+})
+Bind("SnipeBuy", "Walver_SnipeBuy")
+Tools.Sniper.Tab:AddDropdown({
+	Name = "🧾 Purchase Payload",
+	Description = "A remote's name is discoverable, its arguments are not — pick the shape this build expects",
+	Options = { "Name", "Name + 1", "Invoke Name" },
+	Default = Settings.SnipeBuyPayload,
+	Flag = "Walver_SnipeBuyPayload",
+	Callback = function(v)
+		Settings.SnipeBuyPayload = v
+	end,
+})
+Bind("SnipeBuyPayload", "Walver_SnipeBuyPayload")
+Tools.Sniper.Tab:AddSlider({
+	Name = "⏱️ Buy Cooldown (s)",
+	Description = "Minimum gap between two purchase attempts",
+	Min = 2,
+	Max = 30,
+	Increment = 1,
+	Default = Settings.SnipeBuyCooldown,
+	Flag = "Walver_SnipeBuyCooldown",
+	Callback = function(v)
+		Settings.SnipeBuyCooldown = v
+	end,
+})
+Bind("SnipeBuyCooldown", "Walver_SnipeBuyCooldown")
+Tools.Sniper.Tab:AddButton({
+	Name = "🛒 Buy Best Stock Now",
+	Description = "One purchase attempt, then re-reads the stock to verify it worked",
+	Callback = function()
+		task.spawn(function()
+			local target = Tools.Sniper.BuyTarget()
+			if not target then
+				Notify("Walver Hub", "No stock entry at or above " .. tostring(Settings.SnipeTier or "Any") .. ".", 4)
+				return
+			end
+			local ok = Tools.Sniper.Buy(target.Name)
+			Notify("Walver Hub", (ok and "Bought " or "Not bought: ") .. tostring(Tools.Sniper.LastBuy), 5)
+		end)
+	end,
+})
+Tools.UI.BuyPara = Tools.Sniper.Tab:AddParagraph("Buy status", "Buy: off")
+Tools.Sniper.Tab:AddParagraph("🟥 EXPERIMENTAL — purchase payload", "🟥 The shop remote is **discovered**, but its **arguments** are a guess: the client cannot read a remote's expected payload. So the payload is an explicit dropdown, every attempt is pcall'd and rate-limited, and the result is verified against a fresh stock read — a wrong shape reports *stock unchanged*, it never silently reports success.")
 
 Tools.Sniper.Tab:AddSection("⚠️ Test status")
 Tools.Sniper.Tab:AddParagraph("🟢 read / call / write (mock)", "🟢 mock-tested: the spawn list, tier filter, cooldown, prompt firing and stock parsing are covered by the recorded suite in `Tests/v3.2.0-Sniper.md` (read → call → write, plus the detector-offline path). Live behaviour — whether a real spawn answers the prompt — is unverified: no Roblox client in the build environment.")
@@ -10165,6 +10336,11 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.SniperStatus and Tools.Sniper and Tools.Sniper.StatusText then
 				Tools.UI.SniperStatus.DESCRIPTION_LABEL.Text = Tools.Sniper.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.BuyPara and Tools.Sniper and Tools.Sniper.BuyText then
+				Tools.UI.BuyPara.DESCRIPTION_LABEL.Text = Tools.Sniper.BuyText()
 			end
 		end)
 
