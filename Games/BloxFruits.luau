@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.4.1"
+local VERSION = "v2.4.2"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -258,6 +258,11 @@ local Settings = {
 	-- Empty-server hopping (v2.4.1)
 	AutoHopAlone = false,
 	HopAlonePlayers = 1,
+	-- Safe travel (v2.4.2)
+	SafeLanding = true,
+	WaterGuard = true,
+	SkyHopHeight = 240,
+	SkyHopDistance = 250,
 	-- Boss extras
 	CakeProgress = false,
 	-- Anti-ban / stability (v2.2)
@@ -893,15 +898,237 @@ local function StopTween()
 	SetStatus("⏹ Movement stopped")
 end
 
+--// [11b] Safe travel (v2.4.2) ---------------------------------------------------
+-- Why this exists: the old teleport put you exactly 5 studs above a location
+-- MARKER. In Blox Fruits that marker is often inside the island mesh or out on
+-- the water next to it, so you arrived inside geometry, fell into the sea and
+-- drowned - the smooth "teleport" then flew you across open water at low
+-- altitude, which is fatal. Everything below fixes that:
+--   * Landing() raycasts down from high above the marker and lands you on the
+--     TOP surface you can actually stand on (never inside / below the island).
+--   * Go() hops to the sky above the landing spot first, then descends
+--     vertically, so a long trip never crosses water at sea level.
+--   * Track() watches you every second and pulls you back out if you do end up
+--     swimming or below the world.
+Tools.Safe = Tools.Safe or {}
+Tools.Safe.LastGround = nil
+Tools.Safe.WetSince = nil
+Tools.Safe.LandmarkY = nil
+
+function Tools.Safe.IsWater(inst)
+	if not inst then
+		return false
+	end
+	local ok, isWater = pcall(function()
+		return inst.Material == Enum.Material.Water
+	end)
+	if ok and isWater then
+		return true
+	end
+	local name = string.lower(tostring(inst.Name or ""))
+	return string.find(name, "water", 1, true) ~= nil
+		or string.find(name, "ocean", 1, true) ~= nil
+		or string.find(name, "seafloor", 1, true) ~= nil
+		or string.find(name, "void", 1, true) ~= nil
+end
+
+-- Where is the walkable floor below `pos`? Returns pos-or-nil.
+-- A downward ray from high above is the only reliable way to know the TOP of a
+-- floating island (the marker is frequently under the mesh).
+function Tools.Safe.Ground(pos, height)
+	height = Tools.Num(height, 400)
+	if type(workspace.Raycast) ~= "function" then
+		return nil
+	end
+	local ok, hit = pcall(function()
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local filter = {}
+		local char = GetCharacter()
+		if char then
+			for _, part in ipairs(char:GetDescendants()) do
+				if part:IsA("BasePart") then
+					table.insert(filter, part)
+				end
+			end
+		end
+		params.FilterDescendantsInstances = filter
+		return workspace:Raycast(pos + Vector3.new(0, height, 0), Vector3.new(0, -(height + 900), 0), params)
+	end)
+	if not ok or not hit or not hit.Position then
+		return nil
+	end
+	local hitPart = hit.Instance
+	if hitPart then
+		local node = hitPart
+		for _ = 1, 3 do
+			if not node then
+				break
+			end
+			if node:FindFirstChildOfClass("Humanoid") then
+				return nil -- an NPC / mob / player, not ground
+			end
+			node = node.Parent
+		end
+	end
+	if hitPart and Tools.Safe.IsWater(hitPart) then
+		return nil
+	end
+	local normal = hit.Normal or Vector3.new(0, 1, 0)
+	if normal.Y < 0.5 then
+		return nil -- a cliff/wall face, not a floor
+	end
+	return hit.Position + Vector3.new(0, 4, 0)
+end
+
+-- Find the nearest island/land part around a marker and use its top surface.
+function Tools.Safe.NearbyLand(pos)
+	local best, bestDist = nil, 900
+	local containers = { workspace }
+	local map = workspace:FindFirstChild("Map")
+	if map then
+		table.insert(containers, map)
+	end
+	for _, container in ipairs(containers) do
+		for _, child in ipairs(container:GetChildren()) do
+			local part = nil
+			if child:IsA("BasePart") then
+				part = child
+			elseif child:IsA("Model") then
+				part = child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart", true)
+			end
+			-- Never "land" on a character (including your own) or a mob.
+			local isActor = child:FindFirstChildOfClass("Humanoid") ~= nil
+			if not isActor and child.Name == "Characters" then
+				isActor = true
+			end
+			if part and not isActor and not Tools.Safe.IsWater(part) then
+				local flat = Vector3.new(part.Position.X, 0, part.Position.Z)
+				local dist = (flat - Vector3.new(pos.X, 0, pos.Z)).Magnitude
+				if dist < bestDist then
+					best, bestDist = part, dist
+				end
+			end
+		end
+	end
+	return best
+end
+
+function Tools.Safe.Landing(pos)
+	if not Settings.SafeLanding then
+		return pos + Vector3.new(0, 5, 0)
+	end
+	local ground = Tools.Safe.Ground(pos)
+	if ground then
+		return ground
+	end
+	local land = Tools.Safe.NearbyLand(pos)
+	if land then
+		local ground2 = Tools.Safe.Ground(land.Position)
+		if ground2 then
+			return ground2
+		end
+		return land.Position + Vector3.new(0, 8, 0)
+	end
+	-- Nothing solid anywhere near: arrive high above the marker and let the
+	-- character drop onto whatever is there instead of inside it.
+	return pos + Vector3.new(0, Tools.Num(Settings.SkyHopHeight, 240), 0)
+end
+
+-- After the move: if we somehow ended up under the target, put us back on top.
+function Tools.Safe.Verify(target)
+	if not target or not Settings.SafeLanding then
+		return
+	end
+	RunService.Heartbeat:Wait()
+	local hrp = GetRoot()
+	if hrp and hrp.Position.Y < target.Y - 12 then
+		SetAnchor(CFrame.new(target + Vector3.new(0, 6, 0)))
+	end
+end
+
+-- The one travel entry point for the whole hub: safe landing + sky hop.
+function Tools.Safe.Go(pos, opts)
+	opts = opts or {}
+	if not pos then
+		return false
+	end
+	local target = Tools.Safe.Landing(pos)
+	local hrp = GetRoot()
+	if not hrp then
+		return false
+	end
+	local flatDist = (Vector3.new(target.X, 0, target.Z) - Vector3.new(hrp.Position.X, 0, hrp.Position.Z)).Magnitude
+	local skyHop = Tools.Num(Settings.SkyHopDistance, 250)
+	local sky = Tools.Num(Settings.SkyHopHeight, 240)
+	if Settings.SafeLanding and not opts.noSkyHop and flatDist > skyHop then
+		-- Horizontal part: one jump to the sky ABOVE the destination.
+		SetAnchor(CFrame.new(target + Vector3.new(0, sky, 0)))
+		RunService.Heartbeat:Wait()
+		if not Alive() then
+			return false
+		end
+		-- Vertical part: fly straight down onto the surface. No water crossing.
+		local landed = TweenTo(target, Settings.TweenSpeed, 25, opts)
+		if not landed then
+			SetAnchor(CFrame.new(target))
+		end
+		Tools.Safe.Verify(target)
+		return true
+	end
+	local ok = TweenTo(target, Settings.TweenSpeed, opts.timeout or 60, opts)
+	Tools.Safe.Verify(target)
+	return ok
+end
+
+-- Called about once a second from the guard loop.
+function Tools.Safe.Track()
+	local hrp = GetRoot()
+	local hum = GetHumanoid()
+	if not hrp or not hum or hum.Health <= 0 then
+		return
+	end
+	local ground = Tools.Safe.Ground(hrp.Position, 160)
+	if ground and (hrp.Position.Y - ground.Y) < 40 then
+		Tools.Safe.LastGround = ground
+		Tools.Safe.LandmarkY = ground.Y
+	end
+	if not Settings.WaterGuard then
+		Tools.Safe.WetSince = nil
+		return
+	end
+	local swimming = false
+	pcall(function()
+		swimming = hum:GetState() == Enum.HumanoidStateType.Swimming
+	end)
+	local belowWorld = Tools.Safe.LandmarkY and hrp.Position.Y < (Tools.Safe.LandmarkY - 220)
+	if swimming or belowWorld then
+		Tools.Safe.WetSince = Tools.Safe.WetSince or tick()
+		if tick() - Tools.Safe.WetSince > 1.2 then
+			Tools.Safe.WetSince = nil
+			local rescue = Tools.Safe.LastGround
+			if rescue then
+				SetAnchor(CFrame.new(rescue + Vector3.new(0, 6, 0)))
+			else
+				SetAnchor(CFrame.new(hrp.Position + Vector3.new(0, 150, 0)))
+			end
+			Tools.Notice("water_rescue", "🌊 Rescued you out of the water (Safe Landing).", 8, 5)
+		end
+	else
+		Tools.Safe.WetSince = nil
+	end
+end
+
 -- Targets we gave up on (stuck protection) are skipped for a while.
 local IgnoredUntil = {}
 local function Usable(model)
 	return TargetAlive(model) and (IgnoredUntil[model] or 0) <= tick()
 end
 
--- Move next to a spot: smooth tween in Safe Mode, instant CFrame otherwise.
+-- Move next to a spot. Goes through the safe-travel engine so you land on a
+-- real surface instead of inside geometry or in the sea.
 local function MoveNear(pos)
-	return TweenTo(pos, Settings.TweenSpeed, 30)
+	return Tools.Safe.Go(pos, { timeout = 40 })
 end
 
 --// [12] Quest logic ------------------------------------------------------------
@@ -944,7 +1171,7 @@ local function StartQuest(quest)
 	if npc then
 		local root = EnemyRoot(npc)
 		if root then
-			TweenTo(root.Position + Vector3.new(0, 3, 5), Settings.TweenSpeed, 30)
+			Tools.Safe.Go(root.Position + Vector3.new(0, 3, 5), { noSkyHop = true })
 		end
 	end
 	task.wait(0.25)
@@ -962,17 +1189,45 @@ end
 
 
 local function FindEnemy(name)
-	local folder = GetEnemiesFolder()
-	if not folder then
+	local wanted = string.lower(tostring(name or ""))
+	if wanted == "" then
 		return nil
 	end
-	local model = folder:FindFirstChild(name)
-	if model and Usable(model) then
-		return model
+	local folder = GetEnemiesFolder()
+	if folder then
+		local model = folder:FindFirstChild(name)
+		if model and Usable(model) then
+			return model
+		end
+		for _, child in ipairs(folder:GetChildren()) do
+			local lower = string.lower(child.Name)
+			if Usable(child) and (lower == wanted or string.find(lower, wanted, 1, true)) then
+				return child
+			end
+		end
 	end
-	for _, child in ipairs(folder:GetChildren()) do
-		if child.Name == name and Usable(child) then
-			return child
+	-- Fallback: event mobs and some bosses spawn outside workspace.Enemies.
+	-- A bounded scan (workspace + Map, one folder level deep) keeps
+	-- "farm any name I type" working without walking the whole game.
+	local containers = { workspace }
+	local map = workspace:FindFirstChild("Map")
+	if map then
+		table.insert(containers, map)
+	end
+	for _, container in ipairs(containers) do
+		for _, child in ipairs(container:GetChildren()) do
+			if child:IsA("Model") and child:FindFirstChildOfClass("Humanoid") and Usable(child)
+				and string.find(string.lower(child.Name), wanted, 1, true) then
+				return child
+			end
+			if child:IsA("Folder") then
+				for _, grand in ipairs(child:GetChildren()) do
+					if grand:IsA("Model") and grand:FindFirstChildOfClass("Humanoid") and Usable(grand)
+						and string.find(string.lower(grand.Name), wanted, 1, true) then
+						return grand
+					end
+				end
+			end
 		end
 	end
 	return nil
@@ -1211,6 +1466,15 @@ local function GetSpawnPos(enemyName)
 	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
 	local spawns = worldOrigin and worldOrigin:FindFirstChild("EnemySpawns")
 	local spawn = spawns and spawns:FindFirstChild(enemyName)
+	if not spawn and spawns then
+		local wanted = string.lower(tostring(enemyName or ""))
+		for _, child in ipairs(spawns:GetChildren()) do
+			if string.find(string.lower(child.Name), wanted, 1, true) then
+				spawn = child
+				break
+			end
+		end
+	end
 	if not spawn then
 		return nil
 	end
@@ -1374,7 +1638,7 @@ local function GoToModel(model)
 	if not part then
 		return false
 	end
-	return TweenTo(part.Position + Vector3.new(0, 3, 0), Settings.TweenSpeed, 20)
+	return Tools.Safe.Go(part.Position + Vector3.new(0, 3, 0), { noSkyHop = true, timeout = 20 })
 end
 
 local function ModeActive(kind)
@@ -1568,7 +1832,7 @@ local function FarmStep()
 		local part = ModelPart(target)
 		if part then
 			SetStatus(kind == "fruit" and ("🍒 Collecting fruit: " .. tostring(name)) or "🎁 Collecting chest")
-			TweenTo(part.Position + Vector3.new(0, 3, 0), Settings.TweenSpeed, 15)
+			Tools.Safe.Go(part.Position + Vector3.new(0, 3, 0), { noSkyHop = true })
 			FirePrompts(target)
 			task.wait(0.4)
 			TweenTo(part.Position, Settings.TweenSpeed, 10)
@@ -3283,7 +3547,7 @@ function Tools.Christmas.GoToPole()
 	-- the route never ping-pongs back to the tree.
 	if (root.Position - pos).Magnitude > 300 then
 		SetStatus("🎄 Flying to the North Pole...")
-		TweenTo(pos + Vector3.new(0, 25, 0), Settings.TweenSpeed, 60)
+		Tools.Safe.Go(pos + Vector3.new(0, 25, 0))
 	end
 	return true
 end
@@ -3311,7 +3575,7 @@ function Tools.Christmas.StepPresents()
 	end
 	if (part.Position - root.Position).Magnitude > 12 then
 		SetStatus("🎁 Moving to a present...")
-		TweenTo(part.Position + Vector3.new(0, 5, 0), Settings.TweenSpeed, 20)
+		Tools.Safe.Go(part.Position + Vector3.new(0, 5, 0), { noSkyHop = true })
 		return true
 	end
 	SetAnchor(CFrame.lookAt(part.Position + Vector3.new(0, 5, 0), part.Position))
@@ -3426,7 +3690,7 @@ function Tools.Christmas.StepChimneys()
 		return false
 	end
 	SetStatus("🏠 Chimney route")
-	TweenTo(part.Position + Vector3.new(0, 30, 0), Settings.TweenSpeed, 20)
+	Tools.Safe.Go(part.Position + Vector3.new(0, 30, 0), { noSkyHop = true })
 	SetAnchor(CFrame.new(part.Position + Vector3.new(0, 4, 0)))
 	if Tools.Ready("xmas_chimney", 4) then
 		Tools.Interact(inst)
@@ -3467,7 +3731,7 @@ function Tools.Christmas.StepShops()
 	end
 	if (part.Position - root.Position).Magnitude > 10 then
 		SetStatus("🛒 Walking to " .. tostring(npc.Name) .. "...")
-		TweenTo(part.Position + Vector3.new(0, 3, 6), Settings.TweenSpeed, 20)
+		Tools.Safe.Go(part.Position + Vector3.new(0, 3, 6), { noSkyHop = true })
 		task.wait(0.3)
 		return true
 	end
@@ -3496,7 +3760,7 @@ function Tools.Christmas.StepGacha()
 	end
 	if (part.Position - root.Position).Magnitude > 12 then
 		SetStatus("🎰 Walking to the Winter Gacha...")
-		TweenTo(part.Position + Vector3.new(0, 4, 8), Settings.TweenSpeed, 20)
+		Tools.Safe.Go(part.Position + Vector3.new(0, 4, 8), { noSkyHop = true })
 		task.wait(0.3)
 		return true
 	end
@@ -3576,7 +3840,7 @@ function Tools.Christmas.Step()
 		local root = GetRoot()
 		if pole and root then
 			if (root.Position - pole).Magnitude > 30 then
-				TweenTo(pole + Vector3.new(0, 10, 0), Settings.TweenSpeed, 25)
+				Tools.Safe.Go(pole + Vector3.new(0, 10, 0), { noSkyHop = true })
 			else
 				local bob = math.sin(tick()) * 1.5
 				SetAnchor(CFrame.new(pole + Vector3.new(0, 10 + bob, 0)))
@@ -3773,7 +4037,7 @@ function Tools.Leviathan.DeliverHeart(heart, heartPart)
 	local tiki = Tools.Leviathan.TikiPos()
 	if tiki then
 		SetStatus("🚚 Delivering the heart to Tiki Outpost...")
-		TweenTo(tiki + Vector3.new(0, 8, 0), Settings.TweenSpeed, 40)
+		Tools.Safe.Go(tiki + Vector3.new(0, 8, 0))
 	else
 		Tools.Notice("levi_tiki", "🚚 Tiki Outpost not found - open 🗺️ Teleport and go there fast.", 30, 6)
 	end
@@ -3822,7 +4086,7 @@ function Tools.Leviathan.Step()
 	if watcher and watcherPart then
 		if (watcherPart.Position - root.Position).Magnitude > 12 then
 			SetStatus("❄️ Walking to the Frozen Watcher...")
-			TweenTo(watcherPart.Position + Vector3.new(0, 3, 6), Settings.TweenSpeed, 25)
+			Tools.Safe.Go(watcherPart.Position + Vector3.new(0, 3, 6), { noSkyHop = true })
 		else
 			if Tools.Ready("levi_watcher", 4) then
 				Tools.Interact(watcher)
@@ -3837,7 +4101,7 @@ function Tools.Leviathan.Step()
 	local dimension, dimPart = Tools.FindNearest({ "frozen dimension" }, { maxDepth = 3, maxDist = 5000, maxNodes = 4000 })
 	if dimension and dimPart then
 		SetStatus("❄️ Frozen Dimension found - entering")
-		TweenTo(dimPart.Position + Vector3.new(0, 10, 0), Settings.TweenSpeed, 30)
+		Tools.Safe.Go(dimPart.Position + Vector3.new(0, 10, 0))
 		if Tools.Ready("levi_dimension", 4) then
 			Tools.Interact(dimension)
 		end
@@ -3854,7 +4118,7 @@ function Tools.Leviathan.Step()
 			if facts.fragments >= cap then
 				if (spyPart.Position - root.Position).Magnitude > 10 then
 					SetStatus("🕵️ Walking to the Spy...")
-					TweenTo(spyPart.Position + Vector3.new(0, 3, 6), Settings.TweenSpeed, 20)
+					Tools.Safe.Go(spyPart.Position + Vector3.new(0, 3, 6), { noSkyHop = true })
 				elseif Tools.Ready("levi_spy", 6) then
 					Tools.Interact(spy)
 					task.wait(1)
@@ -3925,6 +4189,11 @@ function Tools.Guard.Tick()
 	local hum = GetHumanoid(char)
 	local root = GetRoot(char)
 	local alive = char ~= nil and hum ~= nil and hum.Health > 0
+
+	-- Safe travel: remember the last solid ground and rescue from water.
+	if Tools.Ready("safe_track", 1) then
+		pcall(Tools.Safe.Track)
+	end
 
 	-- Death: report once, let Roblox respawn, then resume cleanly.
 	if not alive then
@@ -4734,6 +5003,32 @@ Tools.Christmas.Para = Tools.Christmas.Tab:AddParagraph("Christmas status", "Tur
 
 Tools.Christmas.Tab:AddSection("🎁 Gifts, Elves & Candy")
 Tools.Christmas.Tab:AddToggle({
+	Name = "🎁 Auto Collect All Gifts (one switch)",
+	Description = "Turns on the Christmas route + free-fruit presents + gift boxes + drop pickups together. Candy-spending options stay OFF",
+	Default = false,
+	Flag = "Walver_ChristmasGiftsAll",
+	Callback = function(v)
+		Settings.ChristmasMaster = v
+		Settings.ChristmasPresents = v
+		Settings.ChristmasGiftBoxes = v
+		Settings.ChristmasPickups = v
+		-- Keep the individual switches visually in sync with the master.
+		pcall(function()
+			local flags = Window and Window.Flags
+			if not flags then
+				return
+			end
+			for _, name in ipairs({ "Walver_ChristmasMaster", "Walver_ChristmasPresents", "Walver_ChristmasGiftBoxes", "Walver_ChristmasPickups" }) do
+				local element = flags[name]
+				if element and element.SetValue then
+					element:SetValue(v)
+				end
+			end
+		end)
+		SetStatus(v and "🎄 Collecting every gift (presents + boxes + drops)" or "🌙 Gift collector off")
+	end,
+})
+Tools.Christmas.Tab:AddToggle({
 	Name = "🎁 Free Fruit Presents",
 	Description = "Holds the present circle at the big tree and opens any present that spawns",
 	Default = Settings.ChristmasPresents,
@@ -5128,7 +5423,7 @@ Bind("SeaEventNames", "Walver_SeaEventNames")
 BossTab:AddSection("🧟 Kill Specific Mob")
 BossTab:AddTextBox({
 	Name = "🧟 Mob Name",
-	Description = "Exact enemy name (e.g. Bandit, Sea Soldier)",
+	Description = "Any mob / boss name - partial names work (Band, Sea Sold). Searched in Enemies first, then across the map, so event mobs and bosses that spawn elsewhere work too",
 	Default = Settings.KillMobName,
 	Placeholder = "Enemy name",
 	Flag = "Walver_KillMobName",
@@ -5239,7 +5534,7 @@ BossTab:AddButton({
 		task.spawn(function()
 			local dimension, part = Tools.FindNearest({ "frozen dimension" }, { maxDepth = 3, maxDist = 8000, maxNodes = 4000 })
 			if dimension and part then
-				TweenTo(part.Position + Vector3.new(0, 10, 0), Settings.TweenSpeed, 45)
+				Tools.Safe.Go(part.Position + Vector3.new(0, 10, 0))
 				Tools.Interact(dimension)
 			else
 				Notify("🐋 Leviathan", "No Frozen Dimension right now. Bribe the Spy or keep sailing at Danger 6.", 7)
@@ -5254,7 +5549,7 @@ BossTab:AddButton({
 		task.spawn(function()
 			local pos = Tools.Leviathan.TikiPos()
 			if pos then
-				TweenTo(pos + Vector3.new(0, 10, 0), Settings.TweenSpeed, 60)
+				Tools.Safe.Go(pos + Vector3.new(0, 10, 0))
 			else
 				Notify("🐋 Leviathan", "Tiki Outpost not found in this server.", 6)
 			end
@@ -5619,26 +5914,29 @@ TeleportTab:AddDropdown({
 })
 TeleportTab:AddButton({
 	Name = "⚡ Teleport",
-	Description = "Instant teleport to the selected location",
+	Description = "Safe instant teleport: hops to the sky above the island, then drops onto its top surface (never inside it or in the sea)",
 	Callback = function()
-		local pos = GetLocationPos(selectedLocation)
-		local hrp = GetRoot()
-		if pos and hrp then
-			TweenTo(pos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 30, { instant = true })
-		else
-			Notify("Walver Hub", "Location not found in this sea.", 3)
-		end
+		task.spawn(function()
+			local pos = GetLocationPos(selectedLocation)
+			if not pos then
+				Notify("Walver Hub", "Location not found in this sea.", 3)
+				return
+			end
+			SetStatus("⚡ Teleporting to: " .. tostring(selectedLocation))
+			Tools.Safe.Go(pos, { instant = true })
+			Notify("Walver Hub", "Arrived at " .. tostring(selectedLocation), 3)
+		end)
 	end,
 })
 TeleportTab:AddButton({
 	Name = "🕊️ Tween To Location",
-	Description = "Flies smoothly to the selected location",
+	Description = "Same safe landing, but you watch the flight",
 	Callback = function()
 		task.spawn(function()
 			SetStatus("✈️ Flying to: " .. tostring(selectedLocation))
 			local pos = GetLocationPos(selectedLocation)
 			if pos then
-				TweenTo(pos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 60)
+				Tools.Safe.Go(pos)
 			else
 				Notify("Walver Hub", "Location not found in this sea.", 3)
 			end
@@ -5670,6 +5968,58 @@ TeleportTab:AddButton({
 	Description = "Stops the current tween now",
 	Callback = StopTween,
 })
+
+TeleportTab:AddSection("🛡️ Safe Travel")
+TeleportTab:AddParagraph(
+	"Never drown again",
+	"Every teleport lands on the TOP surface below the marker (raycast), not at the marker itself - that is why you used to arrive inside the island or under it. Long trips jump to the sky above the destination first and drop straight down, so you never cross open water at sea level."
+)
+TeleportTab:AddToggle({
+	Name = "🛡️ Safe Landing",
+	Description = "Raycast onto real ground under every teleport / NPC move / fruit pickup. Turn off for the old raw CFrame behaviour",
+	Default = Settings.SafeLanding,
+	Flag = "Walver_SafeLanding",
+	Callback = function(v)
+		Settings.SafeLanding = v
+	end,
+})
+Bind("SafeLanding", "Walver_SafeLanding")
+TeleportTab:AddToggle({
+	Name = "🌊 Water Guard",
+	Description = "If you ever end up swimming or under the map, the hub lifts you back to the last solid ground you stood on",
+	Default = Settings.WaterGuard,
+	Flag = "Walver_WaterGuard",
+	Callback = function(v)
+		Settings.WaterGuard = v
+	end,
+})
+Bind("WaterGuard", "Walver_WaterGuard")
+TeleportTab:AddSlider({
+	Name = "🛫 Sky-Hop Height",
+	Description = "How high above the destination the hub jumps before dropping down",
+	Min = 60,
+	Max = 600,
+	Increment = 20,
+	Default = Settings.SkyHopHeight,
+	Flag = "Walver_SkyHopHeight",
+	Callback = function(v)
+		Settings.SkyHopHeight = v
+	end,
+})
+Bind("SkyHopHeight", "Walver_SkyHopHeight")
+TeleportTab:AddSlider({
+	Name = "📏 Sky-Hop Distance",
+	Description = "Trips longer than this use the sky hop (shorter ones fly straight)",
+	Min = 50,
+	Max = 2000,
+	Increment = 50,
+	Default = Settings.SkyHopDistance,
+	Flag = "Walver_SkyHopDistance",
+	Callback = function(v)
+		Settings.SkyHopDistance = v
+	end,
+})
+Bind("SkyHopDistance", "Walver_SkyHopDistance")
 
 TeleportTab:AddSection("🧍 NPCs")
 do

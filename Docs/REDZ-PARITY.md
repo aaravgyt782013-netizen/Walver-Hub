@@ -1,4 +1,4 @@
-# Walver Hub vs Redz Hub: feature parity (v2.4.1)
+# Walver Hub vs Redz Hub: feature parity (v2.4.2)
 
 This is an honest status list. ✅ = built and configurable. 🟡 = partly built or the names are a best guess that needs checking in game. ❌ = not built yet.
 
@@ -36,6 +36,8 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 | Ship | Auto Ship (ship raids) | ❌ | — |
 | Insurance | Item insurance: list items to protect. If one goes missing for ~9s, the hub grinds to get it back | ✅ (v2.3.0, not live-tested) | Safety → 🛡️ Item Insurance |
 | Teleport | Islands, NPCs, safe spots | ✅ | Teleport |
+| Teleport | Safe landing (raycast onto the real top surface) + sky hop + water guard | ✅ (v2.4.2, mock-tested) | Teleport → 🛡️ Safe Travel |
+| Farming | Grind any mob by name (partial names, map-wide search) | ✅ (v2.4.2) | Boss → 🧟 Mob Name |
 | ESP | Player / Enemy / Fruit / Chest / Island / Sea Beast / NPC ESP | ✅ (v2.4.1: island ESP fixed, distance labels, 90-object cap, no stale highlights) | ESP |
 | Server | Auto hop when the server is empty | ✅ (v2.4.1, opt-in) | Misc → 👥 |
 | Safety | Anti-AFK, staff auto-leave, auto-rejoin, safe mode, random breaks | ✅ | Safety, Misc |
@@ -47,6 +49,13 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 
 ## How to read the ❌ rows
 Each one needs game-specific names (remotes, NPC names, raid chips, race items). Those are not checked in this codebase, so the hub doesn't guess them. Adding a feature without checking the names would make a toggle that does nothing, which is what caused the earlier stuck-toggle problems.
+
+## What v2.4.2 fixes and how it was checked
+- **Teleport drowned you / left you under the island.** The old code placed you `marker + 5 studs`. Location markers sit inside the island mesh or out on the water, and under Safe Mode the "instant" button fell back to a 350 studs/s straight flight across open sea — both fatal. `Tools.Safe` now: raycasts down from 400 studs to find the walkable **top** surface (ignoring water, cliff faces, mobs and players), falls back to the nearest island part's top when there is no floor under the marker, sky-hops (default 240 studs up) then descends vertically for trips over 250 studs, re-checks your height after landing, and runs a **water guard** once a second that returns you to the last solid ground if you swim or drop under the map.
+- **Applied everywhere:** Teleport tab, quest-NPC travel, fruit/chest pickups, Christmas route, Leviathan heart delivery / Frozen Dimension / Spy, and the Boss-tab go-to buttons.
+- **Any-mob grinding:** `FindEnemy` now matches partial names and falls back to a bounded `workspace`/`Map` scan for live Humanoid models, and `GetSpawnPos` matches partial spawn names too.
+- **Christmas one-switch:** `🎁 Auto Collect All Gifts` sets route + presents + boxes + pickups and syncs the individual toggles; spending options stay off.
+- **Testing (mock only):** floating-island teleport whose marker is *below* the island (lands at the top, Y=224 vs island top 210), water-guard rescue from Y=-60 (returns to 230 + notice), real Teleport-tab button click, Christmas master toggling all four settings, partial-name farming of a `Map` mob (114 clicks), plus all previous suites still passing.
 
 ## What v2.4.1 fixes and how it was checked
 - **Island ESP was dead code.** It scanned `workspace:GetChildren()` for a **Model** whose name equalled a `GetLocationNames()` entry (or contained "island") and required a `BasePart`. In Blox Fruits most islands live under `workspace.Map` / are `_WorldOrigin.Locations` CFrame markers, so it found nothing and the toggle did nothing. It now scans `workspace` plus Map/Island/location folders and, if no island model matches, falls back to the game's own location markers — the same list the Teleport tab uses — so the toggle always draws labels.
@@ -63,4 +72,4 @@ Each one needs game-specific names (remotes, NPC names, raid chips, race items).
 - **Testing**: all of the above plus every new toggle/button callback was run in a mock Roblox harness (route to the island, present prompt, gift box fight, shop/gacha prompts, chimney prompt, heart harpoon + delivery, spy interaction, death/resume, 800 s idle anti-stuck run, farm/event conflicts, turning a mode off mid-fight). Event object names still need a live check.
 
 ## Hub limits to know about
-- Roblox allows 200 top-level locals per script chunk. The main hub file sits at 199, so new features must go into the existing tables (`Tools`, `Tools.ESP`, `Tools.Christmas`, `Tools.Leviathan`, `Tools.Guard`), never new top-level locals.
+- Roblox allows 200 top-level locals per script chunk. The main hub file sits at 199, so new features must go into the existing tables (`Tools`, `Tools.ESP`, `Tools.Safe`, `Tools.Christmas`, `Tools.Leviathan`, `Tools.Guard`), never new top-level locals.

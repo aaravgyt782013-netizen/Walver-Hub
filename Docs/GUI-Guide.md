@@ -13,7 +13,7 @@ This is the exact flow the script runs for every option. All loops watch a **ses
 5. Loads quest data + NPC list for the current sea.
 6. Builds the Settings table, starts **18 background loops** (they all sleep until you tick something).
 7. Loads the UI library, opens the window, restores your **saved config from last time**.
-8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.4.1!".
+8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.4.2!".
 
 ---
 
@@ -106,7 +106,9 @@ Targets the nearest enemy whose name contains **"Elite"** (Elite Pirate, Elite S
 Finds the nearest model in `workspace.SeaBeasts` and farms it — automatically hovers a bit higher (min 25 studs) for the big ones.
 
 ### 🧟 Mob Name textbox + ☑️ Auto Kill Mob
-Type an **exact enemy name** (e.g. `Bandit`, `Sea Soldier`). The hub farms that mob everywhere: alive → kill it; none alive → teleport to its spawn point and wait.
+Type **any mob / boss name — partial names work** (`Band`, `Sea Sold`, `Candy Band`). The search order is: exact name in `workspace.Enemies` → partial name in `Enemies` → partial name **anywhere in `workspace` / `Map`** (one folder level deep) among live models that have a Humanoid. That last step is what makes event mobs and bosses that spawn outside the usual folder farmable — v2.4.2. Alive → kill it; none alive → fly to its spawn point (partial name match too) and wait.
+
+This is the "grind anything" switch: any mob in the game, plus 🍒 fruit/chest auto-collect, 🎁 Event steps and 🐋 Leviathan cover the item drops that are not on a mob.
 
 ---
 
@@ -166,9 +168,23 @@ One shared loop refreshes every **2 seconds** while any ESP is on. Each target g
 ## 🗺️ Teleport tab
 
 - **Location dropdown** → lists every location in the current sea (`_WorldOrigin/Locations`).
-- ⚡ **Teleport** → instant CFrame to it. 🕊️ **Tween To Location** → smooth fly (Tween Speed).
-- 📜 **Teleport To Quest NPC** → computes your level's quest and flies you to its giver.
+- ⚡ **Teleport** → safe teleport to it. 🕊️ **Tween To Location** → same landing, but you watch the flight (Tween Speed).
+- 📜 **Teleport To Quest NPC** → computes your level's quest and flies you to its giver (also uses safe landing).
 - 🏴‍☠️ Join Pirates / 🔫 Join Marines → fires the `SetTeam` remote.
+
+### 🛡️ Safe Travel (v2.4.2) — why you no longer drown
+
+The old teleport put you **5 studs above the location marker**. In Blox Fruits that marker is usually inside the island mesh or out on the water beside it, so you arrived inside geometry, fell into the sea and died — and the "smooth" trip flew you across open water at sea level the whole way.
+
+| Piece | What it does |
+|---|---|
+| Landing (raycast) | From 400 studs above the destination the hub casts a ray straight down and lands you on the **top surface** you can stand on. It ignores water, cliff faces, mobs and players. |
+| Nearby-land fallback | No floor under the marker (floating island whose marker sits below it)? The hub looks for the closest island/land part around it and lands on **its** top surface. |
+| Sky hop | Any trip longer than **📏 Sky-Hop Distance** (default 250) jumps you to **🛫 Sky-Hop Height** (default 240) *above the destination* and then descends vertically — so you never skim over the ocean. |
+| Post-check | If you somehow end up 12+ studs under the landing spot, the hub puts you back on top. |
+| 🌊 Water Guard | The guard loop checks you about once a second. If you are swimming or far under the last ground you stood on, it lifts you back to that ground and tells you. |
+
+Every other travel in the hub (quest NPC, fruit/chest pickups, Christmas route, Leviathan heart delivery / Frozen Dimension / Spy, Boss-tab Go-To buttons) goes through the same engine, so the drowning fix is not limited to the Teleport tab. Turn **🛡️ Safe Landing** off to get the old raw behaviour back; turn **🌊 Water Guard** off if you swim on purpose.
 
 ---
 
@@ -242,7 +258,7 @@ Tapping the logo again during an animation reverses it right away. Open animatio
 
 ---
 
-## 🎄 Christmas tab (v2.4.0)
+## 🎄 Christmas tab (v2.4.0, one-switch collector in v2.4.2)
 
 Sits right below ⚔️ Main. Every option is a toggle; when **🎄 Auto Christmas Event** is on the hub runs one pass every ~0.2 s and picks the highest-value step that is currently available.
 
