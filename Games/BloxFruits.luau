@@ -16,7 +16,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.2.4"
+local VERSION = "v2.3.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -108,7 +108,7 @@ local HubStatus = "🌙 Starting up..."
 local HubStatusTime = tick()
 
 -- Diagnostics: recent errors and which loops are alive. Shown in the Info tab.
-local Diag = { Errors = {}, Running = {} }
+local Diag = { Errors = {}, Running = {}, Insure = { Missing = {}, Misses = {}, Status = {}, Notified = {}, Recovering = false, CheckSeconds = 3, MissesToLoss = 3 } }
 local function RecordError(source, err)
 	table.insert(Diag.Errors, 1, { source = source, text = tostring(err), at = tick() })
 	while #Diag.Errors > 8 do
@@ -248,6 +248,10 @@ local Settings = {
 	AnimationSpeed = 100,
 	FloatingFX = true,
 	ElementFX = true,
+	-- Item insurance (v2.3.0)
+	InsuranceOn = false,
+	InsuranceItems = "",
+	InsuranceMethod = "Farm Nearest Mobs",
 	-- Tween system (v2.2.2)
 	TweenMode = "Smooth",
 	TweenThroughWalls = true,
@@ -1259,11 +1263,16 @@ end
 local lastEquipTry = 0
 
 -- kind: "kill" | "boss" | "elite" | "seabeast" | "quest" | "nearest"
+-- True while insurance is recovering an item with this method.
+function Diag.Insure.IsActive(method)
+	return Diag.Insure.Recovering and Settings.InsuranceOn and Settings.InsuranceMethod == method
+end
+
 local function ModeActive(kind)
 	if kind == "kill" then
 		return Settings.AutoKillMob and Settings.KillMobName ~= ""
 	elseif kind == "boss" then
-		return Settings.AutoBoss
+		return Settings.AutoBoss or Diag.Insure.IsActive("Auto Boss")
 	elseif kind == "elite" then
 		return Settings.AutoElite
 	elseif kind == "cake" then
@@ -1275,7 +1284,7 @@ local function ModeActive(kind)
 	elseif kind == "quest" then
 		return Settings.AutoFarmLevel
 	elseif kind == "nearest" then
-		return Settings.AutoFarmNearest
+		return Settings.AutoFarmNearest or Diag.Insure.IsActive("Farm Nearest Mobs")
 	end
 	return false
 end
@@ -1293,7 +1302,7 @@ local function FindTarget()
 		end
 	end
 	-- 2) Boss
-	if Settings.AutoBoss then
+	if ModeActive("boss") then
 		if Settings.BossName and Settings.BossName ~= "None" then
 			local name = Settings.BossName
 			local enemy = FindEnemy(name)
@@ -1357,7 +1366,7 @@ local function FindTarget()
 		end
 	end
 	-- 6) Nearest
-	if Settings.AutoFarmNearest then
+	if ModeActive("nearest") then
 		local enemy = FindNearestEnemy()
 		if enemy then
 			return enemy, enemy.Name, "nearest"
@@ -1718,7 +1727,7 @@ end
 local function CollectLoop()
 	while Alive() do
 		local acted = false
-		if Settings.AutoCollectFruit then
+		if Settings.AutoCollectFruit or Diag.Insure.IsActive("Collect Fruit") then
 			local fruits = ScanFruits()
 			if #fruits > 0 then
 				acted = true
@@ -2572,6 +2581,154 @@ local function SessionRefreshLoop()
 	end
 end
 
+--// [30c] Item insurance (v2.3.0) ----------------------------------------------
+-- You list items to insure. If a listed item is missing from your backpack and
+-- your character for 3 checks in a row (about 9s), the hub recovers it with the
+-- method you pick. Items are matched by name part, case-insensitive.
+-- "Dragon Talon, Kitsune" -> { "dragon talon", "kitsune" }
+function Diag.Insure.Split(text)
+	local out, seen = {}, {}
+	for part in string.gmatch(tostring(text or ""), "[^,]+") do
+		local term = string.lower(part:match("^%s*(.-)%s*$"))
+		if term ~= "" and not seen[term] then
+			seen[term] = true
+			table.insert(out, term)
+		end
+	end
+	return out
+end
+
+-- Names of every tool in the backpack and the character, lowercased.
+function Diag.Insure.Owned()
+	local names = {}
+	local function add(container)
+		if container then
+			for _, item in ipairs(container:GetChildren()) do
+				if item:IsA("Tool") then
+					table.insert(names, string.lower(item.Name))
+				end
+			end
+		end
+	end
+	add(Player:FindFirstChild("Backpack"))
+	add(GetCharacter())
+	return names
+end
+
+-- Save the insurance list through the library flags so it persists.
+function Diag.Insure.Save(text)
+	Settings.InsuranceItems = text
+	pcall(function()
+		Library.Flags["Walver_InsuranceItems"] = text
+	end)
+end
+
+function Diag.Insure.Add(name)
+	local term = string.lower(tostring(name or ""):match("^%s*(.-)%s*$"))
+	if term == "" then
+		return false
+	end
+	for _, existing in ipairs(Diag.Insure.Split(Settings.InsuranceItems)) do
+		if existing == term then
+			return false
+		end
+	end
+	local list = Settings.InsuranceItems
+	if list ~= "" then
+		list = list .. ", "
+	end
+	Diag.Insure.Save(list .. tostring(name):match("^%s*(.-)%s*$"))
+	return true
+end
+
+function Diag.Insure.Check()
+	local insure = Diag.Insure
+	local terms = Diag.Insure.Split(Settings.InsuranceItems)
+	local char = GetCharacter()
+	local hum = GetHumanoid(char)
+	local backpack = Player:FindFirstChild("Backpack")
+	if #terms == 0 or not char or not hum or hum.Health <= 0 or not backpack then
+		-- Nothing to check, or the character is loading or dead. That is not a loss.
+		return
+	end
+
+	local owned = Diag.Insure.Owned()
+	local missing = {}
+	for _, term in ipairs(terms) do
+		local found = false
+		for _, name in ipairs(owned) do
+			if string.find(name, term, 1, true) then
+				found = true
+				break
+			end
+		end
+		if found then
+			insure.Misses[term] = 0
+			insure.Status[term] = "✅ owned"
+			if insure.Notified[term] then
+				insure.Notified[term] = nil
+				Notify("🛡️ Insurance", "Recovered: " .. term, 5)
+			end
+		else
+			insure.Misses[term] = (insure.Misses[term] or 0) + 1
+			if insure.Misses[term] >= Diag.Insure.MissesToLoss then
+				table.insert(missing, term)
+				insure.Status[term] = "⚠️ MISSING - recovering"
+				if not insure.Notified[term] then
+					insure.Notified[term] = true
+					Notify("🛡️ Insurance", "Missing: " .. term .. ". Recovering with " .. Settings.InsuranceMethod .. ".", 6)
+				end
+			else
+				insure.Status[term] = "❔ not found, checking again"
+			end
+		end
+	end
+	insure.Missing = missing
+	insure.Recovering = #missing > 0
+	if insure.Recovering then
+		SetStatus("🛡️ Insurance: recovering " .. table.concat(missing, ", ") .. " (" .. Settings.InsuranceMethod .. ")")
+	end
+end
+
+function Diag.Insure.Refresh()
+	local insure = Diag.Insure
+	if not insure.Para then
+		return
+	end
+	local lines = {}
+	for _, term in ipairs(Diag.Insure.Split(Settings.InsuranceItems)) do
+		table.insert(lines, term .. ": " .. (insure.Status[term] or "waiting"))
+	end
+	local text = "Off"
+	if Settings.InsuranceOn then
+		text = #lines > 0 and table.concat(lines, "\n") or "No items listed. Add one above."
+	elseif #lines > 0 then
+		text = "Off (turn on Insurance to protect):\n" .. table.concat(lines, "\n")
+	end
+	pcall(function()
+		insure.Para.DESCRIPTION_LABEL.Text = text
+	end)
+end
+
+function Diag.Insure.Loop()
+	while Alive() do
+		local insure = Diag.Insure
+		if Settings.InsuranceOn then
+			local ok, err = pcall(Diag.Insure.Check)
+			if not ok then
+				RecordError("Insurance", err)
+			end
+		else
+			insure.Recovering = false
+			insure.Missing = {}
+			insure.Misses = {}
+			insure.Notified = {}
+		end
+		pcall(Diag.Insure.Refresh)
+		task.wait(Diag.Insure.CheckSeconds)
+	end
+end
+
 -- FPS watchdog: if FPS stays under the limit for ~1 minute, hop servers.
 local function FPSWatchLoop()
 	local lowStreak = 0
@@ -2702,7 +2859,7 @@ local function BuildDiagReport()
 			running = running + 1
 		end
 	end
-	add("Loops running: " .. tostring(running) .. "/14")
+	add("Loops running: " .. tostring(running) .. "/15")
 	add("Status: " .. tostring(HubStatus))
 	if #Diag.Errors == 0 then
 		add("Recent errors: none")
@@ -3738,6 +3895,69 @@ MiscTab:AddButton({
 --// ---- 🛡️ SAFETY TAB ----
 local SafetyTab = Window:MakeTab({ Name = "🛡️ Safety", Icon = "shield" })
 
+SafetyTab:AddSection("🛡️ Item Insurance")
+SafetyTab:AddParagraph("What it does", "List items you never want to lose. If one goes missing from your backpack for about 9 seconds, the hub grinds to get it back using the method below. Items are matched by name part, so Kitsune matches Kitsune-Kitsune.")
+SafetyTab:AddToggle({
+	Name = "🛡️ Item Insurance",
+	Description = "Watch the insured items and recover any that go missing",
+	Default = Settings.InsuranceOn,
+	Flag = "Walver_InsuranceOn",
+	Callback = function(v)
+		Settings.InsuranceOn = v
+	end,
+})
+Bind("InsuranceOn", "Walver_InsuranceOn")
+SafetyTab:AddDropdown({
+	Name = "🔁 Recovery Method",
+	Description = "How to get a missing item back. Pick the one that fits where the item comes from",
+	Options = { "Farm Nearest Mobs", "Collect Fruit", "Auto Boss" },
+	Default = Settings.InsuranceMethod,
+	Flag = "Walver_InsuranceMethod",
+	Callback = function(v)
+		Settings.InsuranceMethod = v
+	end,
+})
+Bind("InsuranceMethod", "Walver_InsuranceMethod")
+SafetyTab:AddTextBox({
+	Name = "➕ Add Item to Insurance",
+	Description = "Type an item or fruit name, then press Enter. Names can be partial",
+	Placeholder = "Dragon Talon, Kitsune",
+	Flag = "Walver_InsuranceAdd",
+	Callback = function(v)
+		if Diag.Insure.Add(v) then
+			Notify("🛡️ Insurance", "Insured: " .. tostring(v), 3)
+		end
+	end,
+})
+SafetyTab:AddButton({
+	Name = "🛡️ Insure Equipped Item",
+	Description = "Adds the tool you are holding to the insurance list",
+	Callback = function()
+		local tool = GetEquippedTool()
+		if not tool then
+			Notify("🛡️ Insurance", "Equip the item first, then press this button.", 4)
+			return
+		end
+		if Diag.Insure.Add(tool.Name) then
+			Notify("🛡️ Insurance", "Insured: " .. tool.Name, 3)
+		else
+			Notify("🛡️ Insurance", tool.Name .. " is already insured.", 3)
+		end
+	end,
+})
+SafetyTab:AddButton({
+	Name = "🧹 Clear Insurance List",
+	Description = "Removes every insured item",
+	Callback = function()
+		Diag.Insure.Save("")
+		Diag.Insure.Misses = {}
+		Diag.Insure.Status = {}
+		Diag.Insure.Notified = {}
+		Notify("🛡️ Insurance", "Insurance list cleared.", 3)
+	end,
+})
+Diag.Insure.Para = SafetyTab:AddParagraph("Insured items", "Loading...")
+
 SafetyTab:AddSection("🚨 Staff Watch")
 SafetyTab:AddParagraph("🚨 How it works", "There is no public 'admin' API in Roblox, so you list the staff's names / user IDs here (comma separated). When one joins, the hub notifies you and acts.")
 SafetyTab:AddToggle({
@@ -4398,6 +4618,7 @@ task.spawn(Supervise, "Staff watch", StaffWatchLoop)
 task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)
 task.spawn(Supervise, "Low-HP escape", HealthGuardLoop)
+task.spawn(Supervise, "Insurance", Diag.Insure.Loop)
 
 -- Live Info tab updater (status / profile / server) — Void-hub style.
 local lastDiagAt = 0
