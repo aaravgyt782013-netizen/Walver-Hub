@@ -31,6 +31,33 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.15.2 — 🩺 the window can no longer come up half-built
+
+Your screenshot showed the real bug: the header and the ⭐ Info tab on screen, an empty page, and a
+status strip reading **`0 modules · 0 controls`** — the boot had stopped **inside the Info tab**, so
+the other 21 tabs were never created. Two things were wrong, and both are fixed:
+
+1. **The hub downloaded the banner image while it was building the tabs.** `game:HttpGet` on the boot
+   thread has no timeout: one slow answer (a serverless cold start, a blocked host, a dead CDN) parks
+   the whole build forever. That is the screenshot. Images are now **cache-first** (`Tools.Assets`):
+   the boot path reads the on-disk copy or nothing at all, and every download runs on a **worker
+   thread** that fills the picture in whenever (if ever) it arrives. The boot path makes **zero HTTP
+   calls** — there is a test that fails if anyone adds one back.
+2. **The Info page is drawn before the other 21 tabs are built**, so even a failure in a later tab
+   now leaves a working page with the diagnostics and the 🔧 Repair button instead of a blank pane.
+
+### The window now tells you where it is
+
+The status strip shows the build as it happens — `… · 366 controls · ⏳ tab 🏴 Raids` — and a
+**watchdog** turns a six-second silence into `⚠️ boot stuck at tab 🏴 Raids` plus a toast, instead of
+a window that looks frozen. Every tab creation also stamps `Tools.Boot.Marks`, and the diagnostics
+report (📋 Copy Diagnostics Report) now carries `Boot:` and `Images:` lines. If it ever stops again,
+one screenshot names the exact step.
+
+The website's own endpoints were hardened the same way: `/api/logo` and `/api/lua` now **time out in
+2.5 s / 6 s** (with a CDN fallback and short negative caching) instead of holding a client's request
+open until the platform kills it.
+
 ## What's new in v3.15.1 — 🩺 crash / freeze hardening (read this if it "gets stuck")
 
 You said running it can crash the client or make the game freeze. I went looking for real causes and
