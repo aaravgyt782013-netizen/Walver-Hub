@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.10.0)
+# Walver Hub — every GUI feature (v3.11.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **21 tabs**, **300 interactive controls** in the Third Sea (**299** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 86 section headers and 52 live info blocks.
-- What the running hub builds: 104 toggles · 79 buttons · 64 sliders · 29 dropdowns · 24 text boxes.
+- **22 tabs**, **310 interactive controls** in the Third Sea (**309** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 89 section headers and 54 live info blocks.
+- What the running hub builds: 107 toggles · 82 buttons · 65 sliders · 32 dropdowns · 24 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -35,7 +35,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🎣 Fishing | 1 | 3 | 2 | 2 | 1 | 3 |
 | 🤝 Trading | 2 | 4 | 0 | 2 | 2 | 4 |
 | 📜 Quests | 1 | 2 | 2 | 2 | 1 | 3 |
-| **Total** | **104** | **79** | **64** | **29** | **24** | **86** |
+| 🏴 Raids | 3 | 3 | 1 | 3 | 0 | 3 |
+| **Total** | **107** | **82** | **65** | **32** | **24** | **89** |
 
 ---
 
@@ -793,6 +794,34 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🎚️ **⏱️ Retry delay** — Seconds between turn-in / NPC attempts (never a spin loop) *(1–15, step 1; default 3)*
 - ⌨️ **➕ Extra goal patterns** — Comma separated bag names that finish the selected chain (e.g. your own weapon names) *(default "")*
 - 🔘 **🛑 Stop Quest Runner** — Stops the runner and turns off the farm it switched on
+
+### ⚠️ Test status
+
+> *live info block*
+
+
+---
+
+## 🏴 Raids
+
+
+### 🏴 Raid runner (Tools.Scan)
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Raids** — Re-reads the raid model, the boss flag, the chips and the raid remotes
+- 🔘 **🏴 Enter Raid Now** — Fires the discovered enter remote once
+- 🔘 **🛑 Stop Raid Runner** — Stops the runner and turns off the fight it switched on
+
+### ⚙️ Auto raid
+
+- ☑️ **🏴 Auto Raid** — Buy (optional) → enter → clear waves → boss → reward → repeat *(off by default)*
+- 📋 **🏴 Raid Type** — Law / Pirate — used for the payload and the status line *(default "Law")*
+- ☑️ **🎟️ Auto Buy Chips** — Fires the discovered chip/purchase remote when you have none *(off by default)*
+- ☑️ **🔁 Repeat Raids** — Keep going after a completion (off = stop after one) *(on by default)*
+- 📋 **🧾 Chip Payload** — The chip remote is discovered; its argument shape is not *(default "None")*
+- 📋 **🧾 Enter Payload** — Same for the enter remote *(default "None")*
+- 🎚️ **⏱️ Raid retry delay** — Seconds between buy/enter attempts (never a spin loop) *(1–20, step 1; default 4)*
 
 ### ⚠️ Test status
 
