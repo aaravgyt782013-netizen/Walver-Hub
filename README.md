@@ -31,6 +31,15 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.0.0 — Walver H7B
+
+- **New UI framework, written from scratch: `Library/H7B.luau`.** Glass panels, a left tab rail with a sliding indicator, animated pill toggles, drag sliders with live bubbles, searchable dropdowns, keybind chips, pooled toasts, a command palette overlay, modals, a log panel, a colour picker, a profile chip and a live status strip (version · uptime · ping · modules · controls). The legacy window is still there and is used automatically if H7B ever fails to download.
+- **8 themes** (Walver Dark, Light, Void, Ocean, Blood, Meow, NoLag, Legacy) + `SetCustomColors` for a fully custom palette, **UI Scale 60–160 %** that scales the whole 8 px grid, and one animator that every control goes through (turn animations off and nothing breaks).
+- **Mobile layout**: bottom tab bar, ≥ 44 px touch targets, drag-anywhere window, minimiser that survives the switch.
+- **Config schema 3** — `WalverHub/config_v3.json` with a `ui` block (engine, theme, scale, animations), auto-save/auto-load, profiles, clipboard export/import, **v2 and v1 files migrated on first load**, plus **♻️ Reset All Settings** which restores the snapshot taken before any config load.
+- **Same 13 tabs, same defaults, 219 controls** (was 216): the three additions are UI Framework, H7B Theme and Reset All. Every existing control renders on H7B unchanged, and the hub's own command palette still indexes all of them.
+- Still **199 of Roblox's 200 top-level locals**, one scheduler, one ESP renderer, one tween engine, one safety monitor, and still mock-tested only.
+
 ## What's new in v2.5.0 — hub-grade parity pass
 
 Everything below is **new controls on top of the v2.4.2 window** (13 tabs, 216 controls now vs 161 before). Baseline toggles, labels, defaults, tab order and the 🎄 Christmas tab position are unchanged.

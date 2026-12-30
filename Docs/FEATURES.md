@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v2.5.0)
+# Walver Hub — every GUI feature (v3.0.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **13 tabs**, **216 interactive controls** in the Third Sea (**215** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 58 section headers and 26 live info blocks (**27** in First/Second — the 🍰 Cake Prince Progress block is the placeholder shown outside the Third Sea).
-- What the running hub builds: 85 toggles · 52 buttons · 45 sliders · 15 dropdowns · 19 text boxes.
+- **13 tabs**, **219 interactive controls** in the Third Sea (**218** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 59 section headers and 26 live info blocks (**27** in First/Second — the 🍰 Cake Prince Progress block is the placeholder shown outside the Third Sea).
+- What the running hub builds: 85 toggles · 53 buttons · 45 sliders · 17 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -26,8 +26,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🛒 Shop | 0 | 2 | 0 | 1 | 0 | 2 |
 | 🔧 Misc | 3 | 3 | 1 | 0 | 0 | 2 |
 | 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
-| ⚙️ Settings | 6 | 10 | 6 | 3 | 8 | 7 |
-| **Total** | **85** | **52** | **45** | **15** | **19** | **58** |
+| ⚙️ Settings | 6 | 11 | 6 | 5 | 8 | 8 |
+| **Total** | **85** | **53** | **45** | **17** | **19** | **59** |
 
 ---
 
@@ -498,6 +498,13 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - ☑️ **🔘 Button Press Effects** — Buttons squash when pressed and spring back. Turn off for a flat look *(on by default)*
 - ☑️ **✨ Floating Button Effects** — Glowing outline, hover grow, press squash, and a spin when tapped *(on by default)*
 
+### 🎛️ Walver H7B (UI engine)
+
+> *live info block*
+
+- 📋 **🧩 UI Framework** — H7B (default) or the legacy window. Switching needs one re-execute to rebuild the UI *(default "H7B")*
+- 📋 **🎨 H7B Theme** — Walver Dark, Light, Void, Ocean, Blood, Meow, NoLag or Legacy palette *(default "Walver Dark")*
+
 ### 🎨 UI
 
 - 📋 **🎨 Theme** — Nebula Violet (default), Abyss Ocean, Ember Gold or the classic Darker *(default "Nebula Violet")*
@@ -506,7 +513,7 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 > *live info block*
 
 
-### 🗂️ Config v2 (profiles + clipboard)
+### 🗂️ Config v3 (profiles + clipboard)
 
 > *live info block*
 
@@ -517,7 +524,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🔘 **📂 Load Profile**
 - 🔘 **🗑️ Delete Profile**
 - 🔘 **📤 Export Config To Clipboard** — JSON (schema 2) copied to clipboard - paste it anywhere to back it up
-- 🔘 **📥 Import Config From Clipboard** — Accepts schema 2 JSON and migrates old keys; re-execute to apply everything
+- 🔘 **📥 Import Config From Clipboard** — Accepts schema 3, 2 and 1 JSON and migrates old keys; re-execute to apply everything
+- 🔘 **♻️ Reset All Settings** — Restores every shipped default and clears profiles, keybinds and waypoints
 
 ### ⌨️ Keybinds
 
