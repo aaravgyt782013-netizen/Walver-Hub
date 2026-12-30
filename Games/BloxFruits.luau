@@ -16,7 +16,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.2.3"
+local VERSION = "v2.2.4"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -243,6 +243,11 @@ local Settings = {
 	SafeMode = true,
 	RandomBreaks = true,
 	Theme = "Nebula Violet",
+	-- UI effects (v2.2.4)
+	WindowAnimation = "Paint Pop",
+	AnimationSpeed = 100,
+	FloatingFX = true,
+	ElementFX = true,
 	-- Tween system (v2.2.2)
 	TweenMode = "Smooth",
 	TweenThroughWalls = true,
@@ -2375,6 +2380,61 @@ local function LoadImageAsset(url, filename)
 	return nil
 end
 
+--// [27b] UI effects (v2.2.4) ---------------------------------------------------
+-- BEGIN UI effects
+local UIFX = {}
+
+-- Screen point the window grows from: the floating logo's center (nil until it exists).
+function UIFX.Origin()
+	local btn = Gen.WalverToggleBtn
+	if btn and btn.Parent then
+		local p = btn.AbsolutePosition
+		local s = btn.AbsoluteSize
+		return Vector2.new(p.X + s.X / 2, p.Y + s.Y / 2)
+	end
+	return nil
+end
+
+-- Push the animation settings into the window. Safe to call at any time.
+function UIFX.ApplyWindow(win)
+	if not win or type(win.SetAnimation) ~= "function" then
+		return
+	end
+	pcall(function()
+		win:SetAnimation({
+			Style = Settings.WindowAnimation,
+			Speed = (tonumber(Settings.AnimationSpeed) or 100) / 100,
+			Origin = UIFX.Origin,
+			Elements = Settings.ElementFX == true,
+		})
+	end)
+end
+
+-- Idle glow on the floating button. Turning it off stops the glow.
+function UIFX.ApplyFloating()
+	local stroke = Gen.WalverToggleStroke
+	if not stroke then
+		return
+	end
+	if Gen.WalverToggleGlow then
+		pcall(function()
+			Gen.WalverToggleGlow:Cancel()
+		end)
+		Gen.WalverToggleGlow = nil
+	end
+	stroke.Transparency = 0
+	if Settings.FloatingFX then
+		local glow = game:GetService("TweenService"):Create(
+			stroke,
+			TweenInfo.new(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+			{ Transparency = 0.6 }
+		)
+		glow:Play()
+		Gen.WalverToggleGlow = glow
+	end
+end
+-- END UI effects
+
 --// [28] UI bootstrap -----------------------------------------------------------
 local Library = LoadLua("Library/main.luau")
 if not Library or not Library.MakeWindow then
@@ -2438,6 +2498,7 @@ end
 pcall(function()
 	Window:NewMinimizer(Enum.KeyCode.RightControl)
 end)
+UIFX.ApplyWindow(Window)
 
 -- Config bindings: sync saved flags back into Settings after the UI is built.
 local Bindings = {}
@@ -3948,6 +4009,64 @@ SettingsTab:AddSlider({
 })
 Bind("AttackDelayTenths", "Walver_AttackDelay")
 
+SettingsTab:AddSection("🎬 Animations")
+SettingsTab:AddDropdown({
+	Name = "🎬 Window Animation",
+	Description = "Paint Pop = the window grows out of the floating logo with a paint splash. Slide, Zoom, or Off",
+	Options = { "Paint Pop", "Slide", "Zoom", "Off" },
+	Default = Settings.WindowAnimation,
+	Flag = "Walver_WindowAnimation",
+	Callback = function(v)
+		Settings.WindowAnimation = v
+		UIFX.ApplyWindow(Window)
+	end,
+})
+Bind("WindowAnimation", "Walver_WindowAnimation", function()
+	UIFX.ApplyWindow(Window)
+end)
+SettingsTab:AddSlider({
+	Name = "⏩ Animation Speed %",
+	Description = "100 = normal. Higher is faster, lower is slower. Applies to the window",
+	Min = 50,
+	Max = 200,
+	Increment = 10,
+	Default = Settings.AnimationSpeed,
+	Flag = "Walver_AnimationSpeed",
+	Callback = function(v)
+		Settings.AnimationSpeed = v
+		UIFX.ApplyWindow(Window)
+	end,
+})
+Bind("AnimationSpeed", "Walver_AnimationSpeed", function()
+	UIFX.ApplyWindow(Window)
+end)
+SettingsTab:AddToggle({
+	Name = "🔘 Button Press Effects",
+	Description = "Buttons squash when pressed and spring back. Turn off for a flat look",
+	Default = Settings.ElementFX,
+	Flag = "Walver_ElementFX",
+	Callback = function(v)
+		Settings.ElementFX = v
+		UIFX.ApplyWindow(Window)
+	end,
+})
+Bind("ElementFX", "Walver_ElementFX", function()
+	UIFX.ApplyWindow(Window)
+end)
+SettingsTab:AddToggle({
+	Name = "✨ Floating Button Effects",
+	Description = "Glowing outline, hover grow, press squash, and a spin when tapped",
+	Default = Settings.FloatingFX,
+	Flag = "Walver_FloatingFX",
+	Callback = function(v)
+		Settings.FloatingFX = v
+		UIFX.ApplyFloating()
+	end,
+})
+Bind("FloatingFX", "Walver_FloatingFX", function()
+	UIFX.ApplyFloating()
+end)
+
 SettingsTab:AddSection("🎨 UI")
 SettingsTab:AddDropdown({
 	Name = "🎨 Theme",
@@ -4073,6 +4192,7 @@ task.spawn(function()
 	gui.Name = "WalverHubToggle"
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = 999999
+	gui.IgnoreGuiInset = true
 
 	local parented = false
 	pcall(function()
@@ -4120,6 +4240,41 @@ task.spawn(function()
 	end)
 
 	Gen.WalverToggleGui = gui
+	Gen.WalverToggleBtn = btn
+	Gen.WalverToggleStroke = stroke
+
+	-- Button motion: grows on hover, squashes on press, springs back, spins on tap.
+	local TweenService = game:GetService("TweenService")
+	local bscale = Instance.new("UIScale")
+	bscale.Scale = 1
+	bscale.Parent = btn
+	local hovering = false
+	local spinTween = nil
+	local function Ease(obj, prop, value, seconds, style, dir)
+		local tw = TweenService:Create(obj, TweenInfo.new(seconds, style, dir), { [prop] = value })
+		tw:Play()
+		return tw
+	end
+	btn.MouseEnter:Connect(function()
+		hovering = true
+		Ease(bscale, "Scale", 1.12, 0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	end)
+	btn.MouseLeave:Connect(function()
+		hovering = false
+		Ease(bscale, "Scale", 1, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	end)
+	btn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if Settings.FloatingFX then
+				Ease(bscale, "Scale", 0.88, 0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			end
+		end
+	end)
+	btn.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			Ease(bscale, "Scale", (hovering and 1.12 or 1), 0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		end
+	end)
 
 	-- Drag + tap detection
 	local dragging = false
@@ -4150,7 +4305,18 @@ task.spawn(function()
 	btn.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			if dragging and not moved and Alive() then
-				-- Tap: open / close the hub UI
+				-- Tap: open / close the hub UI, with a quick spin
+				if Settings.FloatingFX then
+					if spinTween then
+						pcall(function()
+							spinTween:Cancel()
+						end)
+					end
+					spinTween = Ease(btn, "Rotation", btn.Rotation + 360, 0.55, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+					spinTween.Completed:Connect(function()
+						btn.Rotation = 0
+					end)
+				end
 				pcall(function()
 					Window:Minimize()
 				end)
@@ -4158,6 +4324,8 @@ task.spawn(function()
 			dragging = false
 		end
 	end)
+
+	UIFX.ApplyFloating()
 end)
 
 --// [31b] Low-HP escape -----------------------------------------------------------

@@ -31,6 +31,13 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.2.4
+
+- **🎬 Window animation.** The window pops out of the floating logo button with a paint splash and folds back into it when closed. Styles: Paint Pop (default), Slide, Zoom, or Off. Speed is 50–200%. Settings → 🎬 Animations.
+- **🔘 Button press effects.** Buttons squash when pressed and spring back. Turn off in Settings → 🎬 Animations.
+- **✨ Floating button.** Glowing outline, hover grow, press squash, and a spin on tap. Turn off in Settings → 🎬 Animations.
+- **Harness only.** The animations are checked with a mock harness, not in Roblox yet. Confirm them live.
+
 ## What's new in v2.2.3
 
 - **🐙 Sea beast options.** Sea Beast Filter (name parts such as `Leviathan`), Sea Beast Hover Height, and Sea Beast Max Fight time are all configurable in the Boss tab.

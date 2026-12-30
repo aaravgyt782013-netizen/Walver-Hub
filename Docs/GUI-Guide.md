@@ -194,6 +194,21 @@ Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everythin
 - **Tap** → opens/closes the whole hub window (same as RightControl).
 - **Drag** → moves anywhere on screen (a 8-pixel wiggle threshold separates tap from drag).
 - Lives outside your character, so respawning doesn't remove it.
+- **Hover** → the logo grows slightly. **Press** → it squashes. **Tap** → it spins.
+- The glowing outline pulses. Turn the effects off in Settings → 🎬 Animations.
+
+## 🎬 Animations (v2.2.4)
+
+The window opens by growing out of the floating logo with a paint splash, and closes by folding back into it. Settings → 🎬 Animations:
+
+| Setting | What it does |
+|---|---|
+| 🎬 Window Animation | Paint Pop (default, grows from the logo with a splash), Slide (drops in from above), Zoom (small scale-in), or Off (instant). |
+| ⏩ Animation Speed % (default 100, 50–200) | Higher is faster. Applies to the window. |
+| 🔘 Button Press Effects (default on) | Buttons squash when pressed and spring back. |
+| ✨ Floating Button Effects (default on) | Glowing outline, hover grow, press squash, and a spin on tap. |
+
+Tapping the logo again during an animation reverses it right away. Open animations are checked with a mock harness only. Confirm them in Roblox.
 
 ---
 
