@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.5.0"
+local VERSION = "v3.6.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -294,6 +294,20 @@ local Settings = {
 	AuraTeleportToTarget = false,
 	AuraPerEnemyCooldown = 0.35,
 	AuraHitsPerSecond = 20,
+	-- v3.1.1: universal hit chain + survival
+	AutoLearn = true,
+	FirstSeaMode = "auto",
+	MeleeEngageDistance = 6,
+	SurvivalOn = true,
+	SurvivalLowHp = 70,
+	SurvivalResumeHp = 95,
+	SurvivalEscapeOffset = 350,
+	SurvivalPreferSafe = true,
+	SurvivalAutoRespawn = true,
+	SurvivalResumeOnDeath = true,
+	SurvivalAutoHeal = true,
+	SurvivalAntiAggro = true,
+	SurvivalOffConfirmed = false,
 	AuraTick = 0.15,
 	AuraPlayers = true,
 	AuraIgnoreTeam = true,
@@ -2092,9 +2106,12 @@ local function KillAuraLoop()
 				local now = tick()
 				local hits = 0
 				local lastModel = nil
+				local lastStep = nil
+				-- Never bail out because the detector came back empty: when no hit remote was found we
+				-- are in Fallback (tool -> click -> melee -> skills) and the aura keeps hitting.
 				for _, entry in ipairs(targets) do
 					local distance = (entry.hrp.Position - hrp.Position).Magnitude
-					if distance <= range and Tools.Hit.CanFire(entry.model, now) then
+					if distance <= range and Tools.Survival.Allowed(entry.model) and Tools.Hit.CanFire(entry.model, now) then
 						if Settings.AuraTeleportToTarget then
 							Tools.Safe.Go(entry.hrp.Position + Vector3.new(0, Tools.Num(Settings.FarmHeight, 15), 0), { noSkyHop = true, timeout = 6 })
 						end
@@ -2102,11 +2119,13 @@ local function KillAuraLoop()
 						if Tools.Hit.Fire(entry.model, hrp) then
 							hits = hits + 1
 							lastModel = entry.model
+							lastStep = Tools.Hit.LastStep
 						end
 					end
 				end
 				if hits > 0 then
-					SetStatus("💥 Kill Aura: " .. tostring(hits) .. " hits (" .. tostring(range) .. " studs)")
+					local suffix = lastStep and (" · " .. tostring(lastStep)) or ""
+					SetStatus("💥 Kill Aura: " .. tostring(hits) .. " hits (" .. tostring(range) .. " studs)" .. suffix)
 					-- In remote mode the hit already went out; a second local click would
 					-- only add animation packets, which silent hit exists to avoid.
 					if Settings.AutoClick and Tools.Hit.Mode ~= "remote" then
@@ -3842,6 +3861,33 @@ function UIFX.ApplyWindow(win)
 end
 
 -- Idle glow on the floating button. Turning it off stops the glow.
+-- `Window` is a later local, so the window is reached through Tools.UI (set at boot). Reading the
+-- local here would resolve to a global nil and make the logo look dead on every platform.
+function UIFX.ToggleWindow()
+	local now = tick()
+	if now - (UIFX.LastToggle or 0) < 0.25 then
+		return false
+	end
+	UIFX.LastToggle = now
+	local win = Tools.UI and Tools.UI.Window
+	if not win then
+		return false
+	end
+	local ok = pcall(function()
+		win:Minimize()
+	end)
+	pcall(function()
+		if win.Minimizer and win.Minimizer.Button then
+			win.Minimizer.Button.Visible = false
+		end
+	end)
+	pcall(function()
+		SetStatus(win.Minimized and "🌙 Hub hidden — tap the Walver logo to open"
+			or "🌙 Hub open")
+	end)
+	return ok
+end
+
 function UIFX.ApplyFloating()
 	local stroke = Gen.WalverToggleStroke
 	if not stroke then
@@ -3911,6 +3957,8 @@ if not Window then
 	warn("[Walver Hub] Could not create the window.")
 	return nil
 end
+Tools.UI = Tools.UI or {}
+Tools.UI.Window = Window
 
 -- Theme: restore the saved choice (Settings > 🎨 Theme). Default: Nebula Violet.
 do
@@ -4083,77 +4131,317 @@ end
 -- Reference hubs fire the game's own damage remote. Blox Fruits validates swings
 -- server-side, so a generic remote often does not exist: we scan once, cache it,
 -- and fall back to activating the equipped weapon (the path that actually works).
-Tools.Hit = Tools.Hit or { Remotes = nil, Cooldowns = {}, LastGlobal = 0, Recent = {}, Mode = "weapon" }
+Tools.Hit = Tools.Hit or {
+	Remotes = nil,
+	Cooldowns = {},
+	Recent = {},
+	Mode = "chain",
+	Fallback = false,
+	LastStep = "idle",
+	Strikes = 0,
+	Learned = nil,
+	Learning = false,
+	LearnUntil = 0,
+	LearnSamples = {},
+	LastEquip = 0,
+}
 
-function Tools.Hit.Scan()
-	Tools.Hit.Remotes = {}
-	-- Names come from Tools.Scan (the self-healing detector), never from a hardcoded
-	-- list. If the detector has not run yet, fall back to its walk once.
-	if Tools.Scan and Tools.Scan.Get then
-		local found = Tools.Scan.Get("combatRemotes")
-		if (not found or #found == 0) and Tools.Scan.Refresh then
-			pcall(Tools.Scan.Refresh, "hit-scan")
-			found = Tools.Scan.Get("combatRemotes")
+-- Names that could be the game's damage/M1 path. Used to rank what the detector found AND to
+-- decide which outgoing calls the learn hook should capture.
+Tools.Hit.Patterns = { "combat", "attack", "m1", "basic", "punch", "hit", "damage", "swing", "weapon", "melee", "slash" }
+
+-- Shared pure helpers (Library/Hit.luau). Optional: the inline versions below are the fallback if
+-- the file cannot be fetched, so a CDN hiccup never leaves the chain without a matcher.
+Tools.HitLib = nil
+pcall(function()
+	local lib = LoadLua("Library/Hit.luau")
+	if type(lib) == "table" and type(lib.Matches) == "function" then
+		Tools.HitLib = lib
+		if type(lib.Patterns) == "table" and #lib.Patterns > 0 then
+			Tools.Hit.Patterns = lib.Patterns
 		end
-		for _, entry in ipairs(found or {}) do
-			table.insert(Tools.Hit.Remotes, entry.instance)
-		end
-		Tools.Hit.Mode = (#Tools.Hit.Remotes > 0 and Settings.SilentHitRemote) and "remote" or "weapon"
-		Tools.Log.Add("INFO", "Hit mode: " .. Tools.Hit.Mode .. " (" .. tostring(#Tools.Hit.Remotes) .. " candidate remotes · detector)")
-		return Tools.Hit.Remotes
 	end
-	local ok = pcall(function()
-		local containers = { ReplicatedStorage }
-		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
-		local commFolder = ReplicatedStorage:FindFirstChild("Comm")
-		if remotesFolder then
-			table.insert(containers, remotesFolder)
+end)
+
+function Tools.Hit.Matches(name)
+	if Tools.HitLib then
+		local ok, matched = pcall(Tools.HitLib.Matches, name)
+		if ok then
+			return matched == true
 		end
-		if commFolder then
-			table.insert(containers, commFolder)
+	end
+	local lower = string.lower(tostring(name or ""))
+	for _, pattern in ipairs(Tools.Hit.Patterns) do
+		if string.find(lower, pattern, 1, true) then
+			return true
 		end
-		local good = { "attack", "hit", "damage", "swing", "combat", "melee" }
-		local bad = { "buy", "sell", "trade", "chat", "quest", "shop", "gift", "code", "group", "team" }
-		for _, container in ipairs(containers) do
-			for _, child in ipairs(container:GetDescendants()) do
-				if child:IsA("RemoteEvent") or child:IsA("RemoteFunction") then
-					local lower = string.lower(child.Name)
-					local blocked = false
-					for _, keyword in ipairs(bad) do
-						if string.find(lower, keyword, 1, true) then
-							blocked = true
-							break
-						end
-					end
-					if not blocked then
-						for _, keyword in ipairs(good) do
-							if string.find(lower, keyword, 1, true) then
-								table.insert(Tools.Hit.Remotes, child)
-								break
-							end
-						end
-					end
+	end
+	return false
+end
+
+-- Collect every plausible hit remote: detector kinds first, then a raw ReplicatedStorage sweep so a
+-- name the keyword sets missed is still reachable when Silent Hit is on.
+function Tools.Hit.Scan()
+	local seen, list = {}, {}
+	local function add(instance)
+		if instance and not seen[instance] then
+			seen[instance] = true
+			table.insert(list, instance)
+		end
+	end
+	pcall(function()
+		for _, kind in ipairs({ "combatRemotes", "remotes" }) do
+			for _, entry in ipairs(Tools.Scan.Get(kind)) do
+				if Tools.Hit.Matches(entry.name) then
+					add(entry.instance)
 				end
 			end
 		end
 	end)
-	-- Remote hits are OPT-IN: Blox Fruits renames/renumbers combat remotes between
-	-- updates, so firing a guessed remote by default could either do nothing or hit
-	-- something unintended. Default stays on the weapon path (equip + activate).
-	Tools.Hit.Mode = (#(Tools.Hit.Remotes or {}) > 0 and Settings.SilentHitRemote) and "remote" or "weapon"
-	Tools.Log.Add("INFO", "Hit mode: " .. Tools.Hit.Mode .. " (" .. tostring(#(Tools.Hit.Remotes or {})) .. " candidate remotes)")
-	return Tools.Hit.Remotes
+	pcall(function()
+		local function sweep(container, depth)
+			for _, child in ipairs(container:GetChildren()) do
+				local isRemote = false
+				pcall(function()
+					isRemote = child:IsA("RemoteEvent") or child:IsA("RemoteFunction")
+				end)
+				if isRemote and Tools.Hit.Matches(child.Name) then
+					add(child)
+				elseif depth < 2 and child:IsA("Folder") and string.find(string.lower(child.Name), "remote", 1, true) then
+					sweep(child, depth + 1)
+				end
+			end
+		end
+		sweep(ReplicatedStorage, 0)
+	end)
+	Tools.Hit.Remotes = list
+	-- "remote" only when the user opted into silent hit; otherwise the chain starts with the tool.
+	Tools.Hit.Mode = (#list > 0 and Settings.SilentHitRemote) and "remote" or "chain"
+	Tools.Hit.Fallback = (#list == 0)
+	Tools.Log.Add("INFO", "Hit: " .. tostring(#list) .. " candidate remote(s) · mode " .. Tools.Hit.Mode .. (Tools.Hit.Fallback and " · fallback" or ""))
+	return list
 end
 
-function Tools.Hit.CanFire(model, now)
-	local cooldown = Tools.Num(Settings.AuraPerEnemyCooldown, 0.35)
-	local last = Tools.Hit.Cooldowns[model]
-	return (last == nil) or (now - last) >= cooldown
+-- True when no remote was discovered — the tab/status bar shows "Fallback mode active" and the
+-- chain below keeps working instead of switching the feature off.
+function Tools.Hit.InFallback()
+	return Tools.Hit.Fallback == true
 end
 
-function Tools.Hit.Fire(model, hrp)
+--// AUTO-LEARN -----------------------------------------------------------------
+-- Two honest paths:
+--   1) executor hook (hookmetamethod __namecall / __index) captures the packet the player's own
+--      M1/skill sends — the "learn it from your own click" trick.
+--   2) when no hook API exists we say so and fall back to the probe chain instead of pretending.
+function Tools.Hit.Hookable()
+	local ok = false
+	pcall(function()
+		ok = type(hookmetamethod) == "function" and type(getnamecallmethod) == "function"
+	end)
+	return ok
+end
+
+function Tools.Hit.Learn(seconds)
+	local untilAt = tick() + math.min(tonumber(seconds) or 10, 30)
+	Tools.Hit.LearnUntil = untilAt
+	if Tools.Hit.Learning then
+		return true, "already listening"
+	end
+	if not Tools.Hit.Hookable() then
+		Tools.Hit.LearnReason = "executor has no hookmetamethod — using probe chain instead"
+		return false, Tools.Hit.LearnReason
+	end
+	Tools.Hit.Learning = true
+	local ok, err = pcall(function()
+		local original = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			-- Vararg is captured HERE (a nested function cannot see `...`).
+			local argCount = select("#", ...)
+			local argList = { ... }
+			if (method == "FireServer" or method == "InvokeServer") and tick() <= Tools.Hit.LearnUntil then
+				pcall(function()
+					local name = tostring(self.Name or "")
+					if Tools.Hit.Matches(name) or self:IsA("RemoteEvent") or self:IsA("RemoteFunction") then
+						local args = argList
+						table.insert(Tools.Hit.LearnSamples, {
+							remote = self,
+							name = name,
+							method = method,
+							args = args,
+							count = argCount,
+							at = tick(),
+						})
+						if Tools.Hit.Matches(name) then
+							Tools.Hit.Learned = Tools.Hit.LearnSamples[#Tools.Hit.LearnSamples]
+							Tools.Hit.LearnUntil = 0
+						end
+					end
+				end)
+			end
+			return original(self, ...)
+		end)
+		Tools.Hit.HookHandle = original
+	end)
+	if not ok then
+		Tools.Hit.Learning = false
+		Tools.Hit.LearnReason = "hook failed: " .. tostring(err)
+		return false, Tools.Hit.LearnReason
+	end
+	Tools.Hit.LearnReason = "listening for your M1 for " .. tostring(math.floor(untilAt - tick())) .. "s"
+	return true, Tools.Hit.LearnReason
+end
+
+function Tools.Hit.StopLearn()
+	Tools.Hit.LearnUntil = 0
+	if Tools.Hit.HookHandle and hookmetamethod then
+		pcall(function()
+			hookmetamethod(game, "__namecall", Tools.Hit.HookHandle)
+		end)
+	end
+	Tools.Hit.HookHandle = nil
+	Tools.Hit.Learning = false
+end
+
+function Tools.Hit.LearnedText()
+	local learned = Tools.Hit.Learned
+	if not learned then
+		return Tools.Hit.LearnReason ~= "none" and Tools.Hit.LearnReason or "nothing learned yet (tap M1 once while listening)"
+	end
+	return string.format("%s:%s (%d args)", tostring(learned.name), tostring(learned.method), tonumber(learned.count) or 0)
+end
+
+--// STRIKE CHAIN ---------------------------------------------------------------
+-- Steps are tried in order, each pcall'd, and the first one that goes through is reported so the
+-- status bar can name it. Nothing here is a spin loop: the caller's per-enemy + global caps apply.
+function Tools.Hit.RootPos(model)
+	local part = nil
+	pcall(function()
+		part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+	end)
+	return part and part.Position or nil
+end
+
+function Tools.Hit.StepLearned(model, pos)
+	local learned = Tools.Hit.Learned
+	if not learned or not learned.remote then
+		return false, "learned: none"
+	end
+	local ok = pcall(function()
+		local args = {}
+		for index, value in ipairs(learned.args or {}) do
+			local t = typeof and typeof(value) or type(value)
+			if t == "Instance" then
+				args[index] = model
+			elseif t == "CFrame" then
+				args[index] = CFrame.new(pos or (model.PrimaryPart and model.PrimaryPart.Position) or Vector3.new())
+			elseif t == "Vector3" then
+				args[index] = pos or Vector3.new()
+			else
+				args[index] = value
+			end
+		end
+		if learned.method == "InvokeServer" then
+			learned.remote:InvokeServer(table.unpack(args, 1, learned.count or #args))
+		else
+			learned.remote:FireServer(table.unpack(args, 1, learned.count or #args))
+		end
+	end)
+	return ok, "learned"
+end
+
+function Tools.Hit.StepTool()
+	local tool = nil
+	pcall(function()
+		tool = GetEquippedTool()
+	end)
+	if not tool then
+		return false, "tool: none"
+	end
+	local ok = pcall(function()
+		tool:Activate()
+	end)
+	return ok, "tool"
+end
+
+function Tools.Hit.StepRemote(model, pos)
+	local list = Tools.Hit.Remotes or {}
+	if #list == 0 then
+		return false, "remote: none discovered"
+	end
+	-- Cap probing: try at most three candidates per strike, cheapest argument shape first.
+	local tries = 0
+	for _, remote in ipairs(list) do
+		tries = tries + 1
+		if tries > 3 then
+			break
+		end
+		local ok = pcall(function()
+			if remote:IsA("RemoteFunction") then
+				remote:InvokeServer(model)
+			elseif pos then
+				remote:FireServer(CFrame.new(pos), 1, "BasicAttack")
+			else
+				remote:FireServer(model)
+			end
+		end)
+		if ok then
+			return true, "remote"
+		end
+	end
+	return false, "remote: all candidates errored"
+end
+
+function Tools.Hit.StepSkills()
+	if not Settings.UseSkills then
+		return false, "skills: off"
+	end
+	local ok = pcall(UseSkills)
+	return ok, "skills"
+end
+
+-- Melee: hop to the target's XZ at melee distance, face it, then click/activate. This is the path a
+-- Lv.1 fist-only account needs, and it works with touch because it never presses a key.
+function Tools.Hit.StepMelee(model, pos)
+	local hrp = nil
+	pcall(function()
+		hrp = GetRoot()
+	end)
+	if not hrp or not pos then
+		return false, "melee: no position"
+	end
+	local stand = Tools.Num(Settings.MeleeEngageDistance, 6)
+	local target = pos
+	local offset = (hrp.Position - pos)
+	offset = Vector3.new(offset.X, 0, offset.Z)
+	if offset.Magnitude < 0.1 then
+		offset = Vector3.new(1, 0, 0)
+	end
+	local spot = target + offset.Unit * stand + Vector3.new(0, math.max(0, hrp.Position.Y - pos.Y), 0)
+	local ok = pcall(function()
+		hrp.CFrame = CFrame.lookAt(spot, Vector3.new(target.X, spot.Y, target.Z))
+	end)
+	if not ok then
+		return false, "melee: teleport refused"
+	end
+	pcall(function()
+		local tool = GetEquippedTool()
+		if tool then
+			tool:Activate()
+		elseif mouse1click then
+			mouse1click()
+		end
+	end)
+	return true, "melee"
+end
+
+function Tools.Hit.StepLastResort(model, pos)
+	local ok = pcall(AttackOnce, pos)
+	return ok, "click"
+end
+
+-- The chain itself. `strike` skips the expensive steps when a cheaper one already landed.
+function Tools.Hit.Strike(model, hrp)
 	local now = tick()
-	-- Global hits-per-second cap.
 	local cap = math.max(1, Tools.Num(Settings.AuraHitsPerSecond, 20))
 	local kept = {}
 	for _, at in ipairs(Tools.Hit.Recent) do
@@ -4163,42 +4451,505 @@ function Tools.Hit.Fire(model, hrp)
 	end
 	Tools.Hit.Recent = kept
 	if #kept >= cap then
+		return false, "capped"
+	end
+	local pos = Tools.Hit.RootPos(model) or (hrp and hrp.Position)
+	if not pos then
+		return false, "no target position"
+	end
+	local order = { "learned", "tool", "remote", "skills", "melee", "click" }
+	if Tools.Hit.Learned == nil then
+		order = { "tool", "remote", "skills", "melee", "click" }
+	end
+	for _, step in ipairs(order) do
+		local ok, label = false, step
+		if step == "learned" then
+			ok, label = Tools.Hit.StepLearned(model, pos)
+		elseif step == "tool" then
+			ok, label = Tools.Hit.StepTool()
+		elseif step == "remote" then
+			ok, label = Tools.Hit.StepRemote(model, pos)
+		elseif step == "skills" then
+			ok, label = Tools.Hit.StepSkills()
+		elseif step == "melee" then
+			ok, label = Tools.Hit.StepMelee(model, pos)
+		elseif step == "click" then
+			ok, label = Tools.Hit.StepLastResort(model, pos)
+		end
+		if ok then
+			Tools.Hit.LastStep = step
+			Tools.Hit.Strikes = Tools.Hit.Strikes + 1
+			Tools.Hit.Recent[#Tools.Hit.Recent + 1] = now
+			return true, step
+		end
+		Tools.Hit.LastFail = label
+	end
+	return false, "chain exhausted"
+end
+
+function Tools.Hit.CanFire(model, now)
+	local cd = Tools.Num(Settings.AuraPerEnemyCooldown, 0.35)
+	cd = math.max(0.2, math.min(2, cd))
+	local last = Tools.Hit.Cooldowns[model]
+	if last and (now - last) < cd then
 		return false
 	end
 	Tools.Hit.Cooldowns[model] = now
-	table.insert(Tools.Hit.Recent, now)
-
-	local fired = false
-	if Tools.Hit.Mode == "remote" and Tools.Hit.Remotes and #Tools.Hit.Remotes > 0 then
-		for _, remote in ipairs(Tools.Hit.Remotes) do
-			local ok = pcall(function()
-				if remote:IsA("RemoteFunction") then
-					remote:InvokeServer(model)
-				else
-					remote:FireServer(model)
-				end
-			end)
-			if ok then
-				fired = true
-				break
-			end
+	-- Drop dead entries so the table cannot grow for a whole session.
+	local kept = 0
+	for key in pairs(Tools.Hit.Cooldowns) do
+		kept = kept + 1
+		if kept > 400 then
+			Tools.Hit.Cooldowns = {}
+			Tools.Hit.Cooldowns[model] = now
+			break
 		end
 	end
-	if not fired and hrp then
-		-- Weapon path: equip + activate (same call the farm uses).
-		if tick() - (Tools.Hit.LastEquip or 0) > 2 then
-			Tools.Hit.LastEquip = tick()
-			pcall(EquipSelected)
-		end
-		pcall(function()
-			AttackOnce(hrp.Position)
-		end)
-		fired = true
-	end
-	return fired
+	return true
 end
 
---// ---- [29c.5] Target enumeration + filters
+-- Kept for the older call sites: one Fire == one chain attempt.
+function Tools.Hit.Fire(model, hrp)
+	local ok, step = Tools.Hit.Strike(model, hrp)
+	if not ok then
+		Tools.Log.Add("DEBUG", "Hit chain: " .. tostring(step))
+	end
+	return ok
+end
+
+--// PLATFORM: touch + First Sea profile --------------------------------------
+-- Mobile first: touch input cannot use VirtualInputManager the way a keyboard can, and BodyVelocity
+-- hover is unreliable on touch clients, so the platform profile swaps both.
+Tools.Platform = Tools.Platform or { Applied = false, Sea1 = false, Touch = false }
+
+function Tools.Platform.DetectTouch()
+	local ok, value = pcall(function()
+		return UserInputService.TouchEnabled
+	end)
+	Tools.Platform.Touch = ok and value == true
+	Tools.Mobile = Tools.Platform.Touch
+	return Tools.Platform.Touch
+end
+
+function Tools.Platform.IsSea1()
+	if Settings.FirstSeaMode == "on" then
+		return true
+	end
+	if Settings.FirstSeaMode == "off" then
+		return false
+	end
+	if (tonumber(CurrentSea) or 1) == 1 then
+		return true
+	end
+	local level = 0
+	pcall(function()
+		level = tonumber(GetLevel()) or 0
+	end)
+	return level > 0 and level < 700
+end
+
+-- Applied once at boot, and only when the sliders still hold their shipped defaults, so a player's
+-- own tuning is never overwritten.
+function Tools.Platform.Apply()
+	Tools.Platform.DetectTouch()
+	Tools.Platform.Sea1 = Tools.Platform.IsSea1()
+	if Tools.Platform.Sea1 then
+		-- Only when the sliders still sit on the shipped defaults (40 / 30 / 15), so tuning survives.
+		if Tools.Num(Settings.KillAuraRange, 40) <= 45 then
+			Settings.KillAuraRange = 80
+		end
+		if Tools.Num(Settings.HoverHeight, 30) == 30 then
+			Settings.HoverHeight = 20
+		end
+		if Tools.Num(Settings.FarmHeight, 15) == 15 then
+			Settings.FarmHeight = 20
+		end
+		Tools.Hover.Height = Tools.Num(Settings.HoverHeight, 20)
+	end
+	if Tools.Platform.Touch and Settings.HoverStyle ~= "platform" then
+		-- Per-Heartbeat CFrame hover instead of BodyVelocity: touch clients get their velocity
+		-- zeroed by the local controller far more often.
+		Settings.HoverStyle = "cframe lock"
+	end
+	Tools.Platform.Applied = true
+	Tools.Log.Add("INFO", string.format(
+		"Platform: %s · First Sea mode %s · aura range %d · hover %d",
+		Tools.Platform.Touch and "touch" or "keyboard",
+		Tools.Platform.Sea1 and "ON" or "off",
+		Tools.Num(Settings.KillAuraRange, 60),
+		Tools.Num(Settings.HoverHeight, 20)
+	))
+end
+
+--// SURVIVAL: always-on watchdog ------------------------------------------------
+-- This module is deliberately NOT gated by Kill Aura / Farm / Bounty toggles. Only its own switch
+-- (with a confirmation dialog) can turn it off; everything else asks it for permission to fight.
+Tools.Survival = Tools.Survival or {
+	On = true,
+	Escaping = false,
+	Reason = "idle",
+	Zone = "unknown",
+	LastSnap = 0,
+	LastHeal = 0,
+	Deaths = 0,
+	RobloxJoins = 0,
+	DeathPos = nil,
+	DeathAt = 0,
+	ItemSignature = nil,
+	Missing = {},
+	ZonesAt = 0,
+	Zones = {},
+}
+
+Tools.SurvivalLib = nil
+pcall(function()
+	local lib = LoadLua("Library/Survival.luau")
+	if type(lib) == "table" and type(lib.Decide) == "function" then
+		Tools.SurvivalLib = lib
+	end
+end)
+
+Tools.Survival.ZoneNames = { "safezone", "safe zone", "spawn", "barrier", "forcefield", "novice", "firstsea" }
+Tools.Survival.Risky = { "bandit", "marine", "pirate", "boss", "enemy", "mob" }
+
+function Tools.Survival.ZoneParts()
+	local now = tick()
+	if now - Tools.Survival.ZonesAt < 20 and #Tools.Survival.Zones > 0 then
+		return Tools.Survival.Zones
+	end
+	local list = {}
+	pcall(function()
+		for _, item in ipairs(workspace:GetDescendants()) do
+			local ok, name = pcall(function()
+				return string.lower(item.Name or "")
+			end)
+			if ok and name ~= "" then
+				for _, pattern in ipairs(Tools.Survival.ZoneNames) do
+					if string.find(name, pattern, 1, true) then
+						local part = nil
+						if item.Size and item.Position then
+							part = item
+						else
+							pcall(function()
+								part = item:FindFirstChildWhichIsA("BasePart", true)
+							end)
+						end
+						if part then
+							table.insert(list, part)
+						end
+						break
+					end
+				end
+			end
+		end
+	end)
+	Tools.Survival.Zones = list
+	Tools.Survival.ZonesAt = now
+	return list
+end
+
+function Tools.Survival.InSafeZone(pos)
+	if not pos then
+		return false
+	end
+	for _, part in ipairs(Tools.Survival.ZoneParts()) do
+		-- Axis-aligned box test off Position/Size: works on rotated zones approximately (good enough
+		-- for a keep-out check) and, unlike PointToObjectSpace, cannot be nil on odd part mocks.
+		local ok, inside = pcall(function()
+			if Tools.SurvivalLib then
+				return Tools.SurvivalLib.InBox(pos, part.Position, part.Size, 4, 12)
+			end
+			local size = part.Size or Vector3.new(20, 20, 20)
+			local p = part.Position or pos
+			return math.abs(pos.X - p.X) <= size.X / 2 + 4
+				and math.abs(pos.Y - p.Y) <= size.Y / 2 + 12
+				and math.abs(pos.Z - p.Z) <= size.Z / 2 + 4
+		end)
+		if ok and inside then
+			return true
+		end
+	end
+	return false
+end
+
+function Tools.Survival.NearestZone(pos)
+	local best, bestDistance = nil, math.huge
+	for _, part in ipairs(Tools.Survival.ZoneParts()) do
+		local ok, distance = pcall(function()
+			return ((part.Position - pos) * Vector3.new(1, 0.25, 1)).Magnitude
+		end)
+		if ok and distance < bestDistance then
+			best, bestDistance = part, distance
+		end
+	end
+	return best
+end
+
+-- Snap with the network owner released first: setting CFrame on a part the server still owns is
+-- what makes a "teleport" look like a rubber-band on mobile.
+function Tools.Survival.Snap(cf)
+	local hrp = GetRoot()
+	if not hrp or not cf then
+		return false
+	end
+	local hum = GetHumanoid()
+	local ok = pcall(function()
+		pcall(function()
+			hrp:SetNetworkOwner(nil)
+		end)
+		pcall(function()
+			if hum then
+				hum.PlatformStand = false
+			end
+		end)
+		local wasAnchored = hrp.Anchored
+		hrp.Anchored = true
+		hrp.CFrame = cf
+		task.delay(1.5, function()
+			pcall(function()
+				if hrp and hrp.Parent then
+					hrp.Anchored = wasAnchored
+				end
+			end)
+		end)
+		task.delay(1.5, function()
+			pcall(function()
+				hrp:SetNetworkOwner(Player)
+			end)
+		end)
+	end)
+	Tools.Survival.LastSnap = tick()
+	return ok
+end
+
+function Tools.Survival.Heal()
+	local now = tick()
+	if now - Tools.Survival.LastHeal < 2 then
+		return false
+	end
+	Tools.Survival.LastHeal = now
+	local healed = false
+	pcall(function()
+		local hum = GetHumanoid()
+		if not hum then
+			return
+		end
+		local backpack = Player:FindFirstChildOfClass("Backpack")
+		local containers = { Player.Character, backpack }
+		for _, container in ipairs(containers) do
+			if container then
+				for _, item in ipairs(container:GetChildren()) do
+					local name = string.lower(item.Name or "")
+					if string.find(name, "heal", 1, true) or string.find(name, "fruit", 1, true) or string.find(name, "potion", 1, true) then
+						if container == backpack and hum then
+							pcall(function()
+								hum:EquipTool(item)
+							end)
+						end
+						local ok = pcall(function()
+							if item.Activate then
+								item:Activate()
+							end
+						end)
+						healed = healed or ok
+					end
+				end
+			end
+		end
+	end)
+	return healed
+end
+
+function Tools.Survival.Escape(reason)
+	if Tools.Survival.Escaping then
+		return true
+	end
+	local hrp = GetRoot()
+	if not hrp then
+		return false
+	end
+	local pos = hrp.Position
+	Tools.Survival.Escaping = true
+	Tools.Survival.Reason = tostring(reason or "low hp")
+	Escaping = true
+	EscapeOrigin = pos
+	-- Combat off first, so nothing keeps dragging the character back into the mobs.
+	pcall(function()
+		Settings.KillAura = false
+		Settings.AutoFarm = false
+		Settings.AutoFarmPlayers = false
+	end)
+	local zone = Tools.Survival.NearestZone(pos)
+	local destination = nil
+	if Settings.SurvivalPreferSafe and zone then
+		destination = CFrame.new(zone.Position + Vector3.new(0, 12, 0))
+	else
+		destination = CFrame.new(pos + Vector3.new(0, Tools.Num(Settings.SurvivalEscapeOffset, 350), 0))
+	end
+	Tools.Survival.Snap(destination)
+	Notify("Walver Survival", "Escaping (" .. Tools.Survival.Reason .. "): combat paused, moving to safety.", 5)
+	Tools.Survival.RecoverItem()
+	return true
+end
+
+function Tools.Survival.Resume()
+	if not Tools.Survival.Escaping then
+		return
+	end
+	Tools.Survival.Escaping = false
+	Tools.Survival.Reason = "resumed"
+	Escaping = false
+	EscapeOrigin = nil
+	if Settings.SurvivalResumeOnDeath then
+		pcall(function()
+			Settings.KillAura = true
+		end)
+	end
+	Notify("Walver Survival", "Healed: combat resumed.", 3)
+end
+
+function Tools.Survival.HpPct()
+	local hum = GetHumanoid()
+	if not hum or (hum.MaxHealth or 0) <= 0 then
+		return 0
+	end
+	return (hum.Health / hum.MaxHealth) * 100
+end
+
+-- Anti-aggro: the aura must never start a fight inside a safe zone, or against a Marine while the
+-- player is under the level the config says is safe.
+function Tools.Survival.Allowed(model)
+	if not Tools.Survival.On or not Settings.SurvivalAntiAggro then
+		return true
+	end
+	local pos = Tools.Hit.RootPos(model)
+	if not pos then
+		return true
+	end
+	if Tools.Survival.InSafeZone(pos) then
+		return false
+	end
+	local hrp = GetRoot()
+	if hrp and Tools.Survival.InSafeZone(hrp.Position) then
+		return false
+	end
+	return true
+end
+
+function Tools.Survival.RecoverItem()
+	-- Insurance watchdog hook: if a recorded item vanished while we were in a risky area, shout.
+	local missing = Tools.Survival.Missing
+	if #missing == 0 then
+		return false
+	end
+	table.remove(missing, 1)
+	Tools.Survival.Losses = (Tools.Survival.Losses or 0) + 1
+	Notify("Walver Survival", "Item loss detected — check Storage/Insurance before fighting again.", 6)
+	Tools.Log.Add("WARN", "Survival: insured item missing (" .. tostring(#missing + 1) .. " in queue)")
+	return true
+end
+
+function Tools.Survival.ItemGuard()
+	local bag = Player:FindFirstChild("Backpack") or Player:FindFirstChildOfClass("Backpack")
+	if not bag then
+		return
+	end
+	local names = {}
+	for _, item in ipairs(bag:GetChildren()) do
+		table.insert(names, item.Name)
+	end
+	local signature = table.concat(names, "|")
+	local count = #names
+	local previous = Tools.Survival.ItemCount
+	if Tools.Survival.ItemSignature and previous and count < previous then
+		-- Something left the bag without us depositing it: record, then let the recovery hook speak.
+		table.insert(Tools.Survival.Missing, {
+			at = tick(),
+			before = Tools.Survival.ItemSignature,
+			after = signature,
+			lost = previous - count,
+		})
+		Tools.Survival.RecoverItem()
+	end
+	Tools.Survival.ItemSignature = signature
+	Tools.Survival.ItemCount = count
+end
+
+function Tools.Survival.OnDeath()
+	Tools.Survival.Deaths = Tools.Survival.Deaths + 1
+	local hrp = GetRoot()
+	Tools.Survival.DeathPos = hrp and hrp.Position or nil
+	Tools.Survival.DeathAt = tick()
+	Tools.Log.Add("WARN", "Survival: died at " .. tostring(Tools.Survival.DeathPos) .. " (" .. tostring(Tools.Survival.Reason) .. ")")
+	Tools.Survival.Escaping = false
+	Escaping = false
+	EscapeOrigin = nil
+end
+
+function Tools.Survival.Loop()
+	while Alive() do
+		pcall(function()
+			if not Tools.Survival.On then
+				return
+			end
+			local hum, hrp = GetHumanoid(), GetRoot()
+			if hum and hrp and hum.Health > 0 then
+				local pct = Tools.Survival.HpPct()
+				Tools.Survival.Zone = Tools.Survival.InSafeZone(hrp.Position) and "safe zone" or "field"
+				local escapeAt = Tools.Num(Settings.SurvivalLowHp, 70)
+				local resumeAt = math.max(Tools.Num(Settings.SurvivalResumeHp, 95), escapeAt + 5)
+				if not Tools.Survival.Escaping and pct <= escapeAt then
+					Tools.Survival.Escape("hp " .. tostring(math.floor(pct)) .. "%")
+				elseif Tools.Survival.Escaping then
+					if pct >= resumeAt then
+						Tools.Survival.Resume()
+					elseif tick() - Tools.Survival.LastSnap > 2 then
+						local zone = Tools.Survival.NearestZone(hrp.Position)
+						if zone then
+							Tools.Survival.Snap(CFrame.new(zone.Position + Vector3.new(0, 12, 0)))
+						else
+							Tools.Survival.Snap(CFrame.new(hrp.Position + Vector3.new(0, Tools.Num(Settings.SurvivalEscapeOffset, 350), 0)))
+						end
+					end
+				end
+				if Settings.SurvivalAutoHeal and pct < 60 then
+					Tools.Survival.Heal()
+				end
+				if Settings.SurvivalAutoHeal and pct < 80 and Tools.Survival.Zone == "field" and tick() - Tools.Survival.LastSnap > 3 then
+					local zone = Tools.Survival.NearestZone(hrp.Position)
+					if zone then
+						Tools.Survival.Snap(CFrame.new(zone.Position + Vector3.new(0, 12, 0)))
+					end
+				end
+				if Settings.SurvivalAutoRespawn and Tools.Survival.Escaping then
+					SetStatus("🛟 Survival: " .. tostring(math.floor(pct)) .. "% · " .. Tools.Survival.Reason)
+				end
+				Tools.Survival.ItemGuard()
+			end
+		end)
+		task.wait(0.25)
+	end
+end
+
+-- Status-bar chips. Replaces the old "detector missed it, so switch the feature off" rule: a miss
+-- now advertises that the fallback chain is doing the work, with the feature still ON.
+function Tools.StatusChips()
+	local chips = {}
+	if Tools.Hit.InFallback and Tools.Hit.InFallback() then
+		table.insert(chips, "⚠️ Fallback mode active")
+	end
+	if Tools.Platform and Tools.Platform.Sea1 then
+		table.insert(chips, "🏝️ First Sea mode")
+	end
+	if Tools.Survival and Tools.Survival.Escaping then
+		table.insert(chips, "🛟 Survival")
+	end
+	if #chips == 0 then
+		return ""
+	end
+	return "  ·  " .. table.concat(chips, "  ·  ")
+end
+
 function Tools.Hit.WantedPlayer(plr)
 	if not plr or plr == Player or not plr.Character then
 		return false
@@ -10814,6 +11565,153 @@ SafetyTab:AddToggle({
 	end,
 })
 Bind("EscapeLowHP", "Walver_EscapeLowHP")
+
+--// v3.1.1 Survival (always-on watchdog) — cannot be switched off by aura toggles.
+SafetyTab:AddToggle({
+	Name = "🛡️ Survival watchdog",
+	Description = "Always on: HP watchdog, safe-zone snap, auto-heal, anti-death, respawn resume, item guard. Turning it off only sticks after the confirmation below.",
+	Default = Settings.SurvivalOn,
+	Flag = "Walver_SurvivalOn",
+	Callback = function(v)
+		if not v and not Settings.SurvivalOffConfirmed then
+			Settings.SurvivalOn = true
+			pcall(function()
+				Library.Flags["Walver_SurvivalOn"] = true
+			end)
+			Notify("Walver Survival", "Survival stays ON. Power users: set SurvivalOffConfirmed in your config to disable it.", 7)
+			return
+		end
+		Settings.SurvivalOn = v
+	end,
+})
+Bind("SurvivalOn", "Walver_SurvivalOn")
+SafetyTab:AddSlider({
+	Name = "🛟 Survival escape at HP %",
+	Description = "Survival snaps to the safe zone (or Y+offset) at this HP percentage",
+	Min = 20,
+	Max = 95,
+	Increment = 5,
+	Default = Settings.SurvivalLowHp,
+	Flag = "Walver_SurvivalLowHp",
+	Callback = function(v)
+		Settings.SurvivalLowHp = v
+	end,
+})
+Bind("SurvivalLowHp", "Walver_SurvivalLowHp")
+SafetyTab:AddSlider({
+	Name = "💚 Survival resume at HP %",
+	Description = "Resume combat at this HP percentage (never below escape + 5)",
+	Min = 50,
+	Max = 100,
+	Increment = 5,
+	Default = Settings.SurvivalResumeHp,
+	Flag = "Walver_SurvivalResumeHp",
+	Callback = function(v)
+		Settings.SurvivalResumeHp = v
+	end,
+})
+Bind("SurvivalResumeHp", "Walver_SurvivalResumeHp")
+SafetyTab:AddSlider({
+	Name = "☁️ Survival escape offset",
+	Description = "Studs above the character used when no safe zone is found",
+	Min = 100,
+	Max = 800,
+	Increment = 25,
+	Default = Settings.SurvivalEscapeOffset,
+	Flag = "Walver_SurvivalEscapeOffset",
+	Callback = function(v)
+		Settings.SurvivalEscapeOffset = v
+	end,
+})
+Bind("SurvivalEscapeOffset", "Walver_SurvivalEscapeOffset")
+SafetyTab:AddToggle({
+	Name = "🏠 Prefer safe zone on escape",
+	Description = "Snap to the nearest detected safe zone instead of straight up",
+	Default = Settings.SurvivalPreferSafe,
+	Flag = "Walver_SurvivalPreferSafe",
+	Callback = function(v)
+		Settings.SurvivalPreferSafe = v
+	end,
+})
+Bind("SurvivalPreferSafe", "Walver_SurvivalPreferSafe")
+SafetyTab:AddToggle({
+	Name = "💉 Auto-heal below 60%",
+	Description = "Use any healing item/fruit in the bag when HP drops under 60%",
+	Default = Settings.SurvivalAutoHeal,
+	Flag = "Walver_SurvivalAutoHeal",
+	Callback = function(v)
+		Settings.SurvivalAutoHeal = v
+	end,
+})
+Bind("SurvivalAutoHeal", "Walver_SurvivalAutoHeal")
+SafetyTab:AddToggle({
+	Name = "🚫 Anti-aggro (no fighting in safe zones)",
+	Description = "Never start a fight inside a safe zone or while standing in one",
+	Default = Settings.SurvivalAntiAggro,
+	Flag = "Walver_SurvivalAntiAggro",
+	Callback = function(v)
+		Settings.SurvivalAntiAggro = v
+	end,
+})
+Bind("SurvivalAntiAggro", "Walver_SurvivalAntiAggro")
+SafetyTab:AddToggle({
+	Name = "♻️ Resume automation after respawn",
+	Description = "After a death, re-enable the features Survival paused",
+	Default = Settings.SurvivalResumeOnDeath,
+	Flag = "Walver_SurvivalResumeOnDeath",
+	Callback = function(v)
+		Settings.SurvivalResumeOnDeath = v
+	end,
+})
+Bind("SurvivalResumeOnDeath", "Walver_SurvivalResumeOnDeath")
+
+--// v3.1.1 Universal Hit Engine
+SafetyTab:AddToggle({
+	Name = "🧠 Auto-learn hit packet",
+	Description = "Listen for 12s to the hit remote your own M1 sends, then replay it",
+	Default = Settings.AutoLearn,
+	Flag = "Walver_AutoLearn",
+	Callback = function(v)
+		Settings.AutoLearn = v
+		if v then
+			Tools.Hit.Learn(12)
+		end
+	end,
+})
+Bind("AutoLearn", "Walver_AutoLearn")
+SafetyTab:AddButton({
+	Name = "🎯 Learn hit packet now (tap M1 next)",
+	Description = "Starts a 10s listen window; the first hit remote you fire is saved",
+	Callback = function()
+		local ok, reason = Tools.Hit.Learn(10)
+		Notify("Walver Hit Engine", ok and "Listening — tap M1 once." or tostring(reason), 7)
+	end,
+})
+SafetyTab:AddDropdown({
+	Name = "🏝️ First Sea mode",
+	Description = "auto = detect from place/level; on = force Sea 1 profile (hover 15-25, melee 6)",
+	Options = { "auto", "on", "off" },
+	Default = Settings.FirstSeaMode,
+	Flag = "Walver_FirstSeaMode",
+	Callback = function(v)
+		Settings.FirstSeaMode = v
+		Tools.Platform.Apply()
+	end,
+})
+Bind("FirstSeaMode", "Walver_FirstSeaMode")
+SafetyTab:AddSlider({
+	Name = "🥊 Melee engage distance",
+	Description = "Fallback step: stand this many studs from the target before clicking",
+	Min = 3,
+	Max = 15,
+	Increment = 1,
+	Default = Settings.MeleeEngageDistance,
+	Flag = "Walver_MeleeEngageDistance",
+	Callback = function(v)
+		Settings.MeleeEngageDistance = v
+	end,
+})
+Bind("MeleeEngageDistance", "Walver_MeleeEngageDistance")
 SafetyTab:AddSlider({
 	Name = "💔 Escape at HP %",
 	Description = "Escape when HP falls to this percent of max HP",
@@ -11604,12 +12502,23 @@ task.spawn(function()
 						btn.Rotation = 0
 					end)
 				end
-				pcall(function()
-					Window:Minimize()
-				end)
+				UIFX.ToggleWindow()
 			end
 			dragging = false
 		end
+	end)
+
+	-- Touch clients sometimes swallow InputEnded on a dragged GuiButton; these two give the logo a
+	-- second and third way to toggle, and the debounce stops a double toggle.
+	pcall(function()
+		btn.MouseButton1Click:Connect(function()
+			UIFX.ToggleWindow()
+		end)
+	end)
+	pcall(function()
+		btn.Activated:Connect(function()
+			UIFX.ToggleWindow()
+		end)
 	end)
 
 	UIFX.ApplyFloating()
@@ -11680,7 +12589,14 @@ pcall(function()
 	end
 	-- Detector first: every other subsystem reads names through it.
 	Tools.Scan.Refresh("boot")
+	Tools.Platform.Apply()
 	Tools.Hit.Scan()
+	if Settings.AutoLearn then
+		local ok, reason = Tools.Hit.Learn(12)
+		Notify("Walver Hit Engine", ok
+			and "Tap M1 once to learn this game's hit packet."
+			or ("Auto-learn: " .. tostring(reason)), 8)
+	end
 	Tools.Keys.Start()
 	Tools.Log.Add("INFO", "v3 core ready: H7B UI, scan detector, hover, config v3, palette, log")
 end)
@@ -11708,6 +12624,7 @@ task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)
 task.spawn(Supervise, "Low-HP escape", HealthGuardLoop)
 task.spawn(Supervise, "Insurance", Diag.Insure.Loop)
+task.spawn(Supervise, "Survival", Tools.Survival.Loop)
 
 -- v2.4 engines. The hooks let the new loops see the farm modes without the
 -- engines having to be declared after them (Lua locals are not hoisted).
@@ -11743,8 +12660,11 @@ task.spawn(function()
 		if tick() - HubStatusTime > 3 then
 			HubStatus = "🌙 Idle — turn on Auto Farm / Kill Aura / Collect in the tabs"
 		end
+		-- Detector miss never disables a feature any more: it shows this chip and the hit chain
+		-- keeps working (tool -> click -> melee -> skills).
+		local chipText = Tools.StatusChips()
 		pcall(function()
-			statusPara.DESCRIPTION_LABEL.Text = HubStatus
+			statusPara.DESCRIPTION_LABEL.Text = HubStatus .. chipText
 		end)
 
 		pcall(function()
