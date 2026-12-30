@@ -194,6 +194,39 @@ Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everythin
 - **Tap** → opens/closes the whole hub window (same as RightControl).
 - **Drag** → moves anywhere on screen (a 8-pixel wiggle threshold separates tap from drag).
 - Lives outside your character, so respawning doesn't remove it.
+- **Hover** → the logo grows slightly. **Press** → it squashes. **Tap** → it spins.
+- The glowing outline pulses. Turn the effects off in Settings → 🎬 Animations.
+
+## 🛡️ Item insurance (v2.3.0)
+
+Safety tab → 🛡️ Item Insurance.
+
+| Control | What it does |
+|---|---|
+| 🛡️ Item Insurance (toggle) | Turns the watch on. Off by default. |
+| 🔁 Recovery Method | How to get a missing item back: **Farm Nearest Mobs** (mobs drop items), **Collect Fruit** (fruit spawns in the world), or **Auto Boss** (boss drops). Pick the one that matches where the item comes from. |
+| ➕ Add Item to Insurance | Type a name and press Enter. Partial names work: `Kitsune` matches `Kitsune-Kitsune`. |
+| 🛡️ Insure Equipped Item | Adds the tool you are holding. |
+| 🧹 Clear Insurance List | Removes every insured item. |
+
+How it works: every 3 seconds the hub checks your backpack and held tool. An item counts as lost after 3 checks in a row without it (about 9 seconds). Respawning and dying do not count as a loss. While an item is missing, the chosen method runs until it is back. You get a notification for "missing" and for "recovered".
+
+Limit: the recovery method has to match where the item comes from. The hub cannot buy items, craft them, or complete raids, and item names come from the tool names in your backpack.
+
+---
+
+## 🎬 Animations (v2.2.4)
+
+The window opens by growing out of the floating logo with a paint splash, and closes by folding back into it. Settings → 🎬 Animations:
+
+| Setting | What it does |
+|---|---|
+| 🎬 Window Animation | Paint Pop (default, grows from the logo with a splash), Slide (drops in from above), Zoom (small scale-in), or Off (instant). |
+| ⏩ Animation Speed % (default 100, 50–200) | Higher is faster. Applies to the window. |
+| 🔘 Button Press Effects (default on) | Buttons squash when pressed and spring back. |
+| ✨ Floating Button Effects (default on) | Glowing outline, hover grow, press squash, and a spin on tap. |
+
+Tapping the logo again during an animation reverses it right away. Open animations are checked with a mock harness only. Confirm them in Roblox.
 
 ---
 

@@ -788,6 +788,7 @@ ag.__index=ag
 
 local ah={}
 ah.__index=ah
+ah.FX={Press=true}
 
 local ai={}
 ai.__index=ai
@@ -1960,6 +1961,25 @@ local az=av.Debounce or av.Cooldown
 local aA=V[self]
 local aB,aC,aD=am(self,aw,ax,UDim2.new(1,-20,0,0))
 
+-- Press feedback: squash on press, springy release. Toggled by ah.FX.Press.
+local aPress=Instance.new("UIScale")
+aPress.Scale=1
+aPress.Parent=aB
+local function aPop(scale,seconds,style,dir)
+if not ah.FX.Press then return end
+game:GetService("TweenService"):Create(aPress,TweenInfo.new(seconds,style,dir),{Scale=scale}):Play()
+end
+aB.InputBegan:Connect(function(input)
+if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+aPop(0.95,0.08,Enum.EasingStyle.Quad,Enum.EasingDirection.Out)
+end
+end)
+aB.InputEnded:Connect(function(input)
+if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+aPop(1,0.32,Enum.EasingStyle.Back,Enum.EasingDirection.Out)
+end
+end)
+
 local aE=E("ImageLabel",aB,{
 Size=UDim2.new(0,14,0,14),
 Position=UDim2.new(1,-10,0.5),
@@ -3093,9 +3113,261 @@ self.SelectedTab=av
 end
 end
 
-function ag:Minimize()
-ab.Visible=not ab.Visible
+-- ===== Window motion BEGIN (v2.2.4) ============================================
+-- How the window opens and closes: "Paint Pop" (grows out of the floating logo with
+-- a paint splash), "Slide", "Zoom", or "Off". Everything is written with plain
+-- arguments so it can be tested outside Roblox. ag:Minimize() calls ag._Motion.Run.
+ag._Motion={}
+
+function ag._Motion.ClampSpeed(speed)
+local n=tonumber(speed)or 1
+if n<0.25 then
+n=0.25
+elseif n>3 then
+n=3
 end
+return n
+end
+
+function ag._Motion.Time(base,speed)
+return base/ag._Motion.ClampSpeed(speed)
+end
+
+function ag._Motion.Tween(inst,props,seconds,style,dir)
+local svc=game:GetService("TweenService")
+local tw=svc:Create(inst,TweenInfo.new(seconds,style,dir),props)
+tw:Play()
+return tw
+end
+
+-- Paint splash: a colored disc that spreads out from the button and fades.
+function ag._Motion.Splash(parent,origin,color,seconds)
+local ring=Instance.new("Frame")
+ring.Name="WalverPaintSplash"
+ring.AnchorPoint=Vector2.new(0.5,0.5)
+ring.Position=UDim2.fromOffset(origin.X,origin.Y)
+ring.Size=UDim2.fromOffset(0,0)
+ring.BackgroundColor3=color
+ring.BackgroundTransparency=0.25
+ring.BorderSizePixel=0
+ring.ZIndex=0
+
+local corner=Instance.new("UICorner")
+corner.CornerRadius=UDim.new(1,0)
+corner.Parent=ring
+
+local stroke=Instance.new("UIStroke")
+stroke.Color=color
+stroke.Thickness=6
+stroke.Parent=ring
+
+ring.Parent=parent
+
+local M=ag._Motion
+M.Tween(ring,{Size=UDim2.fromOffset(560,560),BackgroundTransparency=1},seconds,Enum.EasingStyle.Quint,Enum.EasingDirection.Out)
+local last=M.Tween(stroke,{Transparency=1,Thickness=1},seconds,Enum.EasingStyle.Quint,Enum.EasingDirection.Out)
+last.Completed:Connect(function()
+ring:Destroy()
+end)
+end
+
+-- Position that puts the window's center on `point` when scaled by `s`.
+-- (UIScale grows around the AnchorPoint, so the center moves by s*size*(0.5-anchor).)
+function ag._Motion.PosAt(s,point,size,anchor)
+return UDim2.fromOffset(point.X-s*size.X*(0.5-anchor.X),point.Y-s*size.Y*(0.5-anchor.Y))
+end
+
+-- Opens (opening=true) or closes the window. Returns a controller with Cancel().
+-- o: style, speed, rest (UDim2), origin (Vector2), size (Vector2), viewport (Vector2),
+--    anchor (Vector2), scale (UIScale), splashParent, accent (Color3), onDone (function)
+function ag._Motion.Run(frame,opening,o)
+local M=ag._Motion
+local style=o.style or "Paint Pop"
+local speed=o.speed or 1
+local scale=o.scale
+local rest=o.rest
+local size=o.size
+local anchor=o.anchor or Vector2.new(0,0)
+local viewport=o.viewport or Vector2.new(1280,720)
+local tweens={}
+local cancelled=false
+local controller={}
+
+local function play(inst,props,base,easing,dir)
+local tw=M.Tween(inst,props,M.Time(base,speed),easing,dir)
+table.insert(tweens,tw)
+return tw
+end
+
+if style=="Off" then
+frame.Visible=opening
+scale.Scale=1
+frame.Position=rest
+controller.Finished=true
+controller.Cancel=function()end
+if o.onDone then
+o.onDone()
+end
+return controller
+end
+
+local wasVisible=frame.Visible
+local main
+local outOffset=UDim2.new(rest.X.Scale,rest.X.Offset,rest.Y.Scale,rest.Y.Offset-viewport.Y-size.Y)
+
+if opening then
+frame.Visible=true
+if style=="Slide" then
+if not wasVisible then
+frame.Position=outOffset
+end
+main=play(frame,{Position=rest},0.42,Enum.EasingStyle.Quint,Enum.EasingDirection.Out)
+elseif style=="Zoom" then
+if not wasVisible then
+scale.Scale=0.85
+end
+main=play(scale,{Scale=1},0.32,Enum.EasingStyle.Quad,Enum.EasingDirection.Out)
+else
+if not wasVisible then
+scale.Scale=0.05
+frame.Position=M.PosAt(0.05,o.origin,size,anchor)
+end
+play(frame,{Position=rest},0.42,Enum.EasingStyle.Quint,Enum.EasingDirection.Out)
+main=play(scale,{Scale=1},0.42,Enum.EasingStyle.Back,Enum.EasingDirection.Out)
+if o.splashParent then
+M.Splash(o.splashParent,o.origin,o.accent,M.Time(0.6,speed))
+end
+end
+else
+if style=="Slide" then
+main=play(frame,{Position=outOffset},0.32,Enum.EasingStyle.Quint,Enum.EasingDirection.In)
+elseif style=="Zoom" then
+main=play(scale,{Scale=0.85},0.22,Enum.EasingStyle.Quad,Enum.EasingDirection.In)
+else
+play(frame,{Position=M.PosAt(0.05,o.origin,size,anchor)},0.3,Enum.EasingStyle.Quint,Enum.EasingDirection.In)
+main=play(scale,{Scale=0.05},0.3,Enum.EasingStyle.Back,Enum.EasingDirection.In)
+if o.splashParent then
+M.Splash(o.splashParent,o.origin,o.accent,M.Time(0.45,speed))
+end
+end
+end
+
+main.Completed:Connect(function()
+if cancelled then
+return
+end
+if not opening then
+frame.Visible=false
+end
+scale.Scale=1
+frame.Position=rest
+if o.onDone then
+o.onDone()
+end
+end)
+
+controller.Cancel=function()
+cancelled=true
+for _,tw in ipairs(tweens) do
+pcall(function()
+tw:Cancel()
+end)
+end
+end
+return controller
+end
+
+-- Settings from the hub: { Style=, Speed= (1 = normal), Origin= function() -> Vector2 }
+function ag:SetAnimation(av)
+if type(av)~="table" then
+return
+end
+local cfg=self._motionCfg or {}
+self._motionCfg=cfg
+if av.Style~=nil then
+cfg.Style=tostring(av.Style)
+end
+if av.Speed~=nil then
+cfg.Speed=tonumber(av.Speed)or 1
+end
+if av.Origin~=nil then
+cfg.Origin=av.Origin
+end
+if av.Elements~=nil then
+ah.FX.Press=av.Elements==true
+end
+end
+
+function ag:Minimize()
+local frame=ab
+if not frame then
+return
+end
+local cfg=self._motionCfg or{}
+local running=self._motion
+local closing=frame.Visible and not self._motionClosing
+
+-- Remember the resting spot, unless a motion is mid-way (then the spot is already saved).
+if not running then
+self._restPos=frame.Position
+end
+if running then
+running.Cancel()
+self._motion=nil
+end
+
+local origin=nil
+if type(cfg.Origin)=="function" then
+local ok,res=pcall(cfg.Origin)
+if ok and typeof(res)=="Vector2" then
+origin=res
+end
+end
+local cam=workspace.CurrentCamera
+local viewport=(cam and cam.ViewportSize)or Vector2.new(1280,720)
+if not origin then
+origin=viewport/2
+end
+
+local scale=frame:FindFirstChild("MotionScale")
+if not scale then
+scale=Instance.new("UIScale")
+scale.Name="MotionScale"
+scale.Scale=1
+scale.Parent=frame
+end
+
+local accentOk,accent=pcall(function()
+return w(s.CurrentTheme,"Colors.Primary")
+end)
+if not accentOk or typeof(accent)~="Color3" then
+accent=Color3.fromRGB(124,92,255)
+end
+
+self._motionClosing=closing
+local rest=self._restPos or frame.Position
+local ctl=ag._Motion.Run(frame,not closing,{
+style=cfg.Style or "Paint Pop",
+speed=cfg.Speed or 1,
+rest=rest,
+origin=origin,
+size=Vector2.new(frame.Size.X.Offset,frame.Size.Y.Offset),
+viewport=viewport,
+anchor=frame.AnchorPoint,
+scale=scale,
+splashParent=I,
+accent=accent,
+onDone=function()
+self._motion=nil
+self._motionClosing=false
+end,
+})
+-- "Off" finishes inside Run, before we get here. Only keep motions still running.
+if not ctl.Finished then
+self._motion=ctl
+end
+end
+-- ===== Window motion END ========================================================
 
 function ag:MakeTab(av)
 local aw=av[1]or av.Name or av.Title

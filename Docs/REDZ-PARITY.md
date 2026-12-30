@@ -28,7 +28,7 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 | Mastery | Fruit and sword mastery farm | ❌ (Auto Farm Nearest is the closest option) | — |
 | Race | Race V4 (Temple of Time, Mirage, Dojo, Belt) | ❌ | — |
 | Ship | Auto Ship (ship raids) | ❌ | — |
-| Insurance | "Insurance" feature | ❓ not defined. Tell us what it does and it can be added | — |
+| Insurance | Item insurance: list items to protect. If one goes missing for ~9s, the hub grinds to get it back | ✅ (v2.3.0, not live-tested) | Safety → 🛡️ Item Insurance |
 | Teleport | Islands, NPCs, safe spots | ✅ | Teleport |
 | Safety | Anti-AFK, staff auto-leave, auto-rejoin, safe mode, random breaks | ✅ | Safety, Misc |
 | UI | Themes, Info tab, Diagnostics report | ✅ | Settings, Info |
