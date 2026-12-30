@@ -7,23 +7,25 @@ controls). Nothing here is copied from Redz: equivalent behaviour is implemented
 
 Status legend: ✅ implemented · 🟨 partial · ❌ not implemented · 🧪 mock-tested only (no live proof yet)
 
-## At a glance (v3.13.0)
+## At a glance (v3.14.0)
 
 | | Count |
 | - | ----- |
 | **Ours only** — we ship it, Redz's public list does not advertise it | **22** |
 | **Shared** — both hubs list it, ours is implemented | **15** |
-| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **4** |
+| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **3** |
 
 The 17, in the order you picked:
 
 | Release | # | What is left |
 | ------- | - | ------------ |
-| **v3.14 utility** | 1 | 📦 Auto Store Fruit |
-| | 2 | 🗡️ Auto Saber |
-| | 3 | 🏃 Race Awakening V2–V4 |
-| | 4 | 🥋 Auto buy Haki / fighting styles |
-| **still open (not yet scheduled)** | 5 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) — needs the island walk-through from you |
+| **open** | 1 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) — needs the island walk-through from you |
+| **guided (needs your steps)** | 2 | 🗡️ Auto Saber — machine built (travel + NPC + reward stop); the *quest* order is a text box until you confirm it |
+| | 3 | 🏃 Race V2–V4 — checklist + travel/NPC automation built; the ritual steps are yours to fill |
+
+**Done in v3.14.0 (utility parity):** 📦 Auto Store Fruit with three modes (keep N / store all / keep
+favourites), 🥋 Auto Buy Haki (Buso/Ken/Geppo/Soru/All) and 🥋 Auto Buy Style (8 styles) with a money
+floor, queue-safe InvokeCommF, 🗡️ Auto Saber machine, 🏃 Race V2–V4 checklist machine.
 
 **Done in v3.13.0 (farm parity):** 🎯 Farm Mode (Level/Chest/Fruit/Boss/Nearest/Chest+Fruit),
 🎒 chest + fruit in one pass, 📈 Fast Level with level cap, 🔁 Endless master switch, 🧲 Bring
@@ -81,11 +83,11 @@ behaviour instead of guessing.
 | 2 | 👁️ **Auto Ken / Observation Haki** | ✅ v3.12 — tap/hold/ken+dodge, key+range+cooldown | done |
 | 3 | 🎯 **Aimbot variants** (camera lock, FOV, prediction) | ✅ v3.12 — pixel FOV, prediction, smoothing, camera lock | done |
 | 4 | 💥 **Kill Aura presets** (range, hit-mode, ignore list) | ✅ v3.12 — Balanced/Redz Sphere/Void Aggressive/Legit/Rage | done |
-| 5 | 📦 **Auto Store Fruit** (inventory fill / always) | 🟨 (Storage module picks items) | v3.14 — dedicated store-fruit loop |
-| 6 | 🗡️ **Auto Saber** quest chain | ❌ | v3.14 — needs the exact quest steps from you |
-| 7 | 🏃 **Auto Race Awakening / Race V2-V3** | ❌ | v3.14 — needs the ritual step list |
+| 5 | 📦 **Auto Store Fruit** (inventory fill / always) | ✅ v3.14 — mode + favourites + money-safe loop | done |
+| 6 | 🗡️ **Auto Saber** quest chain | 🟨 v3.14 — machine built (island/NPC/reward stop); quest order still needs your steps | guided |
+| 7 | 🏃 **Auto Race Awakening / Race V2-V4** | 🟨 v3.14 — checklist + travel/NPC automation; ritual steps need your input | guided |
 | 8 | 🎲 **Auto Gacha / fruit gamble** | 🟨 (Christmas gacha only) | v3.13 — generic buy-and-gamble loop |
-| 9 | 🥋 **Auto buy Haki / fighting styles** | ❌ | v3.14 — shop + teacher handling |
+| 9 | 🥋 **Auto buy Haki / fighting styles** | ✅ v3.14 — droplists + money floor + retry | done |
 | 10 | 🏝️ **Chest farm mode** in Auto Farm | ✅ v3.13 — 🎯 Farm Mode dropdown (7 values) | done |
 | 11 | 🔁 **Endless / never-stop modes** | ✅ v3.13 — 🔁 Endless re-arms raids/quests/farm mode | done |
 | 12 | 🌐 **Server hop presets** (region / low ping / newest) | ✅ v3.13 — Lowest/Highest/Newest/Random + Hop button | done |
