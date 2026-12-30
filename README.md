@@ -31,6 +31,38 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.15.1 — 🩺 crash / freeze hardening (read this if it "gets stuck")
+
+You said running it can crash the client or make the game freeze. I went looking for real causes and
+found several, all of them things the v3.12–v3.15 features were doing every tick:
+
+1. **The aimbot was walking the whole workspace 33 times a second.** Every combat loop (`Kill Aura`,
+   `Fast Attack`, `Auto Ken`, `Aimbot`) asked "who is around me?" independently, and `Enumerate` rebuilt
+   that list from the workspace each time. There is now **one shared, cached scan**
+   (`Tools.Hit.Cache`, `Tools.Combat.Scan`, 0.3 s TTL — 0.9 s when the client is struggling). On a
+   phone this alone is the difference between smooth and "stuck".
+2. **Fast Attack could be driven to 0.045 s** — 22 activations a second, which the client can only
+   queue. There is now a **hard floor of 0.07 s** (~14 swings/s at 10×), doubled when the guard says
+   the client is behind.
+3. **The effect purge called `workspace:GetDescendants()`** — on a full Blox Fruits map that builds a
+   50 000-entry array in one frame: a freeze by itself. It is now a **bounded queue** (1 200 objects
+   per pass, 400 when slow) that remembers where it stopped.
+4. **The Sea Lair loop scanned 6 000 nodes every 1.5 s** even when you were nowhere near the lair. It
+   now travels first and only searches when it is plausibly there, with island lookups **cached for
+   20 s**.
+5. **New 🩺 performance guard**: if frames take 3× longer than requested four checks in a row, the hub
+   marks itself throttled, slows the combat scans, the aimbot tick and the purge, and — after 20 s of
+   that — **switches off the expensive optional features** (`Purge Effects`, `Aimbot`, `Fast Attack`,
+   `Sea Lair`, `Auto Saber`, `Race machine`) with a toast naming them. It never touches your farm, ESP
+   or safety modules.
+6. **Stall recording**: a single frame gap over 3 s is logged with the status text at that moment
+   (`Stalls` in `Tools.Perf`, plus a **🩺 Performance** line on ⭐ Info: `frame 0.02s · scans 812 ·
+   purged 4 800 · stalls 0 · ok`). If it ever freezes again, that line and the log entry tell us which
+   feature was running.
+
+**If it still stutters:** open ⭐ Info → 🩺 Performance and tell me the numbers; or press the pause
+hotkey, which stops every loop at once.
+
 ## What's new in v3.15.0 — 🌊 Sea Lairs + the guided machines get their steps
 
 The three items that were left are now in the build. Two of them were *information* gaps, so they ship
