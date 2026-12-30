@@ -68,7 +68,7 @@ Each one needs game-specific names (remotes, NPC names, raid chips, race items).
 - **Bring mobs v2** — placement is in front of the player with spread and caps; `test17` pulls a mob from 150 studs to **8 studs** in front.
 - **Config v2** — save → mutate → load round-trips a value through `WalverHub/config_v2.json`; export writes schema 2 JSON to the clipboard and import restores it; profiles round-trip separately (`test17`).
 - **Keybinds** — exact-name matching means one press toggles once (press L twice with Pause bound to L: on, then off) and "P" can never fire for "LeftShift".
-- **Palette** — installed between `MakeWindow` and the first `MakeTab`, so its index is the real window (215 entries; `Find("hover")` returns 7).
+- **Palette** — installed between `MakeWindow` and the first `MakeTab`, so its index is the real window (216 entries; `Find("hover")` returns 7).
 - **Waypoints** — save at (500,60,500), teleport from the origin lands at **(500,65,500)** via `exact` landing; the dropdown refreshes after save/delete.
 - **Dodge** — 30-stud dodge now moves ~15–30 studs instead of being pulled to the nearest island (the old `NearbyLand` fallback could jump 300+ studs).
 - **Whitelist** — name and user-ID matching both verified against a mock player.

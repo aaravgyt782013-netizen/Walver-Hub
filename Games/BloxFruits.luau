@@ -276,7 +276,6 @@ local Settings = {
 	AuraTick = 0.15,
 	AuraPlayers = true,
 	AuraIgnoreTeam = true,
-	SilentHit = true,
 	SilentHitRemote = false,
 	-- Auto aim / dodge (v2.5)
 	AimEnabled = false,
@@ -3389,7 +3388,7 @@ function Tools.Hit.Scan()
 	-- Remote hits are OPT-IN: Blox Fruits renames/renumbers combat remotes between
 	-- updates, so firing a guessed remote by default could either do nothing or hit
 	-- something unintended. Default stays on the weapon path (equip + activate).
-	Tools.Hit.Mode = (#(Tools.Hit.Remotes or {}) > 0 and Settings.SilentHit and Settings.SilentHitRemote) and "remote" or "weapon"
+	Tools.Hit.Mode = (#(Tools.Hit.Remotes or {}) > 0 and Settings.SilentHitRemote) and "remote" or "weapon"
 	Tools.Log.Add("INFO", "Hit mode: " .. Tools.Hit.Mode .. " (" .. tostring(#(Tools.Hit.Remotes or {})) .. " candidate remotes)")
 	return Tools.Hit.Remotes
 end
@@ -3633,6 +3632,19 @@ function Tools.Hover.Update()
 		if delta > 8 then
 			hrp.CFrame = CFrame.new(hrp.Position.X, targetY, hrp.Position.Z)
 		else
+			-- Smooth XZ: bleed horizontal drift instead of gliding off the spot
+			-- (knockback, conveyor platforms, teammates bumping you).
+			local keep = 0
+			if Settings.SmoothXZ then
+				keep = 0.55
+				pcall(function()
+					local velocity = hrp.AssemblyLinearVelocity
+					if velocity then
+						Tools.Hover.BV.Velocity = Vector3.new(velocity.X * keep, delta * (4 + 8 * strength), velocity.Z * keep)
+						return
+					end
+				end)
+			end
 			Tools.Hover.BV.Velocity = Vector3.new(0, delta * (4 + 8 * strength), 0)
 		end
 	end
@@ -6468,6 +6480,16 @@ CombatTab:AddDropdown({
 	end,
 })
 Bind("CeilingHandling", "Walver_CeilingHandling")
+CombatTab:AddToggle({
+	Name = "↔️ Smooth XZ Follow",
+	Description = "Bleeds horizontal drift while hovering so knockback and moving platforms can't slide you off the spot",
+	Default = Settings.SmoothXZ,
+	Flag = "Walver_SmoothXZ",
+	Callback = function(v)
+		Settings.SmoothXZ = v
+	end,
+})
+Bind("SmoothXZ", "Walver_SmoothXZ")
 
 CombatTab:AddSection("💥 Kill Aura v2 (sphere + silent hit)")
 CombatTab:AddToggle({
@@ -6530,6 +6552,16 @@ CombatTab:AddToggle({
 })
 Bind("AuraPlayers", "Walver_AuraPlayers")
 CombatTab:AddToggle({
+	Name = "🛡️ Ignore Same Team",
+	Description = "Never hit players on your own team even when Aura Hits Players is on",
+	Default = Settings.AuraIgnoreTeam,
+	Flag = "Walver_AuraIgnoreTeam",
+	Callback = function(v)
+		Settings.AuraIgnoreTeam = v
+	end,
+})
+Bind("AuraIgnoreTeam", "Walver_AuraIgnoreTeam")
+CombatTab:AddToggle({
 	Name = "⚡ Hit Through Combat Remotes",
 	Description = "Opt in to silent remote hits. Only enable if your executor's remote list matches this game version - otherwise leaves damage to the equipped weapon",
 	Default = Settings.SilentHitRemote,
@@ -6541,17 +6573,6 @@ CombatTab:AddToggle({
 	end,
 })
 Bind("SilentHitRemote", "Walver_SilentHitRemote")
-CombatTab:AddToggle({
-	Name = "🤐 Silent Hit Remote",
-	Description = "Scan ReplicatedStorage for a damage remote at startup and fire it directly (falls back to weapon activate)",
-	Default = Settings.SilentHit,
-	Flag = "Walver_SilentHit",
-	Callback = function(v)
-		Settings.SilentHit = v
-		Tools.Hit.Scan()
-	end,
-})
-Bind("SilentHit", "Walver_SilentHit")
 
 CombatTab:AddSection("🎯 Aim & Dodge")
 CombatTab:AddToggle({

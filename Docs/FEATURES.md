@@ -3,9 +3,9 @@
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **13 tabs**, **215 interactive controls** in the Third Sea (**214** in First/Second — the
+- **13 tabs**, **216 interactive controls** in the Third Sea (**215** in First/Second — the
   🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 58 section headers and 26 live info blocks (**27** in First/Second — the 🍰 Cake Prince Progress block is the placeholder shown outside the Third Sea).
-- What the running hub builds: 84 toggles · 52 buttons · 45 sliders · 15 dropdowns · 19 text boxes.
+- What the running hub builds: 85 toggles · 52 buttons · 45 sliders · 15 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -17,7 +17,7 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | ⭐ Info | 1 | 6 | 1 | 1 | 0 | 9 |
 | ⚔️ Main | 6 | 3 | 7 | 2 | 0 | 4 |
 | 🎄 Christmas | 13 | 4 | 1 | 0 | 2 | 3 |
-| 💥 Combat | 11 | 0 | 11 | 3 | 0 | 6 |
+| 💥 Combat | 12 | 0 | 11 | 3 | 0 | 6 |
 | 💀 Boss | 9 | 5 | 5 | 1 | 3 | 5 |
 | 🏃 Player | 7 | 1 | 3 | 0 | 0 | 2 |
 | 👁️ ESP | 10 | 1 | 1 | 0 | 0 | 3 |
@@ -27,7 +27,7 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🔧 Misc | 3 | 3 | 1 | 0 | 0 | 2 |
 | 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
 | ⚙️ Settings | 6 | 10 | 6 | 3 | 8 | 7 |
-| **Total** | **84** | **52** | **45** | **15** | **19** | **58** |
+| **Total** | **85** | **52** | **45** | **15** | **19** | **58** |
 
 ---
 
@@ -189,6 +189,7 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🎚️ **🛰️ Hover Height** — Global hover height above the ground *(0–100, step 1; default 30)*
 - 🎚️ **🧲 Anti-Fall Strength** — How hard the hover corrects when you get knocked down *(0–100, step 5; default 80)*
 - 📋 **🚧 Ceiling Handling** *(default "clamp")*
+- ☑️ **↔️ Smooth XZ Follow** — Bleeds horizontal drift while hovering so knockback and moving platforms can't slide you off the spot *(on by default)*
 
 ### 💥 Kill Aura v2 (sphere + silent hit)
 
@@ -197,8 +198,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🎚️ **🚀 Hits Per Second Cap** — Global cap so the aura never becomes a packet cannon *(5–50, step 1; default 20)*
 - 🎚️ **🔁 Aura Tick** — Seconds between aura scans *(0.05–0.5, step 0.05; default 0.15)*
 - ☑️ **👤 Aura Hits Players** — Include other players in the aura sphere (whitelist/friends still respected) *(on by default)*
+- ☑️ **🛡️ Ignore Same Team** — Never hit players on your own team even when Aura Hits Players is on *(on by default)*
 - ☑️ **⚡ Hit Through Combat Remotes** — Opt in to silent remote hits. Only enable if your executor's remote list matches this game version - otherwise leaves damage to the equipped weapon *(off by default)*
-- ☑️ **🤐 Silent Hit Remote** — Scan ReplicatedStorage for a damage remote at startup and fire it directly (falls back to weapon activate) *(on by default)*
 
 ### 🎯 Aim & Dodge
 

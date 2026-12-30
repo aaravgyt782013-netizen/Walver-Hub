@@ -33,7 +33,7 @@ loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))
 
 ## What's new in v2.5.0 — hub-grade parity pass
 
-Everything below is **new controls on top of the v2.4.2 window** (13 tabs, 215 controls now vs 161 before). Baseline toggles, labels, defaults, tab order and the 🎄 Christmas tab position are unchanged.
+Everything below is **new controls on top of the v2.4.2 window** (13 tabs, 216 controls now vs 161 before). Baseline toggles, labels, defaults, tab order and the 🎄 Christmas tab position are unchanged.
 
 - **🛰️ Hover engine (RedzHub-style float).** Kill Aura can lift you to a set height above the ground and hold you there with a velocity lock (or CFrame lock / platform part), with smooth XZ following, anti-fall strength, and a ceiling clamp. Controls: Auto Hover, Hover Height, Hover Style, Anti-Fall Strength, Ceiling Handling, Smooth XZ.
 - **💥 Kill Aura v2 (sphere, not a dome filter).** The scan no longer filters by height, so mobs **below** you are still hit; there is a per-enemy cooldown, a global hits-per-second cap (never a packet cannon), optional teleport-to-target, and optional player targeting that still respects the whitelist. **⚡ Hit Through Combat Remotes is opt-in and OFF by default** — remote names change between game updates, so the default stays on the equipped weapon.
@@ -42,7 +42,7 @@ Everything below is **new controls on top of the v2.4.2 window** (13 tabs, 215 c
 - **🗺️ Waypoints.** Save / teleport / delete named spots. Travel uses the v2.4.2 safe-landing path (`exact` mode: the saved spot is one you already stood on, so it never trades it for "some other island's floor"), and the dropdown refreshes after every save or delete.
 - **🗂️ Config v2 (schema 2).** `WalverHub/config_v2.json`, auto-save every 5 s on change, auto-load on join, named profiles, JSON **export/import through the clipboard**, and a v1 reader that migrates old keys (`RenderDistance → ESP_MaxDistance`, `CollectDistance → CollectRange`, `AuraRange → KillAuraRange`, `HoverHeightFarm → FarmHeight`, …). When an imported value cannot be applied live, the hub says "re-execute to apply" instead of pretending.
 - **⌨️ Rebindable keybinds.** Pause (P), Kill Aura (K), Fly (F), ESP (E), Hover (H), Palette (RightCtrl) — each one a text box, stored in config v2. Key matching is exact-name only, so one press fires one action.
-- **🔎 Command palette.** Type part of any control name and run it. It wraps `Window:MakeTab` + every `Add*` call, so its index is the real window (215 entries), not a hand-written list.
+- **🔎 Command palette.** Type part of any control name and run it. It wraps `Window:MakeTab` + every `Add*` call, so its index is the real window (216 entries), not a hand-written list.
 - **📜 Log & toasts.** A ring buffer (retention slider, verbosity dropdown, Copy Log) that every subsystem writes to, plus a single toast router so notifications are rate-limited instead of spamming.
 - **🤝 Whitelist.** Names, user IDs and friends are excluded from the aura, the player hunter and bring-mobs.
 - **Kept honest:** still **199 of Roblox's 200 top-level locals**, one scheduler, one ESP renderer, one tween engine, pcall'd + rate-limited remote calls, and **default-off** for every detection-sensitive or spend feature.
