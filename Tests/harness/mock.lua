@@ -77,7 +77,30 @@ local function vecOps(mt, class)
 		v.Magnitude = math.sqrt(x * x + y * y + (z or 0) * (z or 0))
 		return setmetatable(v, mt)
 	end
-	mt.__index = { __tostring = function() return class end }
+	local function num2(b)
+		return b.X or 0, b.Y or 0, b.Z or 0
+	end
+	mt.__index = {
+		__tostring = function() return class end,
+		Dot = function(a, b)
+			local bx, by, bz = num2(b)
+			return a.X * bx + a.Y * by + (a.Z or 0) * bz
+		end,
+		Cross = function(a, b)
+			local bx, by, bz = num2(b)
+			local az = a.Z or 0
+			return mk(a.Y * bz - az * by, az * bx - a.X * bz, a.X * by - a.Y * bx)
+		end,
+		Unit = function(a)
+			local m = a.Magnitude
+			if m == 0 then return mk(0, 0, 0) end
+			return mk(a.X / m, a.Y / m, (a.Z or 0) / m)
+		end,
+		Lerp = function(a, b, alpha)
+			local bx, by, bz = num2(b)
+			return mk(a.X + (bx - a.X) * alpha, a.Y + (by - a.Y) * alpha, (a.Z or 0) + (bz - (a.Z or 0)) * alpha)
+		end,
+	}
 	mt.__add = function(a, b)
 		if type(a) == "number" then return mk(a + b.X, a + b.Y, a + (b.Z or 0)) end
 		if type(b) == "number" then return mk(a.X + b, a.Y + b, (a.Z or 0) + b) end
@@ -148,6 +171,12 @@ G.CFrame = {
 				local q = other.Position or other
 				return G.CFrame.new(p.X + (q.X - p.X) * alpha, p.Y + (q.Y - p.Y) * alpha, p.Z + (q.Z - p.Z) * alpha)
 			end,
+			-- Roblox spells it Lerp; the hub uses whichever exists.
+			Lerp = function(self, other, alpha)
+				local p = self.Position
+				local q = other.Position or other
+				return G.CFrame.new(p.X + (q.X - p.X) * alpha, p.Y + (q.Y - p.Y) * alpha, p.Z + (q.Z - p.Z) * alpha)
+			end,
 		}, CFrame)
 	end,
 	Angles = function() return G.CFrame.new(0, 0, 0) end,
@@ -168,6 +197,13 @@ G.CFrame = {
 		return cf
 	end,
 }
+if not math.clamp then
+	math.clamp = function(v, lo, hi)
+		if v < lo then return lo end
+		if v > hi then return hi end
+		return v
+	end
+end
 G.Color3 = {
 	new = function(r, g, b) return setmetatable({ R = r or 0, G = g or 0, B = b or 0 }, Color3) end,
 	fromRGB = function(r, g, b) return G.Color3.new((r or 0) / 255, (g or 0) / 255, (b or 0) / 255) end,
@@ -580,6 +616,47 @@ workspace_.CurrentCamera = newInstance("Camera")
 workspace_.CurrentCamera.Name = "Camera"
 workspace_.CurrentCamera._p.CFrame = G.CFrame.new(0, 10, 0)
 workspace_.CurrentCamera._p.ViewportSize = G.Vector2.new(1920, 1080)
+-- Projection so aimbot FOV code is exercised instead of silently taking the angle fallback.
+function workspace_.CurrentCamera:WorldToViewportPoint(pos)
+	local cf = self._p.CFrame or G.CFrame.new(0, 0, 0)
+	local origin = cf.Position
+	local look = cf.LookVector or G.Vector3.new(0, 0, -1)
+	local rel = G.Vector3.new(pos.X - origin.X, pos.Y - origin.Y, pos.Z - origin.Z)
+	local forward = rel:Dot(look)
+	local vp = self._p.ViewportSize or G.Vector2.new(1920, 1080)
+	if forward <= 0 then
+		return G.Vector3.new(0, 0, forward), false
+	end
+	local x = vp.X / 2 + rel:Dot(G.Vector3.new(1, 0, 0)) * (vp.X / 2) / forward
+	local y = vp.Y / 2 - rel:Dot(G.Vector3.new(0, 1, 0)) * (vp.Y / 2) / forward
+	return G.Vector3.new(x, y, forward), true
+end
+
+-- VirtualInputManager: records synthetic input, so a test can prove a key or click was sent.
+M.keyEvents = {}
+M.mouseEvents = {}
+M.clicks = 0
+local vim = newInstance("Instance")
+vim._class = "VirtualInputManager"
+vim._p.Name = "VirtualInputManager"
+function vim:SendKeyEvent(down, keyCode, repeatKey, sender)
+	table.insert(M.keyEvents, { down = down and true or false, key = tostring(keyCode and keyCode.Name or keyCode) })
+end
+function vim:SendMouseButtonEvent(x, y, button, down, sender, order)
+	table.insert(M.mouseEvents, { x = x, y = y, down = down and true or false })
+end
+M.services.VirtualInputManager = vim
+
+local vuser = newInstance("Instance")
+vuser._class = "VirtualUser"
+vuser._p.Name = "VirtualUser"
+function vuser:CaptureController() end
+function vuser:ClickButton2() end
+M.services.VirtualUser = vuser
+
+G.mouse1click = function()
+	M.clicks = M.clicks + 1
+end
 
 local rs = newInstance("Instance")
 rs._class = "ReplicatedStorage"

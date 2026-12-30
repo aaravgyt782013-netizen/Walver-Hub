@@ -31,6 +31,34 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.12.0 — ⚔️ combat parity: Fast Attack, Auto Ken, Aimbot v2, aura presets
+
+The first of the three parity releases you asked for. Every block takes the approach that the hub
+that does it best uses, instead of one compromise implementation:
+
+- **⚡ Fast Attack** — swings your weapon faster than the game's own delay while a target is in range.
+  Rate **1–10×** and three modes: **Hybrid** (Activate, remote only if Activate throws — our default),
+  **Redz** (Activate at a multiple of the swing delay, fewest packets) and **Void** (the weapon's own
+  TAP remote, for clients where `Activate` is gated).
+- **👁️ Auto Ken (Observation)** — presses your Ken key when an enemy is inside the range you set.
+  Modes **Tap** / **Hold** / **Ken + Dodge**, a **Ken Key** box (whatever your Blox Fruits bind is),
+  range and cooldown sliders. Every press is released — no stuck keys.
+- **🎯 Aimbot v2** — **FOV in pixels** (with an angle fallback when the camera cannot project),
+  **prediction** (velocity lead), **smoothing**, **target part** (Head / Torso / Nearest) and
+  **🔒 Camera Lock** so it does not hop between targets. Streamed-out parts are ignored, not aimed at.
+- **💥 Kill Aura presets** — one dropdown applies a whole style: **Balanced** (our defaults),
+  **Redz Sphere** (120 studs, hover), **Void Aggressive** (200 studs, teleport-to-target),
+  **Legit** (45 studs, slow, deliberate misses) and **Rage** (300 studs, fastest, highest risk). The
+  sliders move with the preset, so the window never lies about the current values.
+- **Every dropdown now shows its name.** A dropdown row used to render only its current value, so the
+  Combat tab had rows reading "Balanced", "Hybrid", "Tap" with nothing saying what they set. Named
+  dropdowns are now two-line: title in muted grey, value underneath.
+
+New suite: **`Tests/harness/test_combat.lua`** (30 checks) — it taps the real rows, proves Fast Attack
+swings only while on, proves every Ken press is released and respects the cooldown, proves the aimbot
+moves the camera, locks a target, respects the FOV gate and releases the lock. Backlog left: **13**
+items (`Docs/REDZ-PARITY.md`) → v3.13 farm, v3.14 utility.
+
 ## What's new in v3.11.5 — 🎨 your logo, drawn into the UI
 
 The floating button now **is** the Walver mark (violet rounded square, white four-point star, two

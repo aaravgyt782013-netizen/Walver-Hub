@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.11.5"
+local VERSION = "v3.12.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -363,6 +363,22 @@ local Settings = {
 	DodgeEnabled = false,
 	DodgeDistance = 25,
 	DodgeCooldown = 1.5,
+	-- Combat kit (v3.12): Fast Attack, Auto Ken, Aimbot v2, Kill Aura presets
+	FastAttack = false,
+	FastAttackRate = 3,
+	FastAttackMode = "Hybrid",
+	AutoKen = false,
+	AutoKenRange = 45,
+	AutoKenMode = "Tap",
+	AutoKenKey = "K",
+	AutoKenCooldown = 1.2,
+	Aimbot = false,
+	AimbotFov = 250,
+	AimbotPrediction = 0.15,
+	AimbotPart = "Head",
+	AimbotSmooth = 0.35,
+	AimbotLock = false,
+	KillAuraPreset = "Balanced",
 	-- Bring mobs v2 (v2.5)
 	BringOffset = 8,
 	BringMaxMobs = 10,
@@ -6581,6 +6597,352 @@ function Tools.Dodge.Loop()
 	end
 end
 
+--// ---- [29c.7b] COMBAT KIT (v3.12): Fast Attack, Auto Ken, Aimbot v2, Aura presets
+-- One module, no new top-level locals (this file sits on Luau's 200-local ceiling).
+-- Each block takes the strongest approach from the hubs that do it best, instead of one
+-- compromise implementation:
+--   Fast Attack  Redz  = tool:Activate() at a multiple of the swing delay (fewest packets)
+--                Void  = the weapon's own TAP remote with a position (works when Activate is gated)
+--                Hybrid= Activate first, remote only when Activate throws  <-- our default
+--   Auto Ken     tap / hold / ken+dodge, range + cooldown, never spams the key
+--   Aimbot       FOV in pixels (angle fallback), velocity prediction, smoothing, camera lock
+--   Aura presets Balanced / Redz Sphere / Void Aggressive / Legit / Rage
+Tools.Combat = Tools.Combat or { Hits = 0, KenTaps = 0, AimFrames = 0, Locked = nil }
+
+Tools.Combat.Presets = {
+	Balanced = { range = 80, tick = 0.15, hover = 20, teleport = false, miss = 0,
+		note = "our defaults: sphere scan, no height filter" },
+	["Redz Sphere"] = { range = 120, tick = 0.15, hover = 20, teleport = false, miss = 0,
+		note = "Redz sphere: wide range, hover, hits land straight down" },
+	["Void Aggressive"] = { range = 200, tick = 0.10, hover = 25, teleport = true, miss = 0,
+		note = "Void aggressive: teleport-to-target, fastest reliable ticks" },
+	Legit = { range = 45, tick = 0.35, hover = 12, teleport = false, miss = 8,
+		note = "legit pace: short range, slow ticks, deliberate misses" },
+	Rage = { range = 300, tick = 0.05, hover = 30, teleport = true, miss = 0,
+		note = "rage: maximum range and speed, highest ban risk" },
+}
+
+-- Write values back into the visible controls so a preset never lies about the sliders.
+function Tools.Combat.SetFlags(map)
+	pcall(function()
+		local flags = Window and Window.Flags
+		if not flags then
+			return
+		end
+		for name, value in pairs(map) do
+			local element = flags[name]
+			if element and element.SetValue then
+				element:SetValue(value)
+			end
+		end
+	end)
+end
+
+function Tools.Combat.ApplyPreset(name)
+	name = tostring(name or "")
+	local preset = Tools.Combat.Presets[name]
+	if not preset then
+		return false
+	end
+	Settings.KillAuraPreset = name
+	Settings.KillAuraRange = preset.range
+	Settings.AuraTick = preset.tick
+	Settings.HoverHeight = preset.hover
+	Settings.AuraTeleportToTarget = preset.teleport
+	Settings.AimMissChance = preset.miss
+	Tools.Combat.SetFlags({
+		Walver_KillAuraRange = preset.range,
+		Walver_AuraTick = preset.tick,
+		Walver_HoverHeight = preset.hover,
+		Walver_AuraTeleportToTarget = preset.teleport,
+		Walver_AimMissChance = preset.miss,
+	})
+	SetStatus("💥 Preset: " .. name .. " · " .. tostring(preset.note))
+	Tools.Toast.Show("💥 Kill Aura", name .. " — " .. tostring(preset.note), 4)
+	Tools.Log.Add("INFO", "Aura preset " .. name)
+	return true
+end
+
+-- Enemies inside `range`, nearest first, filtered exactly like the aura does.
+function Tools.Combat.Targets(range)
+	local out = {}
+	local hrp = GetRoot()
+	if not hrp then
+		return out
+	end
+	range = Tools.Num(range, Tools.Num(Settings.KillAuraRange, 80))
+	for _, entry in ipairs(Tools.Hit.Enumerate(Settings.AuraPlayers ~= false)) do
+		local distance = (entry.hrp.Position - hrp.Position).Magnitude
+		if distance <= range and Tools.Survival.Allowed(entry.model) then
+			table.insert(out, { model = entry.model, hrp = entry.hrp, distance = distance })
+		end
+	end
+	table.sort(out, function(a, b)
+		return a.distance < b.distance
+	end)
+	return out
+end
+
+function Tools.Combat.Strike(tool, pos)
+	-- Void style: the weapon's own remote, aimed at the target position.
+	if tool then
+		local ok, remote = pcall(function()
+			return tool:FindFirstChild("RemoteEvent") or tool:FindFirstChildWhichIsA("RemoteEvent", true)
+		end)
+		if ok and remote then
+			local fired = pcall(function()
+				remote:FireServer("TAP", pos)
+			end)
+			if fired then
+				return true, "remote"
+			end
+		end
+	end
+	return AttackOnce(pos), "click"
+end
+
+function Tools.Combat.Interval()
+	local rate = math.clamp(Tools.Num(Settings.FastAttackRate, 3), 1, 10)
+	return math.max(0.02, 0.45 / rate)
+end
+
+function Tools.Combat.FastAttackLoop()
+	local lastNote = 0
+	local lastStatus = 0
+	while Alive() do
+		if not (Settings.FastAttack and not OnBreak and not Escaping and not Settings.Paused) then
+			task.wait(0.2)
+		else
+			local ok, err = pcall(function()
+				local tool = GetEquippedTool()
+				local targets = Tools.Combat.Targets(Settings.KillAuraRange)
+				if not tool and #targets == 0 then
+					if tick() - lastNote > 6 then
+						lastNote = tick()
+						SetStatus("⚡ Fast Attack: idle — equip a weapon or put an enemy in range")
+					end
+					return
+				end
+				local mode = tostring(Settings.FastAttackMode or "Hybrid")
+				local strikes = 0
+				for index = 1, math.min(#targets, 3) do
+					local target = targets[index]
+					if Settings.AimEnabled then
+						Tools.Aim.AimAt(target.hrp)
+					end
+					if mode == "Void" then
+						if Tools.Combat.Strike(tool, target.hrp.Position) then
+							strikes = strikes + 1
+						end
+					elseif tool then
+						local activated = pcall(function()
+							tool:Activate()
+						end)
+						if activated then
+							strikes = strikes + 1
+						elseif mode == "Hybrid" and Tools.Combat.Strike(tool, target.hrp.Position) then
+							strikes = strikes + 1
+						end
+					elseif AttackOnce(target.hrp.Position) then
+						strikes = strikes + 1
+					end
+				end
+				if strikes == 0 and tool then
+					-- nothing landed: still keep the swing rhythm going on the weapon itself
+					pcall(function()
+						tool:Activate()
+					end)
+					strikes = 1
+				end
+				Tools.Combat.Hits = Tools.Combat.Hits + strikes
+				if tick() - lastStatus > 2 then
+					lastStatus = tick()
+					SetStatus(string.format("⚡ Fast Attack x%d (%s): %d swings · %d targets", Tools.Num(Settings.FastAttackRate, 3), mode, strikes, #targets))
+				end
+			end)
+			if not ok then
+				Tools.Log.Add("WARN", "Fast Attack: " .. tostring(err))
+			end
+			task.wait(Tools.Combat.Interval())
+		end
+	end
+end
+
+function Tools.Combat.KenKey()
+	local name = string.upper(string.sub(tostring(Settings.AutoKenKey or "K"), 1, 1))
+	if name == "" then
+		name = "K"
+	end
+	return name
+end
+
+function Tools.Combat.PressKey(name, down)
+	if not VirtualInputManager then
+		return false
+	end
+	local keyCode = Enum.KeyCode[name]
+	if not keyCode then
+		return false
+	end
+	return pcall(function()
+		VirtualInputManager:SendKeyEvent(down and true or false, keyCode, false, game)
+	end)
+end
+
+function Tools.Combat.KenLoop()
+	local held = false
+	local lastTap = 0
+	while Alive() do
+		local active = Settings.AutoKen and not OnBreak and not Escaping and not Settings.Paused
+		local inRange = active and #Tools.Combat.Targets(Settings.AutoKenRange) > 0
+		if held and not inRange then
+			Tools.Combat.PressKey(Tools.Combat.KenKey(), false)
+			held = false
+		end
+		if inRange then
+			local key = Tools.Combat.KenKey()
+			if tostring(Settings.AutoKenMode) == "Hold" then
+				if not held then
+					held = Tools.Combat.PressKey(key, true)
+				end
+			else
+				local cooldown = math.max(0.2, Tools.Num(Settings.AutoKenCooldown, 1.2))
+				if tick() - lastTap >= cooldown then
+					lastTap = tick()
+					if Tools.Combat.PressKey(key, true) then
+						Tools.Combat.PressKey(key, false)
+						Tools.Combat.KenTaps = Tools.Combat.KenTaps + 1
+						if tostring(Settings.AutoKenMode) == "Ken + Dodge" then
+							pcall(Tools.Dodge.Try, GetHumanoid() and GetHumanoid().Health)
+						end
+						SetStatus("👁️ Auto Ken: " .. key .. " (" .. tostring(Settings.AutoKenMode) .. ") · " .. tostring(Tools.Combat.KenTaps) .. " taps")
+					end
+				end
+			end
+		end
+		task.wait(0.1)
+	end
+end
+
+function Tools.Combat.Part(model, mode)
+	if not model then
+		return nil
+	end
+	local ok, head = pcall(function()
+		return model:FindFirstChild("Head")
+	end)
+	local ok2, torso = pcall(function()
+		return model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("HumanoidRootPart")
+	end)
+	mode = tostring(mode or "Head")
+	if mode == "Torso" then
+		return (ok2 and torso) or (ok and head)
+	end
+	if mode == "Nearest" then
+		local cam = workspace.CurrentCamera
+		local best, bestDistance
+		if cam then
+			for _, child in ipairs(model:GetChildren()) do
+				local isPart = pcall(function()
+					return child:IsA("BasePart")
+				end)
+				if isPart and child.Position then
+					local distance = (child.Position - cam.CFrame.Position).Magnitude
+					if not bestDistance or distance < bestDistance then
+						best, bestDistance = child, distance
+					end
+				end
+			end
+		end
+		return best or (ok2 and torso) or (ok and head)
+	end
+	return (ok and head) or (ok2 and torso)
+end
+
+-- Pixel FOV when the camera can project, angle FOV (px/10 degrees) when it cannot.
+function Tools.Combat.InFov(part, limitPx)
+	local cam = workspace.CurrentCamera
+	-- a streamed-out or unpositioned part must not be treated as "in front of you"
+	if not cam or not part or not part.Position then
+		return false, math.huge
+	end
+	limitPx = math.max(20, Tools.Num(limitPx, 250))
+	local ok, screenPos, onScreen = pcall(function()
+		return cam:WorldToViewportPoint(part.Position)
+	end)
+	if ok and type(screenPos) == "Vector3" then
+		local viewport = cam.ViewportSize or Vector2.new(1280, 720)
+		local centre = Vector2.new(viewport.X / 2, viewport.Y / 2)
+		local offset = (Vector2.new(screenPos.X, screenPos.Y) - centre).Magnitude
+		local scaled = limitPx * math.max(0.4, viewport.Y / 1080)
+		return offset <= scaled, offset
+	end
+	local toPart = part.Position - cam.CFrame.Position
+	local magnitude = toPart.Magnitude
+	if magnitude < 0.01 then
+		return true, 0
+	end
+	-- divide instead of reading .Unit so this works on every Vector3 implementation
+	local direction = toPart / magnitude
+	local angle = math.deg(math.acos(math.clamp(cam.CFrame.LookVector:Dot(direction), -1, 1)))
+	return angle <= limitPx / 10, angle * 10
+end
+
+function Tools.Combat.AimbotTick()
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	local range = math.max(Tools.Num(Settings.KillAuraRange, 80), Tools.Num(Settings.AutoKenRange, 45))
+	local targets = Tools.Combat.Targets(range)
+	local chosen, part
+	if Settings.AimbotLock and Tools.Combat.Locked then
+		for _, target in ipairs(targets) do
+			if target.model == Tools.Combat.Locked then
+				chosen, part = target, Tools.Combat.Part(target.model, Settings.AimbotPart)
+				break
+			end
+		end
+	end
+	if not part then
+		for _, target in ipairs(targets) do
+			local candidate = Tools.Combat.Part(target.model, Settings.AimbotPart)
+			if candidate and Tools.Combat.InFov(candidate, Settings.AimbotFov) then
+				chosen, part = target, candidate
+				break
+			end
+		end
+	end
+	Tools.Combat.Locked = chosen and chosen.model or nil
+	if not part or not part.Position then
+		return
+	end
+	local lead = Tools.Num(Settings.AimbotPrediction, 0.15) * 0.2
+	local velocity = part.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+	local goal = CFrame.lookAt(cam.CFrame.Position, part.Position + velocity * lead)
+	local blend = math.clamp(1 - Tools.Num(Settings.AimbotSmooth, 0.35), 0.05, 1)
+	local current = cam.CFrame
+	if current.Lerp then
+		cam.CFrame = current:Lerp(goal, blend)
+	else
+		local from, to = current.Position, goal.Position
+		cam.CFrame = CFrame.new(from + (to - from) * blend)
+	end
+	Tools.Combat.AimFrames = Tools.Combat.AimFrames + 1
+end
+
+function Tools.Combat.AimbotLoop()
+	while Alive() do
+		if Settings.Aimbot and not Settings.Paused and not OnBreak and not Escaping then
+			pcall(Tools.Combat.AimbotTick)
+			task.wait(0.03)
+		else
+			Tools.Combat.Locked = nil
+			task.wait(0.2)
+		end
+	end
+end
+
 --// ---- [29c.8] Waypoints
 Tools.Waypoints = Tools.Waypoints or {}
 
@@ -11123,6 +11485,204 @@ Bind("ChristmasGacha", "Walver_ChristmasGacha")
 --// ---- 💥 COMBAT TAB ----
 local CombatTab = Window:MakeTab({ Name = "💥 Combat", Icon = "crosshair" })
 
+CombatTab:AddSection("⚡ v3.12 Combat Kit — Fast Attack · Auto Ken · Aimbot")
+CombatTab:AddDropdown({
+	Name = "🔁 Kill Aura Preset",
+	Description = "One tap sets range, tick, hover, teleport and miss chance together: Balanced / Redz Sphere / Void Aggressive / Legit / Rage",
+	Options = { "Balanced", "Redz Sphere", "Void Aggressive", "Legit", "Rage" },
+	Default = Settings.KillAuraPreset,
+	Flag = "Walver_KillAuraPreset",
+	Callback = function(v)
+		if type(v) == "string" then
+			Tools.Combat.ApplyPreset(v)
+		end
+	end,
+})
+Bind("KillAuraPreset", "Walver_KillAuraPreset")
+CombatTab:AddToggle({
+	Name = "⚡ Fast Attack",
+	Description = "Swings your weapon faster than the game's own swing delay while a target is in aura range",
+	Default = Settings.FastAttack,
+	Flag = "Walver_FastAttack",
+	Callback = function(v)
+		Settings.FastAttack = v
+		if v then
+			Tools.Toast.Show("⚡ Fast Attack", "x" .. tostring(Settings.FastAttackRate) .. " · " .. tostring(Settings.FastAttackMode), 3)
+		end
+	end,
+})
+Bind("FastAttack", "Walver_FastAttack")
+CombatTab:AddSlider({
+	Name = "⚡ Fast Attack Rate",
+	Description = "Swing multiplier (1 = normal, 10 = fastest). Higher is more detectable",
+	Min = 1,
+	Max = 10,
+	Increment = 1,
+	Default = Settings.FastAttackRate,
+	Flag = "Walver_FastAttackRate",
+	Callback = function(v)
+		Settings.FastAttackRate = v
+	end,
+})
+Bind("FastAttackRate", "Walver_FastAttackRate")
+CombatTab:AddDropdown({
+	Name = "⚡ Fast Attack Mode",
+	Description = "Hybrid = Activate then remote · Redz = Activate only · Void = weapon remote only (use this if Activate does nothing)",
+	Options = { "Hybrid", "Redz", "Void" },
+	Default = Settings.FastAttackMode,
+	Flag = "Walver_FastAttackMode",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.FastAttackMode = v
+		end
+	end,
+})
+Bind("FastAttackMode", "Walver_FastAttackMode")
+CombatTab:AddToggle({
+	Name = "👁️ Auto Ken (Observation)",
+	Description = "Presses your Ken key when an enemy is close, so you do not have to watch for them",
+	Default = Settings.AutoKen,
+	Flag = "Walver_AutoKen",
+	Callback = function(v)
+		Settings.AutoKen = v
+		if v then
+			Tools.Toast.Show("👁️ Auto Ken", string.upper(string.sub(tostring(Settings.AutoKenKey or "K"), 1, 1)) .. " · " .. tostring(Settings.AutoKenMode), 3)
+		end
+	end,
+})
+Bind("AutoKen", "Walver_AutoKen")
+CombatTab:AddSlider({
+	Name = "👁️ Ken Range",
+	Description = "Studs: an enemy this close triggers Ken",
+	Min = 10,
+	Max = 150,
+	Increment = 5,
+	Default = Settings.AutoKenRange,
+	Flag = "Walver_AutoKenRange",
+	Callback = function(v)
+		Settings.AutoKenRange = v
+	end,
+})
+Bind("AutoKenRange", "Walver_AutoKenRange")
+CombatTab:AddDropdown({
+	Name = "👁️ Ken Mode",
+	Description = "Tap = quick press each cooldown · Hold = keep the key down while an enemy is near · Ken + Dodge = also dash away",
+	Options = { "Tap", "Hold", "Ken + Dodge" },
+	Default = Settings.AutoKenMode,
+	Flag = "Walver_AutoKenMode",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.AutoKenMode = v
+		end
+	end,
+})
+Bind("AutoKenMode", "Walver_AutoKenMode")
+CombatTab:AddTextBox({
+	Name = "👁️ Ken Key",
+	Description = "The keyboard key your Ken is bound to in Blox Fruits (one letter, default K)",
+	Default = Settings.AutoKenKey,
+	Placeholder = "K",
+	Flag = "Walver_AutoKenKey",
+	Callback = function(v)
+		local key = string.upper(string.sub(tostring(v or "K"), 1, 1))
+		Settings.AutoKenKey = (key ~= "") and key or "K"
+	end,
+})
+Bind("AutoKenKey", "Walver_AutoKenKey", function(v)
+	local key = string.upper(string.sub(tostring(v or "K"), 1, 1))
+	Settings.AutoKenKey = (key ~= "") and key or "K"
+end)
+CombatTab:AddSlider({
+	Name = "👁️ Ken Cooldown",
+	Description = "Seconds between Ken presses (too low just wastes the skill)",
+	Min = 0.2,
+	Max = 5,
+	Increment = 0.2,
+	Default = Settings.AutoKenCooldown,
+	Flag = "Walver_AutoKenCooldown",
+	Callback = function(v)
+		Settings.AutoKenCooldown = v
+	end,
+})
+Bind("AutoKenCooldown", "Walver_AutoKenCooldown")
+
+CombatTab:AddSection("🎯 Aimbot v2 (FOV · prediction · camera lock)")
+CombatTab:AddToggle({
+	Name = "🎯 Aimbot v2",
+	Description = "Keeps the camera on the best enemy inside the FOV circle, with velocity lead",
+	Default = Settings.Aimbot,
+	Flag = "Walver_Aimbot",
+	Callback = function(v)
+		Settings.Aimbot = v
+	end,
+})
+Bind("Aimbot", "Walver_Aimbot")
+CombatTab:AddSlider({
+	Name = "🎯 Aimbot FOV (pixels)",
+	Description = "Radius of the aim circle from the middle of the screen. 250 is a phone-friendly default",
+	Min = 50,
+	Max = 800,
+	Increment = 25,
+	Default = Settings.AimbotFov,
+	Flag = "Walver_AimbotFov",
+	Callback = function(v)
+		Settings.AimbotFov = v
+	end,
+})
+Bind("AimbotFov", "Walver_AimbotFov")
+CombatTab:AddSlider({
+	Name = "🎯 Prediction",
+	Description = "How far ahead of the target's movement to aim (0 = at them, 1 = far ahead)",
+	Min = 0,
+	Max = 1,
+	Increment = 0.05,
+	Default = Settings.AimbotPrediction,
+	Flag = "Walver_AimbotPrediction",
+	Callback = function(v)
+		Settings.AimbotPrediction = v
+	end,
+})
+Bind("AimbotPrediction", "Walver_AimbotPrediction")
+CombatTab:AddSlider({
+	Name = "🎯 Smoothness",
+	Description = "0 = snap instantly, 0.9 = glide slowly (smoother looks less robotic)",
+	Min = 0,
+	Max = 0.9,
+	Increment = 0.05,
+	Default = Settings.AimbotSmooth,
+	Flag = "Walver_AimbotSmooth",
+	Callback = function(v)
+		Settings.AimbotSmooth = v
+	end,
+})
+Bind("AimbotSmooth", "Walver_AimbotSmooth")
+CombatTab:AddDropdown({
+	Name = "🎯 Target Part",
+	Description = "Head hits hardest · Torso is steadier · Nearest is whatever is closest to the camera",
+	Options = { "Head", "Torso", "Nearest" },
+	Default = Settings.AimbotPart,
+	Flag = "Walver_AimbotPart",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.AimbotPart = v
+		end
+	end,
+})
+Bind("AimbotPart", "Walver_AimbotPart")
+CombatTab:AddToggle({
+	Name = "🔒 Camera Lock",
+	Description = "Stays on the same target until it dies or leaves the aura range instead of jumping to the nearest",
+	Default = Settings.AimbotLock,
+	Flag = "Walver_AimbotLock",
+	Callback = function(v)
+		Settings.AimbotLock = v
+		if not v then
+			Tools.Combat.Locked = nil
+		end
+	end,
+})
+Bind("AimbotLock", "Walver_AimbotLock")
+
 CombatTab:AddSection("💥 Kill Aura")
 CombatTab:AddToggle({
 	Name = "💥 Kill Aura",
@@ -14980,6 +15540,9 @@ task.spawn(Supervise, "Raids", Tools.Raids.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
+task.spawn(Supervise, "Fast Attack", Tools.Combat.FastAttackLoop)
+task.spawn(Supervise, "Auto Ken", Tools.Combat.KenLoop)
+task.spawn(Supervise, "Aimbot", Tools.Combat.AimbotLoop)
 task.spawn(Supervise, "Config", Tools.Config.Loop)
 task.spawn(Supervise, "Farm", FarmLoop)
 task.spawn(Supervise, "Kill Aura", KillAuraLoop)

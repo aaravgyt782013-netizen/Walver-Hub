@@ -7,6 +7,37 @@ controls). Nothing here is copied from Redz: equivalent behaviour is implemented
 
 Status legend: ✅ implemented · 🟨 partial · ❌ not implemented · 🧪 mock-tested only (no live proof yet)
 
+## At a glance (v3.12.0)
+
+| | Count |
+| - | ----- |
+| **Ours only** — we ship it, Redz's public list does not advertise it | **22** |
+| **Shared** — both hubs list it, ours is implemented | **15** |
+| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **13** |
+
+The 17, in the order you picked:
+
+| Release | # | What is left |
+| ------- | - | ------------ |
+| **v3.13 farm** | 1 | 🏝️ Chest farm mode selector |
+| | 2 | 🎒 Chest + fruit in one pass |
+| | 3 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) |
+| | 4 | 📈 Fast Level (level to cap) |
+| | 5 | 🧲 Bring Mobs radius / height |
+| | 6 | 🔁 Endless master switch |
+| | 7 | 🎲 Generic Auto Gacha |
+| | 8 | 🌐 Server hop presets (region / low ping / newest) |
+| | 9 | 🖥️ Low graphics / black screen (NoLag leftovers) |
+| **v3.14 utility** | 10 | 📦 Auto Store Fruit |
+| | 11 | 🗡️ Auto Saber |
+| | 12 | 🏃 Race Awakening V2–V4 |
+| | 13 | 🥋 Auto buy Haki / fighting styles |
+
+**Done in v3.12.0 (combat parity):** ⚡ Fast Attack (3 modes, 1–10× rate), 👁️ Auto Ken
+(tap/hold/ken+dodge, own key, range, cooldown), 🎯 Aimbot v2 (pixel FOV + angle fallback, prediction,
+smoothing, target part, camera lock), 💥 Kill Aura presets (Balanced / Redz Sphere / Void Aggressive /
+Legit / Rage). Plus every dropdown in the window now shows its **name** above its value.
+
 ---
 
 ## A. In **our** script, **not** in Redz Hub's advertised list
@@ -49,10 +80,10 @@ behaviour instead of guessing.
 
 | # | Redz feature | Our state | Plan |
 | - | ------------ | --------- | ---- |
-| 1 | ⚡ **Fast Attack** (no-cooldown M1 loop) | ❌ | v3.12 — attack-rate multiplier + safer cooldown reset |
-| 2 | 👁️ **Auto Ken / Observation Haki** | ❌ | v3.12 — press Ken when a target is within range |
-| 3 | 🎯 **Aimbot variants** (camera lock, FOV, prediction) | 🟨 (Aim & Dodge + silent hit) | v3.12 — FOV/prediction sliders, camera-lock mode |
-| 4 | 💥 **Kill Aura presets** (range, hit-mode, ignore list) | 🟨 (sphere + silent hit) | v3.12 — preset dropdown matching Redz naming |
+| 1 | ⚡ **Fast Attack** (no-cooldown M1 loop) | ✅ v3.12 — rate 1–10, Redz/Void/Hybrid modes | done |
+| 2 | 👁️ **Auto Ken / Observation Haki** | ✅ v3.12 — tap/hold/ken+dodge, key+range+cooldown | done |
+| 3 | 🎯 **Aimbot variants** (camera lock, FOV, prediction) | ✅ v3.12 — pixel FOV, prediction, smoothing, camera lock | done |
+| 4 | 💥 **Kill Aura presets** (range, hit-mode, ignore list) | ✅ v3.12 — Balanced/Redz Sphere/Void Aggressive/Legit/Rage | done |
 | 5 | 📦 **Auto Store Fruit** (inventory fill / always) | 🟨 (Storage module picks items) | v3.14 — dedicated store-fruit loop |
 | 6 | 🗡️ **Auto Saber** quest chain | ❌ | v3.14 — needs the exact quest steps from you |
 | 7 | 🏃 **Auto Race Awakening / Race V2-V3** | ❌ | v3.14 — needs the ritual step list |
@@ -63,7 +94,7 @@ behaviour instead of guessing.
 | 12 | 🌐 **Server hop presets** (region / low ping / newest) | 🟨 (hop on low FPS, hop alone) | v3.13 — preset dropdown |
 | 13 | 🧲 **Bring Mobs variants** (radius, height, only-target) | 🟨 (Bring Mobs) | v3.13 — radius + height sliders |
 | 14 | 🎒 **Auto farm chest + fruit in one pass** | 🟨 | v3.13 — combined mode |
-| 15 | 🖼️ **Real logo art** in the floating button | 🟨 (drawn "W"; real image needs an asset id) | Settings → 🖼️ Logo asset id (paste `rbxassetid://…`) |
+| 15 | 🖼️ **Real logo art** in the floating button | ✅ v3.11.5 — PNG via `/api/logo` + drawn replica fallback | done |
 
 ---
 
@@ -92,7 +123,7 @@ Both hubs list these; ours are implemented and mock-tested, live behaviour still
 
 ---
 
-## F. Ajjan's Hub — what is left
+## D. Ajjan's Hub — what is left
 
 Ajjan's Hub advertises: *Auto Candy, Chimney Collection, Auto Farm, Fast Level, Sea Events, Gun
 Mastery, Auto Chest, Raids, Auto Quest, Sea Lairs, Krampus, Christmas event*.
@@ -111,7 +142,7 @@ Mastery, Auto Chest, Raids, Auto Quest, Sea Lairs, Krampus, Christmas event*.
 | Gun Mastery | ✅ | 📈 Mastery (weapon select) | — |
 | **Sea Lairs** (Hydra / Kitsune / Frozen) | ❌ | — | v3.14: island-specific lair handlers |
 
-## G. Void Hub and NoLag — what we already took, what I need
+## E. Void Hub and NoLag — what we already took, what I need
 
 | Taken from | What is already in our build | Left |
 | ---------- | ---------------------------- | ---- |
@@ -122,20 +153,21 @@ Mastery, Auto Chest, Raids, Auto Quest, Sea Lairs, Krampus, Christmas event*.
 I do not have Void Hub's or NoLag's feature list. Send a screenshot of their menu (or the script text)
 and I will add the missing rows here and implement them — same as the Ajjan table above.
 
-## D. What I need from you to make the backlog exact
+## F. What I need from you to make the backlog exact
 
 1. **Screenshots of each Redz tab** (or the script text) for the rows marked ❌/🟨 in table B — names,
    defaults and the order of the controls. I will then match them 1:1 in our tab.
-2. **A Roblox asset id for the logo** (`rbxassetid://…`) if you want the drawn "W" replaced by real
-   art — executors without `getcustomasset` cannot render a downloaded file.
+2. **A Roblox asset id for the logo** (`rbxassetid://…`) *if* you want the exact PNG instead of the
+   drawn replica. v3.11.5 already fetches the real PNG through the website proxy and falls back to a
+   drawn copy of the same mark, so the button no longer shows a letter on any executor.
 3. If you paste a Redz script: I will not copy its code — I will read it, then implement the same
    behaviour in ours (and say clearly when something can only be approximated).
 
-## E. Honesty box
+## G. Honesty box
 
 - Everything above marked 🧪 is proven by the headless harness (`python3 Tests/harness/runner.py`,
   6 suites), **not** on a live server. Combat accuracy, Ken timing, trade detection and quest steps
   can only be verified in-game.
-- The two live blockers so far (blank pane, invisible window) were real bugs, both fixed and
-  regression-tested (v3.11.1 → v3.11.3). If the window still does not appear, the emergency panel now
-  appears instead and tells you why.
+- The three live blockers so far (blank pane, invisible window, client freeze) were real bugs, all
+  fixed and regression-tested (v3.11.1 → v3.11.4). If the window still does not appear, the emergency
+  panel appears instead and tells you why; `getgenv().Walver.Diag` has the counters.

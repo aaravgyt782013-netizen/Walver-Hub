@@ -1316,13 +1316,16 @@ end
 local OpenDropdown = nil
 
 function Render.Dropdown(spec, parent, element)
+	-- A dropdown used to show only its current value, so a row read "Balanced" with nothing saying
+	-- what it set. Named dropdowns are now two-line: title (muted) + value.
+	local hasTitle = type(spec.name) == "string" and spec.name ~= ""
 	local row = make("TextButton", {
 		Name = "H7B_Dropdown",
 		Text = "",
 		AutoButtonColor = false,
 		BackgroundColor3 = H7B.Theme.raised,
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, px(34)),
+		Size = UDim2.new(1, 0, 0, px(hasTitle and 46 or 34)),
 		LayoutOrder = spec.order,
 		Parent = parent,
 	})
@@ -1331,10 +1334,21 @@ function Render.Dropdown(spec, parent, element)
 	end
 	corner(row, 8)
 	local rowStroke = stroke(row, H7B.Theme.stroke, 1, 0.6)
+	if hasTitle then
+		local title = label(row, spec.name, 11.5, H7B.Theme.muted)
+		if title then
+			title.Name = "H7B_DropdownTitle"
+			title.Size = UDim2.new(1, -px(34), 0, px(16))
+			title.Position = UDim2.new(0, px(8), 0, px(5))
+			title.TextXAlignment = Enum.TextXAlignment.Left
+			title.TextTruncate = Enum.TextTruncate.AtEnd
+		end
+	end
 	local text = label(row, tostring(element.Value or spec.default or "Select"), 12.5, H7B.Theme.text)
 	if text then
-		text.Size = UDim2.new(1, -px(34), 1, 0)
-		text.Position = UDim2.new(0, px(8), 0, 0)
+		text.Size = UDim2.new(1, -px(34), hasTitle and UDim2.new(0, px(20)) or UDim2.new(1, 0))
+		text.Position = UDim2.new(0, px(8), 0, hasTitle and px(21) or 0)
+		text.TextXAlignment = hasTitle and Enum.TextXAlignment.Left or Enum.TextXAlignment.Left
 		text.TextTruncate = Enum.TextTruncate.AtEnd
 	end
 	local chevron = label(row, "▾", 13, H7B.Theme.muted)
