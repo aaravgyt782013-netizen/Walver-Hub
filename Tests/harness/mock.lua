@@ -485,8 +485,6 @@ function methods:ClearAllChildren()
 	for _, c in ipairs({ table.unpack(self._p._children) }) do c:Destroy() end
 end
 function methods:GetPropertyChangedSignal() return M.newSignal("Changed") end
-function methods:GetAttribute() return nil end
-function methods:SetAttribute() end
 function methods:Clone()
 	local copy = newInstance(self._class)
 	for k, v in pairs(self._p) do
@@ -530,7 +528,27 @@ function methods:JSONEncode(v) return M.jsonEncode and M.jsonEncode(v) or "{}" e
 function methods:GenerateGUID() return "guid" end
 function methods:GetService(name) return M.services[name] end
 function methods:FireServer(...) M.remoteFires = M.remoteFires + 1; M.lastFire = { ... } end
-function methods:InvokeServer() return nil end
+function methods:InvokeServer(...)
+	M.invokes = (M.invokes or 0) + 1
+	M.lastInvoke = { ... }
+	return nil
+end
+-- attributes live in a side table: instances reject unknown properties (as Roblox does)
+M.attributes = setmetatable({}, { __mode = "k" })
+function methods:GetAttribute(name)
+	local bag = M.attributes[self]
+	return bag and bag[tostring(name)] or nil
+end
+function methods:SetAttribute(name, value)
+	local bag = M.attributes[self]
+	if not bag then
+		bag = {}
+		M.attributes[self] = bag
+	end
+	bag[tostring(name)] = value
+end
+function methods:Teleport(...) M.teleports = M.teleports or {}; table.insert(M.teleports, { kind = "place", args = { ... } }) end
+function methods:TeleportToPlaceInstance(...) M.teleports = M.teleports or {}; table.insert(M.teleports, { kind = "instance", args = { ... } }) end
 for name, fn in pairs(methods) do
 	Instance[name] = fn
 end
@@ -730,8 +748,8 @@ players._p.NumPlayers = 1
 M.mouse = { X = 0, Y = 0, Hit = nil, Target = nil, Button1Down = M.newSignal("Button1Down") }
 
 -- remotes: plausible Blox Fruits-ish tree
-local commF = newInstance("RemoteEvent"); commF.Name = "CommF_"; commF.Parent = rs
 local remotesFolder = folder("Remotes", rs)
+local commF = newInstance("RemoteEvent"); commF.Name = "CommF_"; commF.Parent = remotesFolder
 for _, n in ipairs({ "CommE", "AttackEvent", "FruitSpawner", "ChestSpawner" }) do
 	local e = newInstance("RemoteEvent"); e.Name = n; e.Parent = remotesFolder
 end

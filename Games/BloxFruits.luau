@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.12.0"
+local VERSION = "v3.13.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -379,6 +379,19 @@ local Settings = {
 	AimbotSmooth = 0.35,
 	AimbotLock = false,
 	KillAuraPreset = "Balanced",
+	-- Farm kit (v3.13)
+	FarmMode = "Off",
+	FastLevel = false,
+	FastLevelStop = 2600,
+	Endless = false,
+	GachaAuto = false,
+	GachaMode = "Auto",
+	GachaMinMoney = 100000,
+	GachaCooldown = 8,
+	GachaStopRolls = 10,
+	HopPreset = "Lowest players",
+	BlackScreen = false,
+	PurgeEffects = false,
 	-- Bring mobs v2 (v2.5)
 	BringOffset = 8,
 	BringMaxMobs = 10,
@@ -5085,6 +5098,436 @@ local function RedeemAllCodes()
 		end
 	end
 	return count
+end
+
+--// [26b] FARM KIT (v3.13) — farm modes, fast level, endless, gacha, hop presets, graphics
+-- Every block is a small, self-contained loop or one-shot action. Nothing here hooks the client, and
+-- every remote call is pcall'd and rate-limited the same way the rest of the hub does it.
+Tools.FarmKit = Tools.FarmKit or { Rolls = 0, Last = {}, GodMode = false }
+
+-- Notify lives in the UI bootstrap *after* this block, so talk through the toast library (or the
+-- status strip) and never through an undefined local.
+function Tools.FarmKit.Say(title, text, seconds)
+	local ok = pcall(function()
+		Tools.Toast.Show(tostring(title), tostring(text), tonumber(seconds) or 5)
+	end)
+	if not ok then
+		pcall(SetStatus, tostring(title) .. ": " .. tostring(text))
+	end
+end
+
+Tools.FarmKit.Modes = { "Off", "Level", "Chest", "Fruit", "Boss", "Nearest", "Chest + Fruit" }
+Tools.FarmKit.HopPresets = { "Lowest players", "Highest players", "Newest", "Random" }
+
+-- setting name -> the UI flag that has to move with it
+Tools.FarmKit.Flags = {
+	AutoFarmLevel = "Walver_AutoFarmLevel",
+	AutoCollectChest = "Walver_AutoCollectChest",
+	AutoCollectFruit = "Walver_AutoCollectFruit",
+	AutoBoss = "Walver_AutoBoss",
+	AutoFarmNearest = "Walver_AutoFarmNearest",
+	PureEffects = "Walver_PurgeEffects",
+	BlackScreen = "Walver_BlackScreen",
+	Endless = "Walver_Endless",
+	FastLevel = "Walver_FastLevel",
+	GachaAuto = "Walver_GachaAuto",
+}
+
+function Tools.FarmKit.SyncFlags(map)
+	pcall(function()
+		local flags = Window and Window.Flags
+		if not flags then
+			return
+		end
+		for name, value in pairs(map) do
+			local element = flags[name]
+			if element and element.SetValue then
+				element:SetValue(value)
+			end
+		end
+	end)
+end
+
+function Tools.FarmKit.Plan(mode)
+	local plans = {
+		["Level"] = { AutoFarmLevel = true },
+		["Chest"] = { AutoCollectChest = true },
+		["Fruit"] = { AutoCollectFruit = true },
+		["Boss"] = { AutoBoss = true },
+		["Nearest"] = { AutoFarmNearest = true },
+		["Chest + Fruit"] = { AutoCollectChest = true, AutoCollectFruit = true },
+	}
+	return plans[tostring(mode)] or {}
+end
+
+-- One farm mode at a time: exactly the modules the mode needs stay on, everything else stops.
+function Tools.FarmKit.ApplyMode(mode)
+	mode = tostring(mode or "Off")
+	local plan = Tools.FarmKit.Plan(mode)
+	if mode ~= "Off" and next(plan) == nil then
+		return false, "unknown mode"
+	end
+	Settings.FarmMode = mode
+	local changed = {}
+	for setting, flag in pairs(Tools.FarmKit.Flags) do
+		if setting == "AutoFarmLevel" or setting == "AutoCollectChest" or setting == "AutoCollectFruit"
+			or setting == "AutoBoss" or setting == "AutoFarmNearest" then
+			local want = plan[setting] == true
+			Settings[setting] = want
+			changed[flag] = want
+		end
+	end
+	Tools.FarmKit.SyncFlags(changed)
+	if mode == "Off" then
+		SetStatus("🌾 Farm mode off")
+	else
+		SetStatus("🌾 Farm mode: " .. mode)
+	end
+	Tools.Log.Add("INFO", "Farm mode -> " .. mode)
+	return true
+end
+
+--// ---- 📈 Fast Level -----------------------------------------------------------
+function Tools.FarmKit.Level()
+	local ok, level = pcall(GetLevel)
+	if ok and tonumber(level) then
+		return tonumber(level)
+	end
+	return nil
+end
+
+function Tools.FarmKit.SpendPoints()
+	-- Blox Fruits only exposes "spend one point of a stat"; add them slowly so the
+	-- request order looks like a player clicking, not a burst.
+	pcall(function()
+		InvokeCommF("AddPoint", Settings.StatType or "Melee", 1)
+	end)
+end
+
+function Tools.FarmKit.FastLevelLoop()
+	while Alive() do
+		if Settings.FastLevel and not Settings.Paused and not OnBreak and not Escaping then
+			pcall(function()
+				local cap = Tools.Num(Settings.FastLevelStop, 2600)
+				local level = Tools.FarmKit.Level()
+				if level and cap > 0 and level >= cap then
+					Settings.FastLevel = false
+					Tools.FarmKit.SyncFlags({ Walver_FastLevel = false })
+					Tools.FarmKit.Say("📈 Fast Level", "Reached the level cap you set (" .. tostring(cap) .. "). Switched off.", 8)
+					return
+				end
+				-- Fast level IS quest farming: make sure the quest farm is the active mode.
+				if not Settings.AutoFarmLevel and Settings.FarmMode ~= "Level" then
+					Tools.FarmKit.ApplyMode("Level")
+				end
+				Tools.FarmKit.SpendPoints()
+				SetStatus("📈 Fast Level: quest farming" .. (level and (" · level " .. tostring(level)) or ""))
+			end)
+			task.wait(3)
+		else
+			task.wait(1.5)
+		end
+	end
+end
+
+--// ---- 🔁 Endless --------------------------------------------------------------
+function Tools.FarmKit.EndlessLoop()
+	while Alive() do
+		if Settings.Endless and not Settings.Paused then
+			pcall(function()
+				-- raids and quests stop after one run unless told to repeat
+				if Settings.RaidsRepeat == false then
+					Settings.RaidsRepeat = true
+					Tools.FarmKit.SyncFlags({ Walver_RaidsRepeat = true })
+				end
+				-- re-arm the farm mode if a respawn / sea change turned a module off
+				local mode = tostring(Settings.FarmMode or "Off")
+				if mode ~= "Off" then
+					local plan = Tools.FarmKit.Plan(mode)
+					for setting in pairs(plan) do
+						if not Settings[setting] then
+							Tools.FarmKit.ApplyMode(mode)
+							break
+						end
+					end
+				end
+				SetStatus("🔁 Endless: raids + quests + farm stay armed")
+			end)
+			task.wait(4)
+		else
+			task.wait(2)
+		end
+	end
+end
+
+--// ---- 🎲 Auto Gacha -----------------------------------------------------------
+function Tools.FarmKit.Money()
+	-- Blox Fruits keeps money in different places depending on the version; try the ones that
+	-- exist and return nil when none can be read (the gate then simply does not block).
+	local value = nil
+	pcall(function()
+		value = value or Player:GetAttribute("Money") or Player:GetAttribute("Cash") or Player:GetAttribute("Beli")
+	end)
+	pcall(function()
+		local stats = Player:FindFirstChild("leaderstats")
+		for _, name in ipairs({ "Money", "Cash", "Beli", "Coins" }) do
+			local entry = stats and stats:FindFirstChild(name)
+			if entry and entry.Value then
+				value = value or entry.Value
+			end
+		end
+	end)
+	return tonumber(value)
+end
+
+function Tools.FarmKit.GachaOnce()
+	if not Tools.Ready("gacha_roll", Tools.Num(Settings.GachaCooldown, 8)) then
+		return false, "cooldown"
+	end
+	local floor = Tools.Num(Settings.GachaMinMoney, 100000)
+	if floor > 0 then
+		local money = Tools.FarmKit.Money()
+		if money and money < floor then
+			return false, "money"
+		end
+	end
+	local mode = tostring(Settings.GachaMode or "Auto")
+	-- 1) the cousin remote (community-known: CommF_ "Cousin" "Buy")
+	if mode ~= "NPC only" then
+		local ok, sent = pcall(function()
+			local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+			local commF = (remotes and remotes:FindFirstChild("CommF_"))
+				or ReplicatedStorage:FindFirstChild("CommF_")
+			if not commF then
+				return false
+			end
+			commF:InvokeServer("Cousin", "Buy")
+			return true
+		end)
+		if ok and sent then
+			Tools.FarmKit.Rolls = Tools.FarmKit.Rolls + 1
+			Tools.Notice("gacha_roll", "🎲 Gacha roll " .. tostring(Tools.FarmKit.Rolls) .. " sent (Cousin remote)", 30, 4)
+			return true, "remote"
+		end
+	end
+	-- 2) the NPC itself: walk up, use its prompt / its buy button
+	if mode ~= "Remote only" then
+		local npc, part = Tools.FindNearest({ "gacha", "zioles", "cousin", "fruit dealer", "blox fruit dealer" },
+			{ maxDepth = 4, maxDist = 600, maxNodes = 4000 })
+		if npc then
+			if part then
+				pcall(function()
+					Tools.Safe.Go(part.Position + Vector3.new(0, 3, 0), { noSkyHop = true, timeout = 8 })
+				end)
+			end
+			FirePrompts(npc)
+			if Tools.GuiClick({ "roll", "buy", "gacha", "cousin" }) then
+				Tools.FarmKit.Rolls = Tools.FarmKit.Rolls + 1
+				Tools.Notice("gacha_roll", "🎲 Gacha roll " .. tostring(Tools.FarmKit.Rolls) .. " via the NPC menu", 30, 4)
+				return true, "npc"
+			end
+			return false, "no button"
+		end
+	end
+	return false, "no gacha found"
+end
+
+function Tools.FarmKit.GachaLoop()
+	while Alive() do
+		if Settings.GachaAuto and not Settings.Paused and not OnBreak then
+			local stopAfter = Tools.Num(Settings.GachaStopRolls, 10)
+			if stopAfter > 0 and Tools.FarmKit.Rolls >= stopAfter then
+				Settings.GachaAuto = false
+				Tools.FarmKit.SyncFlags({ Walver_GachaAuto = false })
+				Tools.FarmKit.Say("🎲 Auto Gacha", "Rolled " .. tostring(Tools.FarmKit.Rolls) .. " times — switched off.", 8)
+			else
+				local ok, reason = Tools.FarmKit.GachaOnce()
+				if not ok and reason == "money" then
+					SetStatus("🎲 Auto Gacha: waiting for money")
+				elseif not ok and reason == "no gacha found" then
+					SetStatus("🎲 Auto Gacha: gacha machine not in range")
+				end
+			end
+			task.wait(1)
+		else
+			task.wait(1.5)
+		end
+	end
+end
+
+--// ---- 🌐 Server hop presets -----------------------------------------------------
+function Tools.FarmKit.Servers()
+	local list = {}
+	pcall(function()
+		local url = "https://games.roblox.com/v1/games/" .. tostring(game.PlaceId)
+			.. "/servers/Public?sortOrder=Asc&limit=100"
+		local data = HttpService:JSONDecode(game:HttpGet(url))
+		for _, server in ipairs((type(data) == "table" and type(data.data) == "table") and data.data or {}) do
+			if server.id and server.id ~= game.JobId then
+				table.insert(list, {
+					id = tostring(server.id),
+					playing = tonumber(server.playing) or 0,
+					max = tonumber(server.maxPlayers) or 12,
+					ping = tonumber(server.ping),
+				})
+			end
+		end
+	end)
+	return list
+end
+
+function Tools.FarmKit.PickServer(preset, list)
+	preset = tostring(preset or "Lowest players")
+	list = list or {}
+	local pick = nil
+	if preset == "Lowest players" then
+		for _, server in ipairs(list) do
+			if not pick or server.playing < pick.playing then
+				pick = server
+			end
+		end
+	elseif preset == "Highest players" then
+		for _, server in ipairs(list) do
+			if not pick or server.playing > pick.playing then
+				pick = server
+			end
+		end
+	elseif preset == "Newest" then
+		-- the list has no creation time; the highest instance id is the closest honest proxy
+		local function rank(id)
+			return tonumber(id) or 0
+		end
+		for _, server in ipairs(list) do
+			if not pick or rank(server.id) > rank(pick.id) then
+				pick = server
+			end
+		end
+	elseif preset == "Random" then
+		if #list > 0 then
+			pick = list[math.random(1, #list)]
+		end
+	end
+	if not pick and #list > 0 then
+		pick = list[1]
+	end
+	return pick
+end
+
+function Tools.FarmKit.Hop(preset)
+	preset = tostring(preset or Settings.HopPreset or "Lowest players")
+	local list = Tools.FarmKit.Servers()
+	local server = Tools.FarmKit.PickServer(preset, list)
+	Tools.FarmKit.Last.Hop = { preset = preset, candidates = #list, pick = server and server.id or nil }
+	if not server then
+		Tools.FarmKit.Say("🌐 Server hop", "No public server listed — using a fresh one.", 6)
+		pcall(function()
+			TeleportService:Teleport(game.PlaceId, Player)
+		end)
+		return false, "no servers"
+	end
+	Tools.FarmKit.Say("🌐 Server hop", preset .. ": " .. tostring(server.playing) .. "/" .. tostring(server.max) .. " players", 5)
+	pcall(function()
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, server.id, Player)
+	end)
+	return true, server.id
+end
+
+--// ---- 🖥️ Black screen + effect purge -------------------------------------------
+function Tools.FarmKit.PurgeEffects()
+	if not Settings.PurgeEffects then
+		return false
+	end
+	local removed = 0
+	pcall(function()
+		for _, item in ipairs(workspace:GetDescendants()) do
+			if removed >= 2500 then
+				break
+			end
+			local class = nil
+			pcall(function()
+				class = item.ClassName
+			end)
+			if class == "ParticleEmitter" or class == "Beam" or class == "Trail"
+				or class == "Smoke" or class == "Fire" or class == "Sparkles" then
+				pcall(function()
+					item.Enabled = false
+				end)
+				removed = removed + 1
+			end
+		end
+	end)
+	return removed > 0
+end
+
+function Tools.FarmKit.BlackScreen(on)
+	pcall(function()
+		local existing = Tools.FarmKit.BlackGui
+		if existing then
+			existing:Destroy()
+			Tools.FarmKit.BlackGui = nil
+		end
+		if not on then
+			return
+		end
+		-- same ladder the rest of the hub uses: gethui > CoreGui > PlayerGui
+		local container = nil
+		pcall(function()
+			container = gethui and gethui() or nil
+		end)
+		if not container then
+			pcall(function()
+				container = game:GetService("CoreGui")
+			end)
+		end
+		if not container then
+			pcall(function()
+				container = Player:FindFirstChild("PlayerGui")
+			end)
+		end
+		if not container then
+			return
+		end
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "WalverBlackScreen"
+		gui.IgnoreGuiInset = true
+		gui.ResetOnSpawn = false
+		gui.DisplayOrder = 1
+		local frame = Instance.new("Frame")
+		frame.Name = "Mask"
+		frame.Size = UDim2.new(1, 0, 1, 0)
+		frame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+		frame.BorderSizePixel = 0
+		frame.Parent = gui
+		gui.Parent = container
+		Tools.FarmKit.BlackGui = gui
+	end)
+end
+
+function Tools.FarmKit.GraphicsLoop()
+	local lowered = false
+	while Alive() do
+		if Settings.BlackScreen then
+			if not Tools.FarmKit.BlackGui then
+				Tools.FarmKit.BlackScreen(true)
+			end
+		elseif Tools.FarmKit.BlackGui then
+			Tools.FarmKit.BlackScreen(false)
+		end
+		if Settings.PurgeEffects and Tools.Ready("purge_effects", 20) then
+			Tools.FarmKit.PurgeEffects()
+		end
+		if Settings.BlackScreen and not lowered then
+			lowered = true
+			pcall(function()
+				for _, effect in ipairs(Lighting:GetChildren()) do
+					pcall(function()
+						effect.Enabled = false
+					end)
+				end
+			end)
+		end
+		task.wait(1)
+	end
 end
 
 --// [27] Banner / logo assets
@@ -11006,6 +11449,189 @@ Bind("ToastsOn", "Walver_ToastsOn")
 --// ---- ⚔️ MAIN TAB ----
 local MainTab = Window:MakeTab({ Name = "⚔️ Main", Icon = "sword" })
 
+MainTab:AddSection("🌾 v3.13 Farm Kit — mode · fast level · endless · gacha · hop")
+MainTab:AddDropdown({
+	Name = "🎯 Farm Mode",
+	Description = "One switch for what to farm: Level / Chest / Fruit / Boss / Nearest / Chest + Fruit (everything else stops)",
+	Options = { "Off", "Level", "Chest", "Fruit", "Boss", "Nearest", "Chest + Fruit" },
+	Default = Settings.FarmMode,
+	Flag = "Walver_FarmMode",
+	Callback = function(v)
+		if type(v) == "string" then
+			Tools.FarmKit.ApplyMode(v)
+		end
+	end,
+})
+Bind("FarmMode", "Walver_FarmMode", function(v)
+	if type(v) == "string" and v ~= "" then
+		Settings.FarmMode = v
+	end
+end)
+MainTab:AddToggle({
+	Name = "📈 Fast Level",
+	Description = "Quest-farms and spends your stat points until the level cap you set — the Ajjan 'Fast Level' behaviour",
+	Default = Settings.FastLevel,
+	Flag = "Walver_FastLevel",
+	Callback = function(v)
+		Settings.FastLevel = v
+		if v then
+			Tools.FarmKit.ApplyMode("Level")
+			Tools.Toast.Show("📈 Fast Level", "Quest farming · stops at level " .. tostring(Settings.FastLevelStop), 4)
+		end
+	end,
+})
+Bind("FastLevel", "Walver_FastLevel")
+MainTab:AddSlider({
+	Name = "📈 Fast Level Stop",
+	Description = "Switches Fast Level off when you reach this level (0 = never stop)",
+	Min = 0,
+	Max = 2700,
+	Increment = 50,
+	Default = Settings.FastLevelStop,
+	Flag = "Walver_FastLevelStop",
+	Callback = function(v)
+		Settings.FastLevelStop = v
+	end,
+})
+Bind("FastLevelStop", "Walver_FastLevelStop")
+MainTab:AddToggle({
+	Name = "🔁 Endless (keep everything running)",
+	Description = "Re-arms raids, quests and your farm mode if a death, respawn or sea change turns them off",
+	Default = Settings.Endless,
+	Flag = "Walver_Endless",
+	Callback = function(v)
+		Settings.Endless = v
+	end,
+})
+Bind("Endless", "Walver_Endless")
+MainTab:AddSlider({
+	Name = "🧲 Bring Height",
+	Description = "How high above your feet brought mobs are placed (Void style)",
+	Min = 0,
+	Max = 30,
+	Increment = 1,
+	Default = Settings.BringYOffset,
+	Flag = "Walver_BringYOffset",
+	Callback = function(v)
+		Settings.BringYOffset = v
+	end,
+})
+Bind("BringYOffset", "Walver_BringYOffset")
+MainTab:AddSlider({
+	Name = "🧲 Bring Max Mobs",
+	Description = "How many mobs one bring pass may move",
+	Min = 1,
+	Max = 30,
+	Increment = 1,
+	Default = Settings.BringMaxMobs,
+	Flag = "Walver_BringMaxMobs",
+	Callback = function(v)
+		Settings.BringMaxMobs = v
+	end,
+})
+Bind("BringMaxMobs", "Walver_BringMaxMobs")
+MainTab:AddToggle({
+	Name = "🎲 Auto Gacha",
+	Description = "Rolls the fruit gacha (Cousin remote, falling back to the NPC menu) while you are near it",
+	Default = Settings.GachaAuto,
+	Flag = "Walver_GachaAuto",
+	Callback = function(v)
+		Settings.GachaAuto = v
+		if v then
+			Tools.FarmKit.Rolls = 0
+		end
+	end,
+})
+Bind("GachaAuto", "Walver_GachaAuto")
+MainTab:AddDropdown({
+	Name = "🎲 Gacha Mode",
+	Description = "Auto = remote then NPC · Remote only = CommF_ Cousin · NPC only = walk up and press its buy button",
+	Options = { "Auto", "Remote only", "NPC only" },
+	Default = Settings.GachaMode,
+	Flag = "Walver_GachaMode",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.GachaMode = v
+		end
+	end,
+})
+Bind("GachaMode", "Walver_GachaMode")
+MainTab:AddSlider({
+	Name = "🎲 Gacha Min Money",
+	Description = "Do not roll below this much money (0 = no check; skipped when the game hides your money)",
+	Min = 0,
+	Max = 500000,
+	Increment = 5000,
+	Default = Settings.GachaMinMoney,
+	Flag = "Walver_GachaMinMoney",
+	Callback = function(v)
+		Settings.GachaMinMoney = v
+	end,
+})
+Bind("GachaMinMoney", "Walver_GachaMinMoney")
+MainTab:AddSlider({
+	Name = "🎲 Gacha Rolls Max",
+	Description = "Stop Auto Gacha after this many rolls (0 = unlimited)",
+	Min = 0,
+	Max = 100,
+	Increment = 1,
+	Default = Settings.GachaStopRolls,
+	Flag = "Walver_GachaStopRolls",
+	Callback = function(v)
+		Settings.GachaStopRolls = v
+	end,
+})
+Bind("GachaStopRolls", "Walver_GachaStopRolls")
+MainTab:AddButton({
+	Name = "🎲 Roll Once",
+	Description = "One gacha roll right now, using the mode above",
+	Callback = function()
+		local ok, reason = Tools.FarmKit.GachaOnce()
+		Notify("🎲 Gacha", ok and ("Roll sent (" .. tostring(reason) .. ")") or ("No roll: " .. tostring(reason)), 5)
+	end,
+})
+MainTab:AddDropdown({
+	Name = "🌐 Hop Preset",
+	Description = "Which public server to choose: lowest players / highest players / newest / random",
+	Options = { "Lowest players", "Highest players", "Newest", "Random" },
+	Default = Settings.HopPreset,
+	Flag = "Walver_HopPreset",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.HopPreset = v
+		end
+	end,
+})
+Bind("HopPreset", "Walver_HopPreset")
+MainTab:AddButton({
+	Name = "🌐 Hop With Preset",
+	Description = "Hop to a server picked by the preset above",
+	Callback = function()
+		Tools.FarmKit.Hop(Settings.HopPreset)
+	end,
+})
+MainTab:AddToggle({
+	Name = "🖥️ Black Screen",
+	Description = "Covers the game with black so the GPU only draws the hub — the NoLag trick",
+	Default = Settings.BlackScreen,
+	Flag = "Walver_BlackScreen",
+	Callback = function(v)
+		Settings.BlackScreen = v
+		Tools.FarmKit.BlackScreen(v)
+	end,
+})
+Bind("BlackScreen", "Walver_BlackScreen")
+MainTab:AddToggle({
+	Name = "🧹 Purge Effects",
+	Description = "Disables particles, beams and trails around you in passes (big FPS win on phones)",
+	Default = Settings.PurgeEffects,
+	Flag = "Walver_PurgeEffects",
+	Callback = function(v)
+		Settings.PurgeEffects = v
+	end,
+})
+Bind("PurgeEffects", "Walver_PurgeEffects")
+
 MainTab:AddSection("⚔️ Auto Farm")
 MainTab:AddToggle({
 	Name = "⚔️ Auto Farm Level",
@@ -15554,6 +16180,10 @@ task.spawn(Supervise, "Fly", FlyLoop)
 task.spawn(Supervise, "Boost", BoostLoop)
 task.spawn(Supervise, "Buso", AutoBusoLoop)
 task.spawn(Supervise, "Auto stats", AutoStatsLoop)
+task.spawn(Supervise, "Fast Level", Tools.FarmKit.FastLevelLoop)
+task.spawn(Supervise, "Endless", Tools.FarmKit.EndlessLoop)
+task.spawn(Supervise, "Auto Gacha", Tools.FarmKit.GachaLoop)
+task.spawn(Supervise, "Farm graphics", Tools.FarmKit.GraphicsLoop)
 task.spawn(Supervise, "Staff watch", StaffWatchLoop)
 task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)

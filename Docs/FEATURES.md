@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.12.0)
+# Walver Hub — every GUI feature (v3.13.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **22 tabs**, **325 interactive controls** in the Third Sea (**309** in First/Second — the
+- **22 tabs**, **340 interactive controls** in the Third Sea (**309** in First/Second — the
   🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 89 section headers and 54 live info blocks.
-- What the running hub builds: 111 toggles · 82 buttons · 71 sliders · 36 dropdowns · 25 text boxes.
+- What the running hub builds: 116 toggles · 84 buttons · 79 sliders · 39 dropdowns · 25 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -15,7 +15,7 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | Tab | Toggles | Buttons | Sliders | Dropdowns | Text boxes | Sections |
 |---|---|---|---|---|---|---|
 | ⭐ Info | 1 | 6 | 1 | 1 | 0 | 9 |
-| ⚔️ Main | 6 | 3 | 7 | 2 | 0 | 4 |
+| ⚔️ Main | 11 | 5 | 12 | 5 | 0 | 6 |
 | 🎄 Christmas | 13 | 4 | 1 | 0 | 2 | 3 |
 | 💥 Combat | 16 | 0 | 17 | 7 | 1 | 8 |
 | 💀 Boss | 9 | 5 | 5 | 1 | 3 | 5 |
