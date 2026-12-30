@@ -20,6 +20,7 @@ python3 Tests/harness/runner.py ui hostile -v          # subset, with hub log ou
 | `test_hostile.lua` | same UI survives rejected `AutomaticCanvasSize` / `ScrollBarThickness` / strokes / gradients · rail and pages fall back to plain Frames · broken logo asset still leaves a visible clickable button · 🔧 Repair UI redraws an emptied page |
 | `test_clickall.lua` | every tab's every control is tapped: **310 taps, 0 failures** |
 | `test_soak.lua` | 106 toggles enabled, loops run 60 simulated seconds: **0 errors** |
+| `test_mount.lua` | a protected `CoreGui` cannot swallow the UI: the window mounts through `gethui()` / `PlayerGui`, is really parented and visible, and the watchdog re-parents an orphaned window |
 
 Limits of the harness — it is a stub, not Roblox:
 - property types are only checked against a whitelist (`mock.lua`), not the real engine

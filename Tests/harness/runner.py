@@ -32,9 +32,10 @@ SUITES = {
     "hostile": ("test_hostile.lua", "0 failed"),
     "clickall": ("test_clickall.lua", "failures: 0"),
     "soak": ("test_soak.lua", "none"),
+    "mount": ("test_mount.lua", "0 failed"),
 }
 
-ORDER = ["ui", "hostile", "clickall", "soak"]
+ORDER = ["ui", "hostile", "mount", "clickall", "soak"]
 
 
 def run(name, verbose=False):
@@ -54,7 +55,8 @@ def run(name, verbose=False):
     lua.globals().print = emit
     os.environ["HUB_ROOT"] = REPO
     os.environ["HARNESS_DIR"] = HERE
-    lua.execute('os.getenv = os.getenv')
+    # a test calling os.exit() must not kill the runner process: turn it into a Lua error
+    lua.execute('os.exit = function(code) error("__LUA_EXIT__" .. tostring(code or 0), 0) end')
 
     ok = True
     try:

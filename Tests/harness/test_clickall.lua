@@ -15,9 +15,7 @@ local function allDesc(inst)
 	for _, c in ipairs(inst:GetDescendants()) do table.insert(out, c) end
 	return out
 end
-local core = M.services.CoreGui
-local gui
-for _, g in ipairs(core:GetChildren()) do if g._p.Name == "WalverH7B" then gui = g end end
+local gui = M.findGui("WalverH7B")
 
 local function caption(inst)
 	local best

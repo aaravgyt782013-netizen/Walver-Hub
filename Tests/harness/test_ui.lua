@@ -28,12 +28,7 @@ local function allDesc(inst)
 	return out
 end
 local function findWindowGui()
-	local core = M.services.CoreGui
-	if not core then return nil end
-	for _, g in ipairs(core:GetChildren()) do
-		if g._p.Name == "WalverH7B" then return g end
-	end
-	return nil
+	return (M.findGui("WalverH7B"))
 end
 local function snapshot(inst)
 	local parts = {}
@@ -101,14 +96,8 @@ if firstToggle then
 end
 
 print("== logo / window toggle ==")
-local logoGui, logoBtn
-local core = M.services.CoreGui
-for _, g in ipairs(core and core:GetChildren() or {}) do
-	if g._p.Name == "WalverHubToggle" then
-		logoGui = g
-		logoBtn = g:FindFirstChild("Toggle")
-	end
-end
+local logoGui = M.findGui("WalverHubToggle")
+local logoBtn = logoGui and logoGui:FindFirstChild("Toggle")
 check("logo gui exists", logoGui ~= nil)
 check("logo button exists", logoBtn ~= nil)
 if logoBtn then

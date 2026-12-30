@@ -343,6 +343,10 @@ end
 Instance.__newindex = function(self, key, value)
 	local raw = rawget(self, "_p")
 	if key == "Parent" then
+		if value ~= nil and M.DENY_PARENT and M.DENY_PARENT[value] then
+			error("Attempt to set the Parent of " .. tostring(raw.Name) .. " to " .. tostring(value._p.Name)
+				.. " (protected container)", 0)
+		end
 		local old = raw.Parent
 		if old then
 			for i, child in ipairs(old._p._children) do
@@ -613,6 +617,10 @@ local tool = newInstance("Tool")
 tool.Name = "Sword"
 tool.Parent = char
 
+local hiddenGui = newInstance("Folder")
+hiddenGui.Name = "HiddenGui"
+M.hiddenGui = hiddenGui
+
 local plr = newInstance("Instance")
 plr._class = "Player"
 plr._p.Name = "Tester"
@@ -632,6 +640,11 @@ valueObj("IntValue", "Fragments", 500)
 valueObj("StringValue", "Race", "Human")
 valueObj("IntValue", "Bounty", 0)
 local players = M.services.Players
+local playerGui = newInstance("Instance")
+playerGui._class = "PlayerGui"
+playerGui._p.Name = "PlayerGui"
+playerGui.Parent = plr
+M.playerGui = playerGui
 players.LocalPlayer = plr
 M.players = { plr }
 M.players.NumPlayers = 1
@@ -663,6 +676,8 @@ G.TweenInfo = { new = function(a, b, c, d, e, f)
 end }
 G.loadstring = G.loadstring or function(src, name) return load(src, name or "chunk") end
 G.unpack = G.unpack or table.unpack
+G.gethui = function() return M.hiddenGui end
+M.DENY_PARENT = {}   -- e.g. { [CoreGui] = true } makes parenting there fail like a protected CoreGui
 G.getgenv = function() return G end
 G.identifyexecutor = function() return "HarnessMock", "1.0" end
 G.setclipboard = function() end
@@ -679,6 +694,25 @@ G.getthreadidentity = function() return 7 end
 G.request = function() return { Body = "{}", StatusCode = 200 } end
 M.remoteFires = 0
 M.httpGet = function(url) return "" end
+
+-- the UI can be mounted in any of these (gethui > CoreGui > PlayerGui)
+function M.containers()
+	local list = {}
+	if M.hiddenGui then table.insert(list, M.hiddenGui) end
+	pcall(function() table.insert(list, game_:GetService("CoreGui")) end)
+	if M.playerGui then table.insert(list, M.playerGui) end
+	return list
+end
+function M.findGui(name)
+	for _, container in ipairs(M.containers()) do
+		for _, child in ipairs(container:GetChildren()) do
+			if child._p.Name == name then
+				return child, container
+			end
+		end
+	end
+	return nil
+end
 
 -- expose helpers to the runner
 M.game = game_
