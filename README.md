@@ -31,6 +31,29 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.11.3 — 🩹 "only the W logo shows, nothing opens" (root cause found)
+
+Your screenshot (game running, purple **W** logo, no window at all) was reproduced in the harness and
+the cause is now fixed:
+
+- **The UI was mounted in a container that refused it.** `Mount()` only ever tried `CoreGui`. On
+  clients where writing a ScreenGui into CoreGui is blocked, the write was caught by a `pcall`, the
+  ScreenGui was left with `Parent = nil`, and the hub happily kept going: 22 tabs built, logo created
+  (it *does* try `gethui()`), window frame parented to nothing. Result: logo visible, window
+  invisible, logo taps do nothing — exactly what you saw.
+- **Fix:** mounting now walks `gethui()` → `CoreGui` → `PlayerGui`, and **verifies** each write by
+  reading `Parent` back. `MakeWindow` refuses to return an orphaned window, and `H7B:EnsureMount()`
+  re-mounts a ScreenGui whose parent disappeared.
+- **Watchdog:** the 1 Hz loop now also re-mounts the container, re-parents the window frame and
+  forces it visible (unless you hid it) — a client-side UI wipe can no longer leave you with a dead
+  logo.
+- **Proven both ways:** under a protected CoreGui, the v3.11.2 build fails the new `mount` suite
+  (`window frame exists: FAIL`, no window at all); v3.11.3 passes 11/11 with the window mounted in
+  `gethui()` and 22 tabs on it.
+
+Suites now: **5 pass** — `ui` 16, `hostile` 11, `mount` 11, `clickall` 310 taps / 0 failures, `soak`
+106 toggles / 0 errors.
+
 ## What's new in v3.11.2 — 🩹 UI robustness (found with a real harness, not guesses)
 
 The v3.11.1 notes were written from reading source. This release was written from **evidence**: the

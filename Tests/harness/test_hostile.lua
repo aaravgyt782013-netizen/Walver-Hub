@@ -37,11 +37,8 @@ print("== hostile boot ==")
 task.spawn(assert(load(slurp("Games/BloxFruits.luau"), "hub")), fetcher, {})
 for _ = 1, 60 do M.advance(0.25) end
 
-local core = M.services.CoreGui
-local gui
-for _, g in ipairs(core and core:GetChildren() or {}) do
-	if g._p.Name == "WalverH7B" then gui = g end
-end
+local core = M.game:GetService("CoreGui")
+local gui = M.findGui("WalverH7B")
 check("window survived rejected properties", gui ~= nil)
 if not gui then os.exit(1) end
 
@@ -69,10 +66,8 @@ end
 check("every tab renders from TouchTap alone", rendered == #tabs,
 	tostring(rendered) .. "/" .. tostring(#tabs) .. " empty=" .. table.concat(empty, ","))
 
-local logoBtn
-for _, g in ipairs(core:GetChildren()) do
-	if g._p.Name == "WalverHubToggle" then logoBtn = g:FindFirstChild("Toggle") end
-end
+local logoGui = M.findGui("WalverHubToggle")
+local logoBtn = logoGui and logoGui:FindFirstChild("Toggle")
 check("logo button present", logoBtn ~= nil)
 if logoBtn then
 	check("logo still a visible TextButton when the asset is junk", logoBtn._class == "TextButton"

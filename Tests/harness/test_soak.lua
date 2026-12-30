@@ -14,8 +14,7 @@ local function allDesc(inst)
 	for _, c in ipairs(inst:GetDescendants()) do table.insert(out, c) end
 	return out
 end
-local gui
-for _, g in ipairs(M.services.CoreGui:GetChildren()) do if g._p.Name == "WalverH7B" then gui = g end end
+local gui = M.findGui("WalverH7B")
 
 local tabs = {}
 for _, d in ipairs(allDesc(gui)) do

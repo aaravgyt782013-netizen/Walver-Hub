@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.11.2"
+local VERSION = "v3.11.3"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -5227,6 +5227,9 @@ function Tools.UI.Repair(why)
 	end
 	local tab = win.Selected or win.Tabs[1]
 	local ok, err = pcall(function()
+		if Library and Library.EnsureMount then
+			pcall(Library.EnsureMount)
+		end
 		if tab.Page and tab.Page.ClearAllChildren then
 			tab.Page:ClearAllChildren()
 		end
@@ -14738,8 +14741,30 @@ task.spawn(function()
 		if tick() - (lastUiCheck or 0) >= 2 then
 			lastUiCheck = tick()
 			pcall(function()
+				-- 0) the ScreenGui container itself (a client can rebuild/clear CoreGui)
+				if Library and Library.EnsureMount then
+					pcall(Library.EnsureMount)
+				end
 				local win = Tools.UI and Tools.UI.Window
-				if not win or not win.Tabs or #win.Tabs == 0 then
+				if not win then
+					return
+				end
+				-- 1) the window frame must still be inside the container, and on screen
+				local frame = win.Main or win.Root
+				if frame then
+					if frame.Parent == nil and Library and Library.Root then
+						pcall(function()
+							frame.Parent = Library.Root
+						end)
+					end
+					if not win.Minimized and frame.Visible ~= true then
+						pcall(function()
+							frame.Visible = true
+						end)
+					end
+				end
+				-- 2) a page must be visible
+				if not win.Tabs or #win.Tabs == 0 then
 					return
 				end
 				local selected = win.Selected

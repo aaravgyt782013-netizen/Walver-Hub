@@ -590,17 +590,67 @@ function H7B:Tooltip(text, parent)
 end
 
 --// root / window --------------------------------------------------------------
+-- Candidate containers, best first. Executors differ wildly: `gethui()` is the only one that works
+-- on clients that protect CoreGui, and PlayerGui always works. Parent writing is verified, because a
+-- refused write used to leave the whole window parented to nil — a live "logo visible, window
+-- invisible, nothing responds" state.
+local function guiCandidates()
+	local list = {}
+	local function add(inst)
+		if inst ~= nil then
+			for _, existing in ipairs(list) do
+				if existing == inst then
+					return
+				end
+			end
+			table.insert(list, inst)
+		end
+	end
+	pcall(function()
+		if gethui then
+			add(gethui())
+		end
+	end)
+	add(CoreGui)
+	pcall(function()
+		add(game:GetService("CoreGui"))
+	end)
+	pcall(function()
+		if player then
+			add(player:FindFirstChildOfClass("PlayerGui"))
+		end
+	end)
+	pcall(function()
+		if player then
+			add(player:WaitForChild("PlayerGui", 2))
+		end
+	end)
+	return list
+end
+H7B.GuiCandidates = guiCandidates
+
+local function mountInto(gui)
+	for _, target in ipairs(guiCandidates()) do
+		local ok = pcall(function()
+			gui.Parent = target
+		end)
+		if ok and gui.Parent ~= nil then
+			return target
+		end
+	end
+	return nil
+end
+
 function H7B:Mount()
-	if H7B.Root then
+	if H7B.Root and H7B.Root.Parent ~= nil then
 		return H7B.Root
 	end
-	local parent = nil
-	if CoreGui then
-		parent = CoreGui
-	else
-		pcall(function()
-			parent = player:WaitForChild("PlayerGui")
-		end)
+	if H7B.Root and H7B.Root.Parent == nil then
+		-- the ScreenGui was orphaned (parent removed / respawn): put it back instead of rebuilding
+		local again = mountInto(H7B.Root)
+		if again then
+			return H7B.Root
+		end
 	end
 	local ok, gui = pcall(function()
 		local guiObject = Instance.new("ScreenGui")
@@ -609,14 +659,30 @@ function H7B:Mount()
 		guiObject.IgnoreGuiInset = true
 		guiObject.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 		guiObject.DisplayOrder = 10
-		guiObject.Parent = parent
 		return guiObject
 	end)
-	H7B.Root = ok and gui or nil
-	if H7B.Root then
-		H7B:ToastLayer()
+	if not ok or not gui then
+		H7B.RecordError("mount", "ScreenGui could not be created")
+		return nil
 	end
+	if not mountInto(gui) then
+		H7B.RecordError("mount", "no container accepted the ScreenGui (gethui / CoreGui / PlayerGui)")
+		return nil
+	end
+	H7B.Root = gui
+	H7B:ToastLayer()
 	return H7B.Root
+end
+
+-- Called by the hub watchdog: keeps the UI on screen even if the container is rebuilt by the client.
+function H7B:EnsureMount()
+	if H7B.Root and H7B.Root.Parent ~= nil then
+		pcall(function()
+			H7B.Root.Enabled = true
+		end)
+		return true
+	end
+	return self:Mount() ~= nil
 end
 
 function H7B:ToastLayer()
@@ -2401,7 +2467,10 @@ end
 --// window construction -------------------------------------------------------
 function H7B:MakeWindow(config)
 	config = config or {}
-	H7B:Mount()
+	if not self:Mount() then
+		H7B.RecordError("window", "no GUI container — window not created")
+		return nil
+	end
 	if not H7B.Root then
 		return nil
 	end
@@ -2429,6 +2498,20 @@ function H7B:MakeWindow(config)
 	})
 	if not root then
 		return nil
+	end
+	if root.Parent == nil then
+		-- never hand back an orphaned window: it is invisible and every tap on the logo is a no-op
+		pcall(function()
+			root.Parent = H7B.Root
+		end)
+		if root.Parent == nil then
+			local remounted = self:EnsureMount()
+			pcall(function()
+				root.Parent = H7B.Root
+			end)
+			H7B.RecordError("window", remounted and "window re-parented after a lost container"
+				or "window could not be parented")
+		end
 	end
 	win.Root = root
 	-- `Minimize()` / `Relayout()` act on `self.Main`; it was never assigned, so hiding the window
