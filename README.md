@@ -31,6 +31,26 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.15.3 — every tab on the rail before its body runs
+
+v3.15.2 removed the blocker that was parking the boot inside the Info tab. This release removes the
+*consequence* of any future one: **the rail is built first, the controls come after**.
+
+1. **`Window:Prebuild`** puts all 21 remaining tab buttons (and their pages) on the rail right after
+   the Info page is drawn. The existing build code then fills them in by name — `MakeTab` returns the
+   tab that already exists, so **not one line of the feature code changed** and nothing is created
+   twice. If a section ever throws, you lose that tab's controls, not the other twenty.
+2. **An unfinished tab says so.** If a rail entry never receives a single control, opening it shows
+   `⚠️ This tab did not finish building…` plus the 🔧 Repair UI hint, and the failure is recorded in
+   `Tools.Library.Errors` — instead of an empty pane.
+3. **Page scrolling can no longer hide the controls.** `H7B.FitCanvas` sizes a page's `CanvasSize`
+   from its measured content when the client ignores `AutomaticCanvasSize` (that is exactly how a
+   ScrollingFrame ends up "blank" with everything below the first screen unreachable).
+4. **Waits stay bounded.** Every `WaitForChild` in the hub carries a timeout (the single one is
+   `ReplicatedStorage:WaitForChild("Remotes", 15)`), and a test now fails if an unbounded one is
+   ever added. `RunService.Heartbeat:Wait()` / `RenderStepped:Wait()` are the only other waits, all
+   inside their own threads.
+
 ## What's new in v3.15.2 — 🩺 the window can no longer come up half-built
 
 Your screenshot showed the real bug: the header and the ⭐ Info tab on screen, an empty page, and a

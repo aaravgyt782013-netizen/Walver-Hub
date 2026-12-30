@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.15.2"
+local VERSION = "v3.15.3"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -12438,6 +12438,27 @@ Tools.Boot.Mark("render info page")
 pcall(function()
 	Window:Select(InfoTab, true)
 end)
+
+--// v3.15.3 — put every remaining tab on the rail BEFORE its body runs
+-- One throwing section used to end the whole build: the window kept only the tabs created so far
+-- (the reported "only ⭐ Info, 0 modules, 0 controls"). Prebuilding the rail means a failure costs
+-- that tab's controls, not the other twenty. `MakeTab` fills these entries in by name, so the build
+-- code below is untouched and nothing is created twice.
+Tools.Boot.Mark("prebuild tabs")
+do
+	local remaining = {
+		{ "⚔️ Main", "sword" }, { "🎄 Christmas", "gift" }, { "💥 Combat", "crosshair" },
+		{ "💀 Boss", "skull" }, { "🏃 Player", "user" }, { "👁️ ESP", "eye" },
+		{ "🍒 Fruit", "apple" }, { "🍒 Sniper", "target" }, { "🌋 Events", "globe" },
+		{ "📦 Storage", "archive" }, { "⛵ Boat", "navigation" }, { "📈 Mastery", "award" },
+		{ "🎣 Fishing", "fish" }, { "🤝 Trading", "handshake" }, { "📜 Quests", "scroll" },
+		{ "🏴 Raids", "flag" }, { "🗺️ Teleport", "map" }, { "🛒 Shop", "shoppingcart" },
+		{ "🔧 Misc", "settings2" }, { "🛡️ Safety", "shield" }, { "⚙️ Settings", "settings" },
+	}
+	pcall(function()
+		Window:Prebuild(remaining)
+	end)
+end
 
 Tools.Boot.Mark("tab ⚔️ Main")
 local MainTab = Window:MakeTab({ Name = "⚔️ Main", Icon = "sword" })
