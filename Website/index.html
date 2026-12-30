@@ -66,7 +66,7 @@
 			<h1>WALVER<span class="dot"> HUB</span></h1>
 			<p class="tag">Free, keyless <b>Blox Fruits</b> script — Auto Farm, Boss farm, Leviathan hunt, Christmas event route, Kill Aura, ESP, Fruit &amp; Chest collector, Teleports, Shop and more. Works on <b>Delta</b>, Fluxus, Codex — PC &amp; mobile.</p>
 			<div class="pillrow">
-				<span class="pill">🆕 <b>v3.11.0</b> — 🏴 Raids · 📜 Quests · all 9 brief tabs shipped</span>
+				<span class="pill">🆕 <b>v3.11.1</b> — UI opens on ⭐ Info · no more boot rescans · real error messages</span>
 				<span class="pill">✅ <b>No key</b></span>
 				<span class="pill">🔄 <b>Auto-updating</b> loadstring</span>
 				<span class="pill">📱 PC + Mobile</span>
@@ -129,6 +129,16 @@
 				<div class="step"><h3>Paste &amp; Execute</h3><p>Copy the loadstring above, paste it in the executor and press Execute. A floating logo button opens/closes the UI.</p></div>
 			</div>
 			<div class="note">🔄 <b>Auto updates:</b> the loadstring fetches the script through this website, which always serves the latest version from GitHub. Every update goes live the moment it lands — no re-download, no new key, nothing to redo.</div>
+		</section>
+
+		<section id="troubleshooting">
+			<h2>🩺 If something looks off.</h2>
+			<p class="sub">v3.11.1 makes the hub tell you what is wrong instead of showing a blank window.</p>
+			<div class="steps">
+				<div class="step"><h3>Empty tab?</h3><p>The window now opens on <b>⭐ Info</b> by itself. If a single control fails, that row turns red with the reason ("⚠️ Tab / kind name: error") and every other control keeps working.</p></div>
+				<div class="step"><h3>Frozen right after boot?</h3><p>3.11.1 stops the detector from rescanning the whole game for remote names that do not exist — that loop is what froze the UI. Scans are now budgeted to one per 5 s.</p></div>
+				<div class="step"><h3>Need the details?</h3><p>Open <b>⭐ Info → 🐞 Diagnostics</b>. It lists the open tab, the boot result, UI render errors, scan-rescan counts and the newest runtime errors, so a report can name the exact failure.</p></div>
+			</div>
 		</section>
 
 		<section id="discord">
