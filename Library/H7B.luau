@@ -26,6 +26,19 @@
 local H7B = {}
 H7B.__index = H7B
 H7B.Version = "1.0.0"
+-- Live toggle accounting for the status strip: the hub never wired ModuleCount, so the strip
+-- always read "0 modules" even with features on. The framework now counts its own toggles.
+H7B.ToggleStates = {}
+function H7B.CountToggles()
+	local on = 0
+	for _, state in pairs(H7B.ToggleStates) do
+		if state then
+			on = on + 1
+		end
+	end
+	return on
+end
+H7B.ModuleCount = H7B.CountToggles
 H7B.Name = "Walver H7B"
 
 --// services (all optional) ---------------------------------------------------
@@ -937,6 +950,7 @@ function Render.Toggle(spec, parent, element)
 		end
 	end
 	paint(value == true)
+	H7B.ToggleStates[element] = value == true
 
 	H7B:OnPaint(function()
 		if sub then
@@ -957,6 +971,7 @@ function Render.Toggle(spec, parent, element)
 			H7B:SaveFlags()
 		end
 		paint(value == true)
+		H7B.ToggleStates[element] = value == true
 		if type(spec.callback) == "function" then
 			pcall(spec.callback, value)
 		end
@@ -965,6 +980,7 @@ function Render.Toggle(spec, parent, element)
 	element.Refresh = function(newValue)
 		value = newValue == true
 		paint(value)
+		H7B.ToggleStates[element] = value
 	end
 	return row
 end
@@ -1691,6 +1707,23 @@ function Tab:AddDiscordInvite()
 	return newElement("Button", { kind = "Button", order = nextOrder(self) }, self)
 end
 
+-- Render failures are recorded, never swallowed: a tab used to go blank with no clue when one spec
+-- threw (Window:Select wrapped the whole page in pcall).
+H7B.Errors = H7B.Errors or {}
+function H7B.RecordError(scope, err)
+	local entry = string.format("%s: %s", tostring(scope), tostring(err))
+	table.insert(H7B.Errors, 1, entry)
+	while #H7B.Errors > 12 do
+		table.remove(H7B.Errors)
+	end
+	warn("[Walver H7B] " .. entry)
+	return entry
+end
+
+function H7B.ErrorRows()
+	return H7B.Errors
+end
+
 function Tab:Render()
 	if self.Built or not self.Page then
 		return
@@ -1699,27 +1732,56 @@ function Tab:Render()
 	for _, spec in ipairs(self.Specs) do
 		local row = nil
 		local element = spec.element
-		if spec.kind == "Section" then
-			row = Render.Section(spec, self.Page, self)
-		elseif spec.kind == "Paragraph" then
-			local holder, body = Render.Paragraph(spec, self.Page)
-			row = holder
-			if body and spec.element then
-				spec.element.Label = body
-				pcall(function()
-					body.Text = tostring(spec.element.DESCRIPTION_LABEL.Text or "")
-				end)
+		local ok = true
+		local err = nil
+		ok, err = pcall(function()
+			if spec.kind == "Section" then
+				row = Render.Section(spec, self.Page, self)
+			elseif spec.kind == "Paragraph" then
+				local holder, body = Render.Paragraph(spec, self.Page)
+				row = holder
+				if body and spec.element then
+					spec.element.Label = body
+					pcall(function()
+						body.Text = tostring(spec.element.DESCRIPTION_LABEL.Text or "")
+					end)
+				end
+			elseif spec.kind == "Toggle" then
+				row = Render.Toggle(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
+			elseif spec.kind == "Button" then
+				row = Render.Button(spec, self.Page)
+			elseif spec.kind == "Slider" then
+				row = Render.Slider(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
+			elseif spec.kind == "Dropdown" then
+				row = Render.Dropdown(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
+			elseif spec.kind == "TextBox" then
+				row = Render.TextBox(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
 			end
-		elseif spec.kind == "Toggle" then
-			row = Render.Toggle(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
-		elseif spec.kind == "Button" then
-			row = Render.Button(spec, self.Page)
-		elseif spec.kind == "Slider" then
-			row = Render.Slider(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
-		elseif spec.kind == "Dropdown" then
-			row = Render.Dropdown(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
-		elseif spec.kind == "TextBox" then
-			row = Render.TextBox(spec, self.Page, spec.element or { Spec = spec, Value = spec.default })
+		end)
+		if not ok then
+			-- one bad control must never blank a whole tab: draw the failure in place and keep going.
+			local message = H7B.RecordError(tostring(self.Name) .. " / " .. tostring(spec.kind) .. " " .. tostring(spec.name or "?"), err)
+			pcall(function()
+				local rowFrame = make("Frame", {
+					Name = "H7B_RenderError",
+					BackgroundColor3 = Color3.fromRGB(60, 18, 26),
+					BackgroundTransparency = 0.1,
+					BorderSizePixel = 0,
+					Size = UDim2.new(1, 0, 0, px(30)),
+					LayoutOrder = spec.order,
+					Parent = self.Page,
+				})
+				if rowFrame then
+					corner(rowFrame, 6)
+					local text = label(rowFrame, "⚠️ " .. message, 11.5, Color3.fromRGB(255, 138, 138))
+					if text then
+						text.Size = UDim2.new(1, -px(12), 1, 0)
+						text.Position = UDim2.new(0, px(6), 0, 0)
+						text.TextTruncate = Enum.TextTruncate.AtEnd
+					end
+					row = rowFrame
+				end
+			end)
 		end
 		if row and spec.element then
 			spec.element.Row = row
@@ -1752,9 +1814,12 @@ function Window:Select(tab)
 		end
 	end
 	if not tab.Built then
-		pcall(function()
+		local ok, err = pcall(function()
 			tab:Render()
 		end)
+		if not ok then
+			H7B.RecordError("select " .. tostring(tab.Name), err)
+		end
 	end
 end
 

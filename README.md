@@ -31,6 +31,27 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.11.1 — 🩹 the blank-window fix
+
+Live report: window opened on First Sea but the content pane stayed empty, and nothing responded.
+Three real causes, all fixed:
+
+- **Nothing selected a tab.** `Tab:Render` only ran from `Window:Select`, so the pane stayed blank
+  until you clicked a tab by hand. Boot now selects **⭐ Info** itself (`Tools.Boot.Select`).
+- **Rescan storm.** Every `Tools.Scan.GetRemote` miss triggered a full 25 000-node rescan; the 1 Hz
+  status text asks for remote names that do not exist on a starter profile, so the client rescanned
+  continuously and the UI froze. Misses are now negatively cached for 10 s and may trigger at most
+  **one rescan per 5 s**, shared by all callers (`Tools.Scan.MissCache`, `MissCooldown`).
+- **Swallowed errors.** The boot `pcall` and `Window:Select`'s render `pcall` discarded their errors.
+  Boot failures now raise a toast + `Diag.Errors` entry, a failing control draws a red
+  `⚠️ Tab / kind name: <error>` row *in place* while the rest of the tab keeps working, and
+  **⭐ Info → 🐞 Diagnostics** lists boot result, open tab, UI render errors, rescan counts and
+  `0 modules` (the strip counter is now wired to the live toggle count instead of hard 0).
+
+Status strip also stops lying about modules and every tab now reports its own render health.
+Parse-checked (`load()`); **no mock harness exists in this sandbox**, so this release is
+**not** mock-suite verified — see `Tests/v3.11.1-Boot-Fix.md` for the exact claim.
+
 ## What's new in v3.11.0 — 🏴 Raids (tab 9 of 9 — the brief is complete)
 
 - **New tab: 🏴 Raids** (own `Supervise` slot `"Raids"`, 0.25 s tick): the full loop

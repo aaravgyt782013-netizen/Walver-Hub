@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.11.0"
+local VERSION = "v3.11.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -5508,6 +5508,12 @@ function Tools.Hit.Learn(seconds)
 	Tools.Hit.Learning = true
 	local ok, err = pcall(function()
 		local original = hookmetamethod(game, "__namecall", function(self, ...)
+			-- Re-entrancy guard: a namecall fired from inside our own handler must not be learned
+			-- twice and must never recurse.
+			if Tools.Hit.HookBusy then
+				return original(self, ...)
+			end
+			Tools.Hit.HookBusy = true
 			local method = getnamecallmethod()
 			-- Vararg is captured HERE (a nested function cannot see `...`).
 			local argCount = select("#", ...)
@@ -5532,6 +5538,7 @@ function Tools.Hit.Learn(seconds)
 					end
 				end)
 			end
+			Tools.Hit.HookBusy = false
 			return original(self, ...)
 		end)
 		Tools.Hit.HookHandle = original
@@ -7513,6 +7520,16 @@ end
 -- Every answer is cached for Tools.Scan.LookTTL (1 s); the underlying walk refreshes every 60 s.
 Tools.Scan.Look = {}
 Tools.Scan.LookTTL = 1
+-- Live-client fix (v3.11.1): every GetRemote miss used to trigger a full 25k-node rescan. The 1 Hz
+-- status text and the feature loops ask for remote names that simply do not exist on a given
+-- profile, so the client rescanned non-stop and the UI froze right after boot. A miss now costs
+-- nothing for MissTTL seconds, and misses may trigger at most one rescan per MissCooldown seconds.
+Tools.Scan.MissCache = {}
+Tools.Scan.MissTTL = 10
+Tools.Scan.MissRefreshAt = 0
+Tools.Scan.MissCooldown = 5
+Tools.Scan.MissCount = 0
+Tools.Scan.MissRefreshCount = 0
 Tools.Scan.Events = {}
 Tools.Scan.RemoteKinds = { "combatRemotes", "shopRemotes", "storeRemotes", "tradeRemotes", "raidRemotes", "remotes" }
 Tools.Scan.ModelKinds = { "fruitModels", "storageObjects", "chests", "boats", "shops", "npcs", "enemies", "islands", "events" }
@@ -7520,6 +7537,8 @@ Tools.Scan.EventKinds = { "events", "prompts", "fishingPrompts", "combatRemotes"
 
 function Tools.Scan.Invalidate()
 	Tools.Scan.Look = {}
+	Tools.Scan.MissCache = {}
+	Tools.Scan.MissRefreshAt = 0
 end
 
 function Tools.Scan.Cached(key, producer)
@@ -7576,14 +7595,27 @@ function Tools.Scan.GetRemote(nameOrPattern, timeoutSeconds)
 		return Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
 	end)
 	if found ~= nil then
+		Tools.Scan.MissCache[tostring(nameOrPattern)] = nil
 		return found
 	end
-	-- miss: refresh once, then (optionally) wait a bounded moment for the name to appear
-	Tools.Scan.Refresh("remote miss")
-	found = Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
-	if found ~= nil then
-		return found
+	local now = tick()
+	local missedAt = Tools.Scan.MissCache[tostring(nameOrPattern)]
+	if missedAt ~= nil and (now - missedAt) < (Tools.Scan.MissTTL or 10) then
+		return nil -- recently confirmed absent: never rescan for it again
 	end
+	Tools.Scan.MissCount = (Tools.Scan.MissCount or 0) + 1
+	-- budgeted miss refresh: at most one rescan per cooldown, shared by every caller
+	if (now - (Tools.Scan.MissRefreshAt or 0)) >= (Tools.Scan.MissCooldown or 5) then
+		Tools.Scan.MissRefreshAt = now
+		Tools.Scan.MissRefreshCount = (Tools.Scan.MissRefreshCount or 0) + 1
+		Tools.Scan.Refresh("remote miss")
+		found = Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
+		if found ~= nil then
+			Tools.Scan.MissCache[tostring(nameOrPattern)] = nil
+			return found
+		end
+	end
+	Tools.Scan.MissCache[tostring(nameOrPattern)] = now
 	local waitFor = tonumber(timeoutSeconds)
 	if waitFor and waitFor > 0 then
 		local deadline = tick() + math.min(waitFor, 2)
@@ -7594,6 +7626,7 @@ function Tools.Scan.GetRemote(nameOrPattern, timeoutSeconds)
 			end
 			found = Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
 			if found ~= nil then
+				Tools.Scan.MissCache[tostring(nameOrPattern)] = nil
 				return found
 			end
 		end
@@ -10341,6 +10374,31 @@ local function BuildDiagReport()
 	end
 	add("Loops running: " .. tostring(running) .. "/18")
 	add("Status: " .. tostring(HubStatus))
+	local uiErrors = (Library and Library.Errors) or {}
+	if #uiErrors == 0 then
+		add("UI render errors: none")
+	else
+		add("UI render errors (newest first):")
+		for i, e in ipairs(uiErrors) do
+			if i > 4 then
+				break
+			end
+			add("  [!] " .. string.sub(tostring(e), 1, 150))
+		end
+	end
+	if Tools.Scan and Tools.Scan.MissCount then
+		add("Scan: " .. tostring(Tools.Scan.MissRefreshCount or 0) .. " rescans for "
+			.. tostring(Tools.Scan.MissCount or 0) .. " remote misses (budget: 1 per "
+			.. tostring(Tools.Scan.MissCooldown or 5) .. "s)")
+	end
+	pcall(function()
+		local selected = Window and Window.Selected
+		add("Tab open: " .. tostring(selected and selected.Name or "none")
+			.. " | modules: " .. tostring(Library and Library.ModuleCount and Library.ModuleCount() or "n/a"))
+	end)
+	if Tools.UI and Tools.UI.BootError then
+		add("BOOT ERROR: " .. string.sub(tostring(Tools.UI.BootError), 1, 160))
+	end
 	if #Diag.Errors == 0 then
 		add("Recent errors: none")
 	else
@@ -14498,7 +14556,10 @@ local function Supervise(name, fn)
 	end
 end
 
-pcall(function()
+-- Boot results live in a table, not new locals: the main chunk sits on Luau's 200-local ceiling.
+Tools.Boot = {}
+do
+	Tools.Boot.Run = { pcall(function()
 	-- capture the shipped defaults before anything (config load, flag bindings) can
 	-- overwrite a value, so Reset All restores the real defaults.
 	Tools.Config.SnapshotDefaults()
@@ -14509,15 +14570,36 @@ pcall(function()
 	Tools.Scan.Refresh("boot")
 	Tools.Platform.Apply()
 	Tools.Hit.Scan()
-	if Settings.AutoLearn then
+	-- spawned: hookmetamethod can hang or throw on some executors, and boot must reach the UI
+	task.spawn(function()
+		if not Settings.AutoLearn then
+			return
+		end
 		local ok, reason = Tools.Hit.Learn(12)
 		Notify("Walver Hit Engine", ok
 			and "Tap M1 once to learn this game's hit packet."
 			or ("Auto-learn: " .. tostring(reason)), 8)
-	end
+	end)
 	Tools.Keys.Start()
 	Tools.Log.Add("INFO", "v3 core ready: H7B UI, scan detector, hover, config v3, palette, log")
-end)
+	end) }
+	-- A swallowed boot error used to leave the window open on an empty pane with no clue why.
+	if not Tools.Boot.Run[1] then
+		RecordError("boot", Tools.Boot.Run[2])
+		pcall(function()
+			Notify("Walver Hub", "Boot step failed: " .. string.sub(tostring(Tools.Boot.Run[2]), 1, 180), 15)
+		end)
+	end
+	Tools.UI.BootError = (not Tools.Boot.Run[1]) and tostring(Tools.Boot.Run[2]) or nil
+	-- Open on the first tab: Tab:Render only ran from Window:Select, so nothing was ever drawn
+	-- until the player clicked a tab by hand.
+	Tools.Boot.Select = { pcall(function()
+		Window:Select(Window.Tabs[1])
+	end) }
+	if not Tools.Boot.Select[1] then
+		RecordError("select first tab", Tools.Boot.Select[2])
+	end
+end
 task.spawn(Supervise, "Scan", Tools.Scan.Loop)
 task.spawn(Supervise, "Sniper", Tools.Sniper.Loop)
 task.spawn(Supervise, "Events", Tools.Events.Loop)
