@@ -31,6 +31,28 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.15.0 — 🌊 Sea Lairs + the guided machines get their steps
+
+The three items that were left are now in the build. Two of them were *information* gaps, so they ship
+as machines with the steps written down and editable, not as guesses dressed up as facts.
+
+- **🌊 Sea Lairs** (6 new controls): pick Hydra Island · Kitsune Island · Frozen Dimension · Prehistoric
+  Island · Haunted Ship · Cursed Ship · Castle on the Sea. The loop travels to the lair, finds its mobs
+  inside `Lair Radius`, turns Kill Aura on if it is off, hovers `Lair Height` above the target, and
+  after the mobs stop appearing it reports `cleared` and waits `Lair Respawn Wait` before going back.
+  **🌊 Go To Lair Now** does one jump immediately. Each lair is an entry in `Tools.Lair.Targets`
+  (island + mob keyword) so a renamed island is a one-line edit.
+- **🗡️ Auto Saber** is now **step driven**: *travel → NPC → fight → confirm*, and each step advances
+  **by itself** when its action succeeds (the NPC step advances when the prompt/dialogue was used; the
+  fight step advances when nothing left to fight; the reward step sends you back to the NPC if no Saber
+  is in the bag). **✅ Saber: Next Step** and **🗺️ Saber: Where am I?** are there when a version differs.
+- **🏃 Race V2–V4** gains **🏃 Race Auto-Advance**: the moment the client exposes your new race
+  (attribute `Race` / `RaceV2`-`V4` / leaderstats `Race`), the machine stops and resets the checklist
+  and says so. Until then the checklist is driven by **✅ Next Step**.
+
+Backlog is now **empty**: 0 features from Redz / Ajjan / Void / NoLag are missing, 3 of them are
+guided-with-configurable-steps by design.
+
 ## What's new in v3.14.0 — 🧰 utility parity: store fruit, buy haki/styles, Auto Saber, Race machine
 
 The last of the three parity releases. 15 new controls on ⚔️ Main.
