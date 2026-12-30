@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.7.0)
+# Walver Hub — every GUI feature (v3.8.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **18 tabs**, **273 interactive controls** in the Third Sea (**272** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 76 section headers and 46 live info blocks.
-- What the running hub builds: 100 toggles · 70 buttons · 60 sliders · 23 dropdowns · 20 text boxes.
+- **19 tabs**, **282 interactive controls** in the Third Sea (**281** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 79 section headers and 48 live info blocks.
+- What the running hub builds: 101 toggles · 73 buttons · 62 sliders · 25 dropdowns · 21 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -32,7 +32,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 📦 Storage | 1 | 2 | 2 | 1 | 0 | 3 |
 | ⛵ Boat | 1 | 4 | 1 | 1 | 0 | 3 |
 | 📈 Mastery | 2 | 3 | 2 | 0 | 1 | 3 |
-| **Total** | **100** | **70** | **60** | **23** | **20** | **76** |
+| 🎣 Fishing | 1 | 3 | 2 | 2 | 1 | 3 |
+| **Total** | **101** | **73** | **62** | **25** | **21** | **79** |
 
 ---
 
@@ -706,6 +707,33 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🎚️ **☁️ Mastery hover height** — Studs above the ground while the mastery farm is running *(5–80, step 5; default 25)*
 - ☑️ **🌀 Use skills while farming** — Fires the configured skill keys together with Kill Aura *(on by default)*
 - ⌨️ **🔤 Weapon name** — Leave blank to use the equipped tool *(default "")*
+
+### ⚠️ Test status
+
+> *live info block*
+
+
+---
+
+## 🎣 Fishing
+
+
+### 🎣 Rod, cast & reel (Tools.Scan)
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Fishing** — Re-reads the rod, the fishing prompt and the cast/reel remotes
+- 🔘 **🎣 Cast Once** — Equips the rod and fires one cast through the discovered path
+- 🔘 **🛑 Stop Fishing** — Returns the state machine to idle
+
+### ⚙️ Auto fishing
+
+- ☑️ **🎣 Auto Fish** — Equip → cast → wait for the bite → minigame input → reel → repeat *(off by default)*
+- 📋 **🪝 Cast Path** — Which discovered path fires the cast (prompt/click detector vs remote) *(default "Auto")*
+- 📋 **🕹️ Minigame Input** — How the fishing minigame is played: screen click or the E key *(default "click")*
+- 🎚️ **⏱️ Cast Timeout** — Seconds without a bite before the cast is counted and repeated *(3–30, step 1; default 8)*
+- 🎚️ **🔁 Cast Repeat Delay** — Pause after a reel before the next cast *(0.5–6, step 0.5; default 1.5)*
+- ⌨️ **🔤 Rod name** — Leave blank to use whatever rod the detector finds *(default "")*
 
 ### ⚠️ Test status
 

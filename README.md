@@ -31,6 +31,24 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.8.0 — 🎣 Fishing (tab 6 of the finalization brief)
+
+- **New tab: 🎣 Fishing** (own `Supervise` slot `"Fishing"`, 0.1 s tick): rod → cast → bite → minigame
+  input → reel → repeat, all discovered through `Tools.Scan` (`fishingPrompts`, `cast`/`reel` remotes and
+  the fishing UI's `bite`/`minigame` nodes).
+- **🪝 Cast Path** (Auto / Prompt / Remote) picks the path; **🕹️ Minigame Input** (click / E key) covers
+  touch and keyboard alike.
+- **⏱️ Cast Timeout** never fakes a catch: a cast with no bite is counted as `timeouts` and repeated.
+- **Gates**: no rod → `detector offline — retry (no rod in the bag)`; no prompt and no remote →
+  `detector offline — retry (no cast path)`; the paragraph always names rod, phase, prompt distance and
+  the counters.
+- 🟥 **EXPERIMENTAL** badge on the *bite signal*: a bite is read from the fishing UI's node name, so if the
+  `timeouts` counter climbs while the bobber clearly dips, the node is named differently — reset with
+  🔄 Rescan (the timeout keeps the loop honest meanwhile).
+- Detector fix that came with it: `Tools.Scan.InstanceDistance` now walks up to the owning part, so a
+  `ProximityPrompt`/`ClickDetector` has a distance (that is why the fishing prompt never resolved before).
+- 9 new controls (282 total, **19 tabs**). Suite `test32`: **31/31, `fails: 0`** (`Tests/v3.8.0-Fishing.md`).
+
 ## What's new in v3.7.0 — 📈 Mastery (tab 5 of the finalization brief)
 
 - **New tab: 📈 Mastery** (own `Supervise` slot `"Mastery"`, 0.25 s tick): reads the equipped weapon's
