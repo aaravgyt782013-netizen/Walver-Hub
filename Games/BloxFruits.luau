@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.4.0"
+local VERSION = "v3.5.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -253,6 +253,9 @@ local Settings = {
 	StorageKeep = 3,
 	StorageCooldown = 2,
 	StoragePayload = "Name",
+	BoatAuto = false,
+	BoatPayload = "None",
+	BoatArrive = 40,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -3244,6 +3247,269 @@ function Tools.Storage.Loop()
 	end
 end
 
+--// [20c] BOAT / SAIL (v3.5.0)
+-- Spawn → helm → heading → arrival. Reads the boat through Tools.Scan.GetBoatState(); the spawn/helm
+-- names come from the detector, and control is written on the vehicle seat (there is no "heading remote"
+-- in the game — a boat is driven by its seat, so that is what this drives, pcall'd and rate-limited).
+Tools.Boat = Tools.Boat or {}
+Tools.Boat.Spawns = 0
+Tools.Boat.Ticks = 0
+Tools.Boat.Last = "idle"
+Tools.Boat.LastAt = -999
+Tools.Boat.Steer = 0
+Tools.Boat.Throttle = 0
+Tools.Boat.Target = nil
+
+function Tools.Boat.State()
+	local ok, state = pcall(function()
+		return Tools.Scan.GetBoatState()
+	end)
+	return ok and state or nil
+end
+
+function Tools.Boat.SpawnRemote()
+	local remote = nil
+	pcall(function()
+		remote = Tools.Scan.GetRemote("spawnboat") or Tools.Scan.GetRemote("boat") or Tools.Scan.GetRemote("sail")
+	end)
+	return remote
+end
+
+-- Nearest boat model the detector found (used for the helm prompt even when GetBoatState is empty).
+function Tools.Boat.NearestBoat()
+	local best, bestDist = nil, math.huge
+	for _, entry in ipairs(Tools.Scan.Get("boats")) do
+		local dist = Tools.Scan.InstanceDistance(entry.instance)
+		if dist and dist < bestDist then
+			best, bestDist = entry.instance, dist
+		end
+	end
+	return best, bestDist
+end
+
+function Tools.Boat.Spawn()
+	local remote = Tools.Boat.SpawnRemote()
+	if not remote then
+		Tools.Boat.Last = "detector offline — retry (no spawn remote)"
+		return false
+	end
+	local mode = tostring(Settings.BoatPayload or "None")
+	local ok, err = pcall(function()
+		if string.find(string.lower(mode), "invoke", 1, true) then
+			return remote:InvokeServer()
+		elseif mode == "Name" then
+			return remote:FireServer("boat")
+		end
+		return remote:FireServer()
+	end)
+	if not ok then
+		Tools.Boat.Last = "spawn error: " .. tostring(err)
+		return false
+	end
+	Tools.Boat.Spawns = Tools.Boat.Spawns + 1
+	Tools.Boat.Last = "spawned via " .. tostring(remote.Name)
+	SetStatus("⛵ Boat: spawning")
+	return true
+end
+
+-- Finding the helm: whatever prompt/clickable the boat carries.
+function Tools.Boat.Seat()
+	local boat = Tools.Boat.NearestBoat()
+	if not boat and Tools.Boat.State() then
+		boat = Tools.Scan.Get("boats")[1] and Tools.Scan.Get("boats")[1].instance or nil
+	end
+	if not boat then
+		return nil, nil
+	end
+	local seat = nil
+	pcall(function()
+		seat = boat:FindFirstChildWhichIsA("VehicleSeat", true) or boat:FindFirstChildWhichIsA("Seat", true)
+	end)
+	return boat, seat
+end
+
+function Tools.Boat.Helm()
+	local boat, seat = Tools.Boat.Seat()
+	if not boat then
+		Tools.Boat.Last = "no boat found"
+		return false
+	end
+	local fired = false
+	pcall(function()
+		for _, descendant in ipairs(boat:GetDescendants()) do
+			if descendant:IsA("ProximityPrompt") and fireproximityprompt then
+				pcall(fireproximityprompt, descendant)
+				fired = true
+			elseif descendant:IsA("ClickDetector") and fireclickdetector then
+				pcall(fireclickdetector, descendant)
+				fired = true
+			end
+		end
+	end)
+	if seat then
+		pcall(function()
+			local char = Tools.Scan.LocalCharacter()
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				hum.Sit = true
+			end
+		end)
+	end
+	if fired or seat then
+		Tools.Boat.Last = "took the helm"
+		return true
+	end
+	Tools.Boat.Last = "no helm prompt on the boat"
+	return false
+end
+
+-- Nearest island as a sail target (the detector already classifies them).
+function Tools.Boat.Waypoint()
+	local best, bestDist, bestName = nil, math.huge, nil
+	for _, entry in ipairs(Tools.Scan.Get("islands")) do
+		local dist = Tools.Scan.InstanceDistance(entry.instance)
+		if dist and dist < bestDist then
+			best, bestDist, bestName = entry.instance, dist, entry.name
+		end
+	end
+	return best, bestDist, bestName
+end
+
+-- One drive tick: throttle 1, steer proportional to the bearing error, pcall'd property writes.
+function Tools.Boat.Drive()
+	local boat, seat = Tools.Boat.Seat()
+	if not seat then
+		Tools.Boat.Last = "no seat to steer"
+		return false
+	end
+	local target = Tools.Boat.Waypoint()
+	if not target then
+		Tools.Boat.Last = "no island to sail to"
+		return false
+	end
+	local tpos = nil
+	pcall(function()
+		local part = target.PrimaryPart or target:FindFirstChildWhichIsA("BasePart", true)
+		tpos = part and part.Position or nil
+	end)
+	local root = Tools.Scan.RootPart()
+	if not tpos or not root then
+		Tools.Boat.Last = "no position to steer from"
+		return false
+	end
+	local delta = tpos - root.Position
+	local arrive = Tools.Num(Settings.BoatArrive, 40)
+	local dist = Vector3.new(delta.X, 0, delta.Z).Magnitude
+	if dist <= arrive then
+		Tools.Boat.Throttle = 0
+		Tools.Boat.Steer = 0
+		Tools.Boat.Last = string.format("arrived (%.0fm)", dist)
+		return true
+	end
+	local function angleOf(v)
+		if math.atan2 then
+			return math.atan2(v.X, v.Z)
+		end
+		return math.atan(v.X, v.Z) -- Luau supports atan(y, x); vanilla Lua 5.4 dropped atan2
+	end
+	local want = angleOf(delta)
+	local have = 0
+	pcall(function()
+		local cf = root.CFrame
+		have = angleOf(cf.LookVector)
+	end)
+	local diff = ((want - have + math.pi) % (2 * math.pi)) - math.pi
+	local steer = diff * 2
+	if steer < -1 then
+		steer = -1
+	elseif steer > 1 then
+		steer = 1
+	end
+	local ok = pcall(function()
+		seat.ThrottleFloat = 1
+		seat.SteerFloat = steer
+		seat.Throttle = 1
+		seat.Steer = math.floor(steer * 10)
+	end)
+	if not ok then
+		Tools.Boat.Last = "seat rejected control"
+		return false
+	end
+	Tools.Boat.Throttle = 1
+	Tools.Boat.Steer = steer
+	Tools.Boat.Target = target.Name
+	Tools.Boat.Ticks = Tools.Boat.Ticks + 1
+	Tools.Boat.Last = string.format("sailing to %s (%.0fm, steer %.2f)", tostring(target.Name), dist, steer)
+	return true
+end
+
+function Tools.Boat.Stop()
+	local _, seat = Tools.Boat.Seat()
+	if seat then
+		pcall(function()
+			seat.ThrottleFloat = 0
+			seat.SteerFloat = 0
+			seat.Throttle = 0
+			seat.Steer = 0
+		end)
+	end
+	Tools.Boat.Throttle = 0
+	Tools.Boat.Steer = 0
+	Tools.Boat.Last = "stopped"
+end
+
+function Tools.Boat.StatusText()
+	local state = Tools.Boat.State()
+	if state == nil then
+		return "Boat: detector offline — retry"
+	end
+	local spawn = Tools.Boat.SpawnRemote()
+	local lines = {
+		string.format("Boat: %s · %s · seat %s", state.hasBoat and "in the water" or "none", state.hasBoat and (tostring(state.hp or "?") .. "/" .. tostring(state.maxHp or "?")) or "-", state.seatOccupied and "you" or "empty"),
+		string.format("Spawn remote: %s · heading %s · tick %d", spawn and tostring(spawn.Name) or "not discovered", Tools.Boat.Throttle == 1 and ("→ " .. tostring(Tools.Boat.Target or "?")) or "idle", Tools.Boat.Ticks),
+		"Last: " .. tostring(Tools.Boat.Last),
+	}
+	return table.concat(lines, "\n")
+end
+
+function Tools.Boat.Step()
+	if Settings.Paused or not Settings.BoatAuto then
+		return
+	end
+	local state = Tools.Boat.State()
+	if state == nil then
+		Tools.Boat.Last = "detector offline — retry"
+		return
+	end
+	if not state.hasBoat then
+		if tick() - (Tools.Boat.LastAt or -999) < 5 then
+			return
+		end
+		Tools.Boat.LastAt = tick()
+		pcall(Tools.Boat.Spawn)
+		return
+	end
+	if not state.seatOccupied then
+		if tick() - (Tools.Boat.LastAt or -999) < 2 then
+			return
+		end
+		Tools.Boat.LastAt = tick()
+		pcall(Tools.Boat.Helm)
+		return
+	end
+	pcall(Tools.Boat.Drive)
+end
+
+function Tools.Boat.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Boat.Step)
+		if not ok then
+			Tools.Boat.Last = "error: " .. tostring(err)
+		end
+		task.wait(0.1)
+	end
+end
+
 --// [21] Fullbright
 local LightingDefaults = {}
 pcall(function()
@@ -4822,6 +5088,13 @@ Tools.Scan.Specs = {
 		allow = { "raid", "chip", "dungeon", "wave" },
 		deny = {},
 	},
+	-- generic net catch-all: lets GetRemote() find a remote whose name matches no keyword set
+	remotes = {
+		classes = { RemoteEvent = true, RemoteFunction = true, UnreliableRemoteEvent = true, BindableEvent = true },
+		allow = {},
+		-- the catch-all still refuses things no feature should ever fire
+		deny = { "chat", "gift", "code", "group", "team", "admin", "command", "report", "kick", "ban" },
+	},
 	fishingPrompts = {
 		classes = { ProximityPrompt = true, ClickDetector = true },
 		allow = { "fish", "fishing", "rod", "cast", "reel", "bobber" },
@@ -5228,7 +5501,7 @@ end
 Tools.Scan.Look = {}
 Tools.Scan.LookTTL = 1
 Tools.Scan.Events = {}
-Tools.Scan.RemoteKinds = { "combatRemotes", "shopRemotes", "storeRemotes", "tradeRemotes", "raidRemotes" }
+Tools.Scan.RemoteKinds = { "combatRemotes", "shopRemotes", "storeRemotes", "tradeRemotes", "raidRemotes", "remotes" }
 Tools.Scan.ModelKinds = { "fruitModels", "storageObjects", "chests", "boats", "shops", "npcs", "enemies", "islands", "events" }
 Tools.Scan.EventKinds = { "events", "prompts", "fishingPrompts", "combatRemotes", "shopRemotes", "tradeRemotes", "raidRemotes" }
 
@@ -9906,6 +10179,96 @@ Tools.UI.StorageStatus = Tools.Storage.Tab:AddParagraph("Status", "Storage: idle
 Tools.Storage.Tab:AddSection("⚠️ Test status")
 Tools.Storage.Tab:AddParagraph("🟥 EXPERIMENTAL — store payload", "🟥 The storage remote is **discovered** (`GetStorageState().storageRemote`), but its argument shape cannot be read from the client, so the payload is a dropdown. A wrong shape reports *bag unchanged* instead of pretending. The flow itself is mock-proven (detect → fire once → re-read → verify).")
 
+--// ---- ⛵ BOAT / SAIL TAB ----
+Tools.Boat.Tab = Window:MakeTab({ Name = "⛵ Boat", Icon = "navigation" })
+
+Tools.Boat.Tab:AddSection("⛵ Boat & helm (Tools.Scan)")
+Tools.UI.BoatPara = Tools.Boat.Tab:AddParagraph("Boat", "Reading the boat…")
+Tools.Boat.Tab:AddButton({
+	Name = "🔄 Rescan Boat",
+	Description = "Re-reads the boat state and looks for the spawn remote again",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Invalidate()
+			Tools.Scan.InvalidateState()
+			Tools.Scan.Refresh("boat button")
+			pcall(function()
+				Tools.UI.BoatPara.DESCRIPTION_LABEL.Text = Tools.Boat.StatusText()
+			end)
+			Notify("Walver Hub", Tools.Boat.StatusText(), 5)
+		end)
+	end,
+})
+Tools.Boat.Tab:AddButton({
+	Name = "⛵ Spawn Boat Now",
+	Description = "Fires the discovered spawn remote",
+	Callback = function()
+		task.spawn(function()
+			local ok = Tools.Boat.Spawn()
+			Notify("Walver Hub", (ok and "Spawn: " or "No spawn: ") .. tostring(Tools.Boat.Last), 5)
+		end)
+	end,
+})
+Tools.Boat.Tab:AddButton({
+	Name = "🕹️ Take The Helm",
+	Description = "Walks to the boat and fires its prompt / sits you in the seat",
+	Callback = function()
+		task.spawn(function()
+			local ok = Tools.Boat.Helm()
+			Notify("Walver Hub", (ok and "Helm: " or "Helm failed: ") .. tostring(Tools.Boat.Last), 5)
+		end)
+	end,
+})
+
+Tools.Boat.Tab:AddSection("🧭 Auto sail")
+Tools.Boat.Tab:AddToggle({
+	Name = "🧭 Auto Sail",
+	Description = "Spawn → helm → steer to the nearest island → stop on arrival",
+	Default = Settings.BoatAuto,
+	Flag = "Walver_BoatAuto",
+	Callback = function(v)
+		Settings.BoatAuto = v
+	end,
+})
+Bind("BoatAuto", "Walver_BoatAuto")
+Tools.Boat.Tab:AddDropdown({
+	Name = "🧾 Spawn Payload",
+	Description = "The spawn remote is discovered; its arguments are not",
+	Options = { "None", "Name", "Invoke None" },
+	Default = Settings.BoatPayload,
+	Flag = "Walver_BoatPayload",
+	Callback = function(v)
+		Settings.BoatPayload = v
+	end,
+})
+Bind("BoatPayload", "Walver_BoatPayload")
+Tools.Boat.Tab:AddSlider({
+	Name = "📏 Arrive Distance",
+	Description = "Stop and dismount when the island is this close",
+	Min = 10,
+	Max = 200,
+	Increment = 10,
+	Default = Settings.BoatArrive,
+	Flag = "Walver_BoatArrive",
+	Callback = function(v)
+		Settings.BoatArrive = v
+	end,
+})
+Bind("BoatArrive", "Walver_BoatArrive")
+Tools.Boat.Tab:AddButton({
+	Name = "🛑 Stop Sailing",
+	Description = "Zeroes the throttle and steer",
+	Callback = function()
+		task.spawn(function()
+			Tools.Boat.Stop()
+			Notify("Walver Hub", "Boat stopped.", 4)
+		end)
+	end,
+})
+
+Tools.Boat.Tab:AddSection("⚠️ Test status")
+Tools.Boat.Tab:AddParagraph("🟥 EXPERIMENTAL — helm & steer", "🟥 The spawn remote and the boat model are **discovered**, but a boat has no heading remote: it is driven through its `VehicleSeat`. The tab writes `ThrottleFloat`/`SteerFloat` (pcall'd) toward the nearest detected island. The flow is mock-proven; whether a live boat answers those seat properties is not — verify in Third Sea, and use 🛑 Stop Sailing if the boat drifts.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -11325,6 +11688,7 @@ task.spawn(Supervise, "Scan", Tools.Scan.Loop)
 task.spawn(Supervise, "Sniper", Tools.Sniper.Loop)
 task.spawn(Supervise, "Events", Tools.Events.Loop)
 task.spawn(Supervise, "Storage", Tools.Storage.Loop)
+task.spawn(Supervise, "Boat", Tools.Boat.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -11492,6 +11856,11 @@ task.spawn(function()
 			if Tools.UI and Tools.UI.StorageList and Tools.Storage and Tools.Storage.StatusText then
 				Tools.UI.StorageList.DESCRIPTION_LABEL.Text = Tools.Storage.StatusText()
 				Tools.UI.StorageStatus.DESCRIPTION_LABEL.Text = Tools.Storage.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.BoatPara and Tools.Boat and Tools.Boat.StatusText then
+				Tools.UI.BoatPara.DESCRIPTION_LABEL.Text = Tools.Boat.StatusText()
 			end
 		end)
 
