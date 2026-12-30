@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.1.0)
+# Walver Hub — every GUI feature (v3.2.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **13 tabs**, **221 interactive controls** in the Third Sea (**220** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 60 section headers and 26 live info blocks (**27** in First/Second).
-- What the running hub builds: 85 toggles · 54 buttons · 46 sliders · 17 dropdowns · 19 text boxes.
+- **14 tabs**, **229 interactive controls** in the Third Sea (**228** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 64 section headers and 34 live info blocks.
+- What the running hub builds: 87 toggles · 57 buttons · 48 sliders · 18 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -27,7 +27,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🔧 Misc | 3 | 3 | 1 | 0 | 0 | 2 |
 | 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
 | ⚙️ Settings | 6 | 12 | 7 | 5 | 8 | 9 |
-| **Total** | **85** | **54** | **46** | **17** | **19** | **60** |
+| 🍒 Sniper | 2 | 3 | 2 | 1 | 0 | 4 |
+| **Total** | **87** | **57** | **48** | **18** | **19** | **64** |
 
 ---
 
@@ -547,5 +548,40 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - ⌨️ **🔎 Search Control** — Type part of a control name (e.g. 'island esp', 'hover', 'gacha') and press Run *(default "")*
 - 🔘 **▶️ Run Palette Search**
 - 🔘 **🔍 List Palette Matches** — Prints every control that matches the search
+
+---
+
+## 🍒 Sniper
+
+
+### 📊 Live spawns (Tools.Scan)
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Spawns** — Asks the detector for a fresh walk instead of waiting for the timer
+
+### 🎯 Snipe
+
+- ☑️ **🎯 Auto Snipe** — Flies to the best spawn in range and fires its prompt (respects the cooldown) *(off by default)*
+- 🎚️ **📏 Snipe Range** — Ignore spawns further away than this *(100–5000, step 100; default 1000)*
+- 📋 **🥇 Minimum Tier** — Only snipe this rarity or better *(default "Any")*
+- 🎚️ **⏱️ Snipe Cooldown (s)** — Minimum gap between two snipes — keeps you from teleport-spamming *(1–15, step 1; default 3)*
+- 🔘 **🎯 Snipe Nearest Now** — One snipe, right now, regardless of the cooldown
+> *live info block*
+
+
+### 🏪 Dealer stock
+
+> *live info block*
+
+- 🔘 **🔄 Refresh Stock** — Re-reads the stock list from whatever shop GUI is open
+- ☑️ **🏪 Walk To Dealer When Tier Matches** — When the stock has a fruit at or above your tier, go to the dealer and open its prompt *(off by default)*
+> *live info block*
+
+
+### ⚠️ Test status
+
+> *live info block*
+
 
 ---

@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.1.0"
+local VERSION = "v3.2.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -235,6 +235,11 @@ local Settings = {
 	AutoCollectFruit = false,
 	AutoCollectChest = false,
 	CollectRange = 800,
+	AutoSnipe = false,
+	SnipeRange = 1000,
+	SnipeTier = "Any",
+	SnipeCooldown = 3,
+	SnipeDealer = false,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -4774,6 +4779,369 @@ function Tools.Scan.StatusText()
 	return head .. "\n" .. Tools.Scan.Text()
 end
 
+--// [19b] FRUIT SNIPER (v3.2.0)
+-- Every remote / model / prompt name comes from Tools.Scan. Nothing here is hardcoded,
+-- and when the detector has no fruit spawns the sniper states it and stays put.
+Tools.Sniper = Tools.Sniper or {}
+Tools.Sniper.Sniped = 0
+Tools.Sniper.Skipped = 0
+Tools.Sniper.Last = "idle"
+Tools.Sniper.LastAt = 0
+Tools.Sniper.LastSnatch = 0
+Tools.Sniper.Armed = false
+Tools.Sniper.Stock = {}
+Tools.Sniper.StockAt = 0
+Tools.Sniper.StockSource = "none"
+Tools.Sniper.ScanAt = 0
+-- Priority table: game knowledge, not instance names. A rename of the *model* does not
+-- matter, only the fruit word inside it, so this survives updates.
+Tools.Sniper.Tiers = {
+	{ Name = "Mythical", Rank = 3, Words = { "dragon", "leopard", "kitsune", "dough", "mammoth", "gas", "t-rex", "trex", "yeti", "spirit", "venom", "control", "shadow", "gravity", "blizzard", "portal" } },
+	{ Name = "Legendary", Rank = 2, Words = { "buddha", "rumble", "phoenix", "sound", "spider", "love", "creation", "pain", "quake", "magma", "light", "ice", "dark", "barrier", "revive", "diamond", "chop", "spring", "door" } },
+	{ Name = "Rare", Rank = 1, Words = { "rubber", "bomb", "spike", "flame", "falcon", "sand", "smoke", "blade", "ghost" } },
+}
+
+function Tools.Sniper.TierOf(name)
+	local lower = string.lower(tostring(name or ""))
+	if lower == "" then
+		return "Common", 0
+	end
+	for _, tier in ipairs(Tools.Sniper.Tiers) do
+		for _, word in ipairs(tier.Words) do
+			if string.find(lower, word, 1, true) then
+				return tier.Name, tier.Rank
+			end
+		end
+	end
+	return "Common", 0
+end
+
+-- Rank floor from the "Minimum tier" dropdown (Any = 0).
+function Tools.Sniper.Floor()
+	local want = tostring((Settings and Settings.SnipeTier) or "Any")
+	if want == "Any" or want == "" then
+		return 0
+	end
+	for _, tier in ipairs(Tools.Sniper.Tiers) do
+		if tier.Name == want then
+			return tier.Rank
+		end
+	end
+	return 0
+end
+
+-- Tools.Scan returns descriptor records ({ instance, name, lower }); features only ever
+-- need the instance, so unwrap in one place.
+function Tools.Sniper.Instance(entry)
+	if type(entry) == "table" then
+		return entry.instance
+	end
+	return entry
+end
+
+function Tools.Sniper.DetectorUp(kind)
+	if not (Tools.Scan and Tools.Scan.Online) then
+		return false
+	end
+	return Tools.Scan.Online(kind) == true
+end
+
+-- Spawns the detector knows about, filtered by range + tier, best first.
+function Tools.Sniper.Candidates()
+	local out = {}
+	if not (Tools.Scan and Tools.Scan.Get) then
+		return out
+	end
+	local hrp = GetRoot()
+	if not hrp then
+		return out
+	end
+	local range = Tools.Num(Settings.SnipeRange, 1000)
+	local floor = Tools.Sniper.Floor()
+	for _, entry in ipairs(Tools.Scan.Get("fruitModels")) do
+		local model = Tools.Sniper.Instance(entry)
+		local part = nil
+		pcall(function()
+			part = ModelPart(model)
+		end)
+		if model and part then
+			local dist = (part.Position - hrp.Position).Magnitude
+			if dist <= range then
+				local tier, rank = Tools.Sniper.TierOf(model.Name)
+				if rank >= floor then
+					table.insert(out, { Model = model, Part = part, Dist = dist, Tier = tier, Rank = rank, Name = tostring(model.Name) })
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.Rank ~= b.Rank then
+			return a.Rank > b.Rank
+		end
+		return a.Dist < b.Dist
+	end)
+	return out
+end
+
+-- Dealer stock is *read*, never assumed: TextLabels inside PlayerGui that name a fruit
+-- (with a real tier) plus dealer model names the detector found in the world.
+function Tools.Sniper.StockScan()
+	local found, seen = {}, {}
+	local player = Players and Players.LocalPlayer
+	local fromGui = false
+	local function consider(text)
+		local label = tostring(text or "")
+		label = string.gsub(label, "%s+", " ")
+		label = string.gsub(label, "^%s+", "")
+		label = string.gsub(label, "%s+$", "")
+		if label == "" or #label > 40 then
+			return
+		end
+		local tier, rank = Tools.Sniper.TierOf(label)
+		if rank <= 0 then
+			return
+		end
+		local key = string.lower(label)
+		if seen[key] then
+			return
+		end
+		seen[key] = true
+		table.insert(found, { Name = label, Tier = tier, Rank = rank })
+	end
+	if player then
+		pcall(function()
+			local gui = player:FindFirstChild("PlayerGui")
+			if not gui then
+				return
+			end
+			local nodes = 0
+			local function walk(container, depth)
+				for _, child in ipairs(container:GetChildren()) do
+					nodes = nodes + 1
+					if nodes > 4000 then
+						return
+					end
+					if child:IsA("TextLabel") then
+						local text = nil
+						pcall(function()
+							text = child.Text
+						end)
+						if text then
+							consider(text)
+							fromGui = true
+						end
+					elseif depth < 5 and (child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("TextButton") or child:IsA("ImageButton") or child:IsA("SurfaceGui") or child:IsA("BillboardGui")) then
+						walk(child, depth + 1)
+					end
+				end
+			end
+			walk(gui, 0)
+		end)
+	end
+	if Tools.Scan and Tools.Scan.Get then
+		for _, entry in ipairs(Tools.Scan.Get("shops")) do
+			local shop = Tools.Sniper.Instance(entry)
+			pcall(function()
+				if shop then
+					consider(shop.Name)
+				end
+			end)
+		end
+	end
+	table.sort(found, function(a, b)
+		if a.Rank ~= b.Rank then
+			return a.Rank > b.Rank
+		end
+		return a.Name < b.Name
+	end)
+	Tools.Sniper.Stock = found
+	Tools.Sniper.StockAt = tick()
+	if #found == 0 then
+		Tools.Sniper.StockSource = "none"
+	else
+		Tools.Sniper.StockSource = fromGui and "dealer gui" or "world"
+	end
+	return found
+end
+
+function Tools.Sniper.ListText()
+	if not Tools.Sniper.DetectorUp("fruitModels") then
+		return "detector offline — retry (no fruit models discovered yet; 🔄 Rescan Spawns)"
+	end
+	local list = Tools.Sniper.Candidates()
+	if #list == 0 then
+		return string.format("No spawn within %dm (tier ≥ %s). Detector is online — just nothing on the ground.", math.floor(Tools.Num(Settings.SnipeRange, 1000)), tostring(Settings.SnipeTier or "Any"))
+	end
+	local lines = {}
+	for i, item in ipairs(list) do
+		if i > 6 then
+			table.insert(lines, "… " .. tostring(#list - 6) .. " more")
+			break
+		end
+		local dot = "⚪"
+		if item.Rank >= 3 then
+			dot = "🔴"
+		elseif item.Rank == 2 then
+			dot = "🟠"
+		elseif item.Rank == 1 then
+			dot = "🟡"
+		end
+		table.insert(lines, string.format("%s %s · %dm · %s", dot, item.Name, math.floor(item.Dist), item.Tier))
+	end
+	return table.concat(lines, "\n")
+end
+
+function Tools.Sniper.StockText()
+	if #Tools.Sniper.Stock == 0 then
+		if not Tools.Sniper.DetectorUp("shops") then
+			return "detector offline — retry (no dealer/shop model discovered yet; 🔄 Refresh Stock)"
+		end
+		return "No stock visible. Open the Fruit Dealer's shop in game, then press 🔄 Refresh Stock."
+	end
+	local lines = { "Stock (" .. tostring(Tools.Sniper.StockSource) .. ") · refreshed " .. tostring(math.floor(tick() - Tools.Sniper.StockAt)) .. "s ago" }
+	for i, item in ipairs(Tools.Sniper.Stock) do
+		if i > 8 then
+			table.insert(lines, "… " .. tostring(#Tools.Sniper.Stock - 8) .. " more")
+			break
+		end
+		table.insert(lines, string.format("• %s — %s", item.Name, item.Tier))
+	end
+	return table.concat(lines, "\n")
+end
+
+function Tools.Sniper.StatusText()
+	local detector = Tools.Sniper.DetectorUp("fruitModels") and "online" or "offline"
+	local state = "off"
+	if Settings.AutoSnipe then
+		state = Tools.Sniper.Armed and "armed" or "waiting"
+	end
+	return string.format("Sniper: %s · detector %s · sniped %d · skipped %d\nLast: %s", state, detector, Tools.Sniper.Sniped, Tools.Sniper.Skipped, tostring(Tools.Sniper.Last))
+end
+
+-- One snipe: walk to the best spawn and fire whatever prompt/clickable it carries.
+function Tools.Sniper.Snatch()
+	local list = Tools.Sniper.Candidates()
+	if #list == 0 then
+		Tools.Sniper.Skipped = Tools.Sniper.Skipped + 1
+		Tools.Sniper.Last = "nothing in range"
+		return false
+	end
+	local target = list[1]
+	Tools.Sniper.LastSnatch = tick()
+	SetStatus("🍒 Sniper: " .. target.Name)
+	local reached = false
+	pcall(function()
+		reached = GoToModel(target.Model)
+	end)
+	if not reached then
+		IgnoredUntil[target.Model] = tick() + 10
+		Tools.Sniper.Last = "could not reach " .. target.Name
+		return false
+	end
+	pcall(FirePrompts, target.Model)
+	task.wait(0.35)
+	pcall(FirePrompts, target.Model)
+	IgnoredUntil[target.Model] = tick() + 15
+	Tools.Sniper.Sniped = Tools.Sniper.Sniped + 1
+	Tools.Sniper.Last = string.format("sniped %s (%s)", target.Name, target.Tier)
+	return true
+end
+
+-- Dealer leg: only walks + opens the prompt. The purchase click itself is NOT sent,
+-- because the arguments of a shop remote cannot be discovered — it stays manual.
+function Tools.Sniper.Dealer()
+	if not Tools.Sniper.DetectorUp("shops") then
+		Tools.Sniper.Last = "detector offline — retry (shops)"
+		return false
+	end
+	local floor = Tools.Sniper.Floor()
+	local want = nil
+	for _, item in ipairs(Tools.Sniper.Stock) do
+		if item.Rank >= floor then
+			want = item
+			break
+		end
+	end
+	if not want then
+		Tools.Sniper.Last = "no stock at or above " .. tostring(Settings.SnipeTier or "Any")
+		return false
+	end
+	local hrp = GetRoot()
+	if not hrp then
+		return false
+	end
+	local best, bestDist = nil, math.huge
+	for _, entry in ipairs(Tools.Scan.Get("shops")) do
+		local shop = Tools.Sniper.Instance(entry)
+		local part = nil
+		pcall(function()
+			part = ModelPart(shop)
+		end)
+		if shop and part then
+			local dist = (part.Position - hrp.Position).Magnitude
+			if dist < bestDist then
+				best, bestDist = shop, dist
+			end
+		end
+	end
+	if not best then
+		Tools.Sniper.Last = "no dealer model found"
+		return false
+	end
+	local reached = false
+	pcall(function()
+		reached = GoToModel(best)
+	end)
+	if reached then
+		pcall(FirePrompts, best)
+		Tools.Sniper.Last = "dealer opened for " .. want.Name
+		SetStatus("🏪 Sniper: dealer → " .. want.Name)
+		return true
+	end
+	Tools.Sniper.Last = "could not reach the dealer"
+	return false
+end
+
+function Tools.Sniper.Step()
+	if Settings.Paused or not Settings.AutoSnipe then
+		Tools.Sniper.Armed = false
+		return
+	end
+	Tools.Sniper.Armed = true
+	if not (Tools.Scan and Tools.Scan.Online) then
+		Tools.Sniper.Last = "detector offline — retry"
+		return
+	end
+	if not Tools.Sniper.DetectorUp("fruitModels") then
+		Tools.Sniper.Last = "detector offline — retry (fruitModels)"
+		-- ask for a fresh walk, but never more than once every 10 s
+		if Tools.Scan.Age and Tools.Scan.Age() > 10 then
+			Tools.Scan.Refresh("sniper")
+		end
+		return
+	end
+	if tick() - (Tools.Sniper.StockAt or 0) > 5 then
+		pcall(Tools.Sniper.StockScan)
+	end
+	if tick() - (Tools.Sniper.LastSnatch or 0) < Tools.Num(Settings.SnipeCooldown, 3) then
+		return
+	end
+	Tools.Sniper.Snatch()
+	if Settings.SnipeDealer then
+		pcall(Tools.Sniper.Dealer)
+	end
+end
+
+function Tools.Sniper.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Sniper.Step)
+		if not ok then
+			Tools.Sniper.Last = "error: " .. tostring(err)
+		end
+		task.wait(0.5)
+	end
+end
+
 --// [29b] EVENT ENGINES: Christmas, Leviathan, Smart Guard
 -- Everything here hangs off the `Tools` table (see note at [13]) so the file
 
@@ -7852,6 +8220,120 @@ FruitTab:AddButton({
 })
 FruitTab:AddParagraph("💡 Tip", "Enable 🟢 Fruit ESP + 🍒 Auto Collect Fruit and the hub handles the rest. While a farm mode is running the farmer picks fruit/chests up itself (a fruit becomes the top-priority target), so you never get two loops fighting over your character. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
 
+--// ---- 🍒 SNIPER TAB ----
+Tools.Sniper.Tab = Window:MakeTab({ Name = "🍒 Sniper", Icon = "target" })
+
+Tools.Sniper.Tab:AddSection("📊 Live spawns (Tools.Scan)")
+Tools.UI.SniperList = Tools.Sniper.Tab:AddParagraph("Spawns on the ground", "Walking the game surface…")
+Tools.Sniper.Tab:AddButton({
+	Name = "🔄 Rescan Spawns",
+	Description = "Asks the detector for a fresh walk instead of waiting for the timer",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Refresh("sniper button")
+			Tools.Sniper.StockScan()
+			pcall(function()
+				Tools.UI.SniperList.DESCRIPTION_LABEL.Text = Tools.Sniper.ListText()
+			end)
+			Notify("Walver Hub", string.format("Detector: %d fruit spawn(s) in range.", #Tools.Sniper.Candidates()), 4)
+		end)
+	end,
+})
+
+Tools.Sniper.Tab:AddSection("🎯 Snipe")
+Tools.Sniper.Tab:AddToggle({
+	Name = "🎯 Auto Snipe",
+	Description = "Flies to the best spawn in range and fires its prompt (respects the cooldown)",
+	Default = Settings.AutoSnipe,
+	Flag = "Walver_AutoSnipe",
+	Callback = function(v)
+		Settings.AutoSnipe = v
+	end,
+})
+Bind("AutoSnipe", "Walver_AutoSnipe")
+Tools.Sniper.Tab:AddSlider({
+	Name = "📏 Snipe Range",
+	Description = "Ignore spawns further away than this",
+	Min = 100,
+	Max = 5000,
+	Increment = 100,
+	Default = Settings.SnipeRange,
+	Flag = "Walver_SnipeRange",
+	Callback = function(v)
+		Settings.SnipeRange = v
+	end,
+})
+Bind("SnipeRange", "Walver_SnipeRange")
+Tools.Sniper.Tab:AddDropdown({
+	Name = "🥇 Minimum Tier",
+	Description = "Only snipe this rarity or better",
+	Options = { "Any", "Rare", "Legendary", "Mythical" },
+	Default = Settings.SnipeTier,
+	Flag = "Walver_SnipeTier",
+	Callback = function(v)
+		Settings.SnipeTier = v
+	end,
+})
+Bind("SnipeTier", "Walver_SnipeTier")
+Tools.Sniper.Tab:AddSlider({
+	Name = "⏱️ Snipe Cooldown (s)",
+	Description = "Minimum gap between two snipes — keeps you from teleport-spamming",
+	Min = 1,
+	Max = 15,
+	Increment = 1,
+	Default = Settings.SnipeCooldown,
+	Flag = "Walver_SnipeCooldown",
+	Callback = function(v)
+		Settings.SnipeCooldown = v
+	end,
+})
+Bind("SnipeCooldown", "Walver_SnipeCooldown")
+Tools.Sniper.Tab:AddButton({
+	Name = "🎯 Snipe Nearest Now",
+	Description = "One snipe, right now, regardless of the cooldown",
+	Callback = function()
+		task.spawn(function()
+			if not Tools.Sniper.DetectorUp("fruitModels") then
+				Notify("Walver Hub", "detector offline — retry", 5)
+				return
+			end
+			local ok = Tools.Sniper.Snatch()
+			Notify("Walver Hub", ok and ("Sniper: " .. tostring(Tools.Sniper.Last)) or tostring(Tools.Sniper.Last), 4)
+		end)
+	end,
+})
+Tools.UI.SniperStatus = Tools.Sniper.Tab:AddParagraph("Status", "Sniper: idle")
+
+Tools.Sniper.Tab:AddSection("🏪 Dealer stock")
+Tools.UI.StockPara = Tools.Sniper.Tab:AddParagraph("Stock list", "Press 🔄 Refresh Stock with the dealer open.")
+Tools.Sniper.Tab:AddButton({
+	Name = "🔄 Refresh Stock",
+	Description = "Re-reads the stock list from whatever shop GUI is open",
+	Callback = function()
+		task.spawn(function()
+			local list = Tools.Sniper.StockScan()
+			pcall(function()
+				Tools.UI.StockPara.DESCRIPTION_LABEL.Text = Tools.Sniper.StockText()
+			end)
+			Notify("Walver Hub", string.format("Stock: %d entries (%s).", #list, tostring(Tools.Sniper.StockSource)), 4)
+		end)
+	end,
+})
+Tools.Sniper.Tab:AddToggle({
+	Name = "🏪 Walk To Dealer When Tier Matches",
+	Description = "When the stock has a fruit at or above your tier, go to the dealer and open its prompt",
+	Default = Settings.SnipeDealer,
+	Flag = "Walver_SnipeDealer",
+	Callback = function(v)
+		Settings.SnipeDealer = v
+	end,
+})
+Bind("SnipeDealer", "Walver_SnipeDealer")
+Tools.Sniper.Tab:AddParagraph("🟥 EXPERIMENTAL — buying", "🟥 The **purchase click** is not automated. A shop remote's arguments cannot be discovered from the client (only its name can), so the hub opens the dealer and stops there — it will never fire a guessed buy payload. That leg is red-badged until a live server confirms an argument shape.")
+
+Tools.Sniper.Tab:AddSection("⚠️ Test status")
+Tools.Sniper.Tab:AddParagraph("🟢 read / call / write (mock)", "🟢 mock-tested: the spawn list, tier filter, cooldown, prompt firing and stock parsing are covered by the recorded suite in `Tests/v3.2.0-Sniper.md` (read → call → write, plus the detector-offline path). Live behaviour — whether a real spawn answers the prompt — is unverified: no Roblox client in the build environment.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -9268,6 +9750,7 @@ pcall(function()
 	Tools.Log.Add("INFO", "v3 core ready: H7B UI, scan detector, hover, config v3, palette, log")
 end)
 task.spawn(Supervise, "Scan", Tools.Scan.Loop)
+task.spawn(Supervise, "Sniper", Tools.Sniper.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -9407,6 +9890,16 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.ScanPara and Tools.Scan and Tools.Scan.StatusText then
 				Tools.UI.ScanPara.DESCRIPTION_LABEL.Text = Tools.Scan.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.SniperList and Tools.Sniper and Tools.Sniper.ListText then
+				Tools.UI.SniperList.DESCRIPTION_LABEL.Text = Tools.Sniper.ListText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.SniperStatus and Tools.Sniper and Tools.Sniper.StatusText then
+				Tools.UI.SniperStatus.DESCRIPTION_LABEL.Text = Tools.Sniper.StatusText()
 			end
 		end)
 
