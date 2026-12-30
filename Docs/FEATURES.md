@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.5.0)
+# Walver Hub — every GUI feature (v3.6.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **17 tabs**, **253 interactive controls** in the Third Sea (**252** in First/Second — the
+- **17 tabs**, **265 interactive controls** in the Third Sea (**264** in First/Second — the
   🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 73 section headers and 44 live info blocks.
-- What the running hub builds: 92 toggles · 66 buttons · 54 sliders · 22 dropdowns · 19 text boxes.
+- What the running hub builds: 98 toggles · 67 buttons · 58 sliders · 23 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -25,13 +25,13 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🗺️ Teleport | 2 | 14 | 2 | 3 | 1 | 6 |
 | 🛒 Shop | 0 | 2 | 0 | 1 | 0 | 2 |
 | 🔧 Misc | 3 | 3 | 1 | 0 | 0 | 2 |
-| 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
+| 🛡️ Safety | 20 | 3 | 10 | 2 | 5 | 8 |
 | ⚙️ Settings | 6 | 12 | 7 | 5 | 8 | 9 |
 | 🍒 Sniper | 3 | 4 | 3 | 2 | 0 | 4 |
 | 🌋 Events | 2 | 2 | 2 | 1 | 0 | 3 |
 | 📦 Storage | 1 | 2 | 2 | 1 | 0 | 3 |
 | ⛵ Boat | 1 | 4 | 1 | 1 | 0 | 3 |
-| **Total** | **92** | **66** | **54** | **22** | **19** | **73** |
+| **Total** | **98** | **67** | **58** | **23** | **19** | **73** |
 
 ---
 
@@ -447,6 +447,18 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 ### 🛟 Low-HP Escape
 
 - ☑️ **🛟 Escape When Low HP** — Below the threshold, all attacks stop and you hover high in the sky until healed, so you stop getting killed *(on by default)*
+- ☑️ **🛡️ Survival watchdog** — Always on: HP watchdog, safe-zone snap, auto-heal, anti-death, respawn resume, item guard. Turning it off only sticks after the confirmation below. *(on by default)*
+- 🎚️ **🛟 Survival escape at HP %** — Survival snaps to the safe zone (or Y+offset) at this HP percentage *(20–95, step 5; default 70)*
+- 🎚️ **💚 Survival resume at HP %** — Resume combat at this HP percentage (never below escape + 5) *(50–100, step 5; default 95)*
+- 🎚️ **☁️ Survival escape offset** — Studs above the character used when no safe zone is found *(100–800, step 25; default 350)*
+- ☑️ **🏠 Prefer safe zone on escape** — Snap to the nearest detected safe zone instead of straight up *(on by default)*
+- ☑️ **💉 Auto-heal below 60%** — Use any healing item/fruit in the bag when HP drops under 60% *(on by default)*
+- ☑️ **🚫 Anti-aggro (no fighting in safe zones)** — Never start a fight inside a safe zone or while standing in one *(on by default)*
+- ☑️ **♻️ Resume automation after respawn** — After a death, re-enable the features Survival paused *(on by default)*
+- ☑️ **🧠 Auto-learn hit packet** — Listen for 12s to the hit remote your own M1 sends, then replay it *(on by default)*
+- 🔘 **🎯 Learn hit packet now (tap M1 next)** — Starts a 10s listen window; the first hit remote you fire is saved
+- 📋 **🏝️ First Sea mode** — auto = detect from place/level; on = force Sea 1 profile (hover 15-25, melee 6) *(default "auto")*
+- 🎚️ **🥊 Melee engage distance** — Fallback step: stand this many studs from the target before clicking *(3–15, step 1; default 6)*
 - 🎚️ **💔 Escape at HP %** — Escape when HP falls to this percent of max HP *(10–90, step 5; default 50)*
 - 🎚️ **💚 Resume at HP %** — Resume farming once HP is back to this percent (never below the escape value + 10) *(50–100, step 5; default 90)*
 - 🎚️ **🕊️ Escape Height** — How many studs above the escape point you hover *(100–600, step 25; default 300)*
