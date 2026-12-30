@@ -522,7 +522,13 @@ function methods:Create(inst, info, props)
 	tween.Pause = function() end
 	return tween
 end
-function methods:HttpGet(url) return M.httpGet and M.httpGet(url) or "" end
+-- Every HTTP call is recorded: the boot path is only allowed to make zero of them (v3.15.2 —
+-- a synchronous download during the tab build is what parked the window at "1 tab · 0 controls").
+function methods:HttpGet(url)
+	M.httpCalls = (M.httpCalls or 0) + 1
+	if M.httpUrls then table.insert(M.httpUrls, tostring(url)) end
+	return M.httpGet and M.httpGet(url) or ""
+end
 function methods:JSONDecode(s) return M.jsonDecode and M.jsonDecode(s) or {} end
 function methods:JSONEncode(v) return M.jsonEncode and M.jsonEncode(v) or "{}" end
 function methods:GenerateGUID() return "guid" end
@@ -789,6 +795,8 @@ G.getthreadidentity = function() return 7 end
 G.request = function() return { Body = "{}", StatusCode = 200 } end
 M.remoteFires = 0
 M.httpGet = function(url) return "" end
+M.httpCalls = 0
+M.httpUrls = {}
 
 -- the UI can be mounted in any of these (gethui > CoreGui > PlayerGui)
 function M.containers()

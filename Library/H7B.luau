@@ -39,6 +39,8 @@ function H7B.CountToggles()
 	return on
 end
 H7B.ModuleCount = H7B.CountToggles
+-- Transient text appended to the status strip (hub boot trace / stall warning). nil = nothing.
+H7B.StatusNote = nil
 -- Render failures are recorded, never swallowed: a tab used to go blank with no clue when one spec
 -- threw (Window:Select wrapped the whole page in pcall).
 H7B.Errors = H7B.Errors or {}
@@ -2781,29 +2783,47 @@ function H7B:MakeWindow(config)
 		end
 	end)
 
+	-- One string builder for the strip, so a test can read exactly what the player sees.
+	-- H7B.StatusNote is the hub's hook for transient state ("⏳ tab ⚔️ Main", "⚠️ boot stuck at …"):
+	-- the boot trace needs somewhere visible to live, and this strip is the only chrome that exists
+	-- from the very first frame.
+	local function StatusText()
+		local uptime = math.floor(tick() - H7BStarted)
+		local ping = 0
+		pcall(function()
+			ping = math.floor(player:GetNetworkPing() * 1000)
+		end)
+		local modules = 0
+		if H7B.ModuleCount then
+			modules = H7B.ModuleCount()
+		end
+		local text = string.format(
+			"Walver H7B v%s  ·  up %02d:%02d  ·  %d ms  ·  %d modules  ·  %d controls",
+			H7B.Version,
+			math.floor(uptime / 60),
+			uptime % 60,
+			ping,
+			modules,
+			#H7B.Controls
+		)
+		local note = H7B.StatusNote
+		if type(note) == "function" then
+			local ok, value = pcall(note)
+			note = ok and value or nil
+		end
+		if type(note) == "string" and note ~= "" then
+			text = text .. "  ·  " .. note
+		end
+		return text
+	end
+	H7B.StatusText = StatusText
+
 	-- status strip heartbeat (1 Hz): uptime + ping + live module count
 	task.spawn(function()
 		while root and root.Parent do
 			pcall(function()
-				local uptime = math.floor(tick() - H7BStarted)
-				local ping = 0
-				pcall(function()
-					ping = math.floor(player:GetNetworkPing() * 1000)
-				end)
-				local modules = 0
-				if H7B.ModuleCount then
-					modules = H7B.ModuleCount()
-				end
 				if statusLabel then
-					statusLabel.Text = string.format(
-						"Walver H7B v%s  ·  up %02d:%02d  ·  %d ms  ·  %d modules  ·  %d controls",
-						H7B.Version,
-						math.floor(uptime / 60),
-						uptime % 60,
-						ping,
-						modules,
-						#H7B.Controls
-					)
+					statusLabel.Text = StatusText()
 				end
 			end)
 			task.wait(1)

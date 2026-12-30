@@ -17,6 +17,37 @@ const ALLOWED = {
 	"Utils/BloxFruits/GameModules/GuideModule.lua": "Utils/BloxFruits/GameModules/GuideModule.lua"
 };
 
+// v3.15.2: every upstream read is time-boxed. A hanging fetch used to keep the request open until
+// the platform killed it, and the executor's HttpGet waited the whole time before the hub could
+// even start. Two attempts (fresh, then the CDN copy) and then we fail fast with a comment body.
+const TIMEOUT_MS = 6000;
+
+async function fetchOnce(url, ms) {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), ms);
+	try {
+		const response = await fetch(url, {
+			headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" },
+			signal: controller.signal,
+		});
+		if (!response.ok) return null;
+		return await response.text();
+	} catch (error) {
+		return null;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function fetchSource(path) {
+	const fresh = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/" + path
+		+ "?t=" + Date.now();
+	const body = await fetchOnce(fresh, TIMEOUT_MS);
+	if (body !== null) return body;
+	// second chance: the plain URL, which GitHub serves from its own CDN (fast, possibly seconds old)
+	return await fetchOnce("https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/" + path, TIMEOUT_MS);
+}
+
 module.exports = async (req, res) => {
 	try {
 		const query = req.query || {};
@@ -32,17 +63,15 @@ module.exports = async (req, res) => {
 
 		// The timestamp query makes GitHub's CDN fetch the current file instead of
 		// a copy it cached earlier, so a merge is live on the very next execute.
-		const upstream = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/" + path + "?t=" + Date.now();
-		const response = await fetch(upstream, { headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" } });
+		const body = await fetchSource(path);
 
-		if (!response.ok) {
+		if (body === null) {
 			res.statusCode = 502;
 			res.setHeader("Content-Type", "text/plain; charset=utf-8");
-			res.end("-- [Walver Hub] Upstream error " + response.status + " for " + path);
+			res.setHeader("Cache-Control", "no-store");
+			res.end("-- [Walver Hub] Upstream timed out for " + path + " — execute again.");
 			return;
 		}
-
-		const body = await response.text();
 		res.statusCode = 200;
 		res.setHeader("Content-Type", "text/plain; charset=utf-8");
 		res.setHeader("Access-Control-Allow-Origin", "*");

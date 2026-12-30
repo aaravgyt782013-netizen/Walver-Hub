@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.15.1"
+local VERSION = "v3.15.2"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -6303,53 +6303,121 @@ end
 -- Order matters: the website proxy first (same host as the loader, which is known to answer),
 -- then the repo, then a file cached by an earlier execute. Nested helpers keep the main chunk
 -- under Luau's 200-local ceiling.
-local function LoadImageAsset(name, cacheName)
-	if not writefile or not getcustomasset then
+--// [27a.1] Asset loader (v3.15.2) — the boot thread never waits on the network
+-- The Info banner used to be DOWNLOADED synchronously while the tabs were still being built: one
+-- slow `game:HttpGet` (serverless cold start, blocked host, dead CDN) parked the whole boot at
+-- "1 tab · 0 controls" and the window looked frozen for good. Assets are now cache-first and every
+-- download runs on its own worker thread, so a dead CDN costs a placeholder — never the UI.
+Tools.Assets = Tools.Assets or { Cache = {}, Busy = {}, Downloads = 0, Failures = 0, LastError = nil }
+
+function Tools.Assets.IsPng(data)
+	-- a proxy error page is "long enough" but is not an image: check the signature first
+	return type(data) == "string" and #data > 1000 and string.sub(data, 1, 4) == "\137PNG"
+end
+
+-- Disk cache only (readfile + getcustomasset). No network, so it is safe on the boot thread.
+function Tools.Assets.FromDisk(cacheName)
+	if not cacheName or not readfile or not getcustomasset then
 		return nil
 	end
-	local function isPng(data)
-		-- a proxy error page is "long enough" but is not an image: check the signature first
-		return type(data) == "string" and #data > 1000 and string.sub(data, 1, 4) == "\137PNG"
-	end
-	local function cachedFile(path)
-		if not readfile then
-			return nil
-		end
-		local ok, data = pcall(readfile, path)
-		if ok and isPng(data) then
-			return data
-		end
+	local ok, data = pcall(readfile, cacheName)
+	if not ok or not Tools.Assets.IsPng(data) then
 		return nil
 	end
-	local sources = {
-		"https://walver-hub.vercel.app/api/logo",
-		BASE_URL .. "Assets/" .. name,
-		BASE_URL .. "Assets/" .. name .. "?t=" .. tostring(math.floor(tick())),
-	}
-	local data = nil
-	for _, url in ipairs(sources) do
-		local ok, body = pcall(function()
-			return game:HttpGet(url)
-		end)
-		if ok and isPng(body) then
-			data = body
-			break
-		end
-	end
-	if not data then
-		data = cachedFile(cacheName)
-	end
-	if not data then
-		return nil
-	end
-	local ok, asset = pcall(function()
-		writefile(cacheName, data)
-		return getcustomasset(cacheName)
-	end)
-	if ok and type(asset) == "string" and #asset > 0 then
+	local okAsset, asset = pcall(getcustomasset, cacheName)
+	if okAsset and type(asset) == "string" and #asset > 0 then
 		return asset
 	end
 	return nil
+end
+
+-- Cache hit or disk hit only — never touches the network.
+function Tools.Assets.Get(name, cacheName)
+	if not cacheName then
+		return nil
+	end
+	local hit = Tools.Assets.Cache[cacheName]
+	if hit ~= nil then
+		return hit or nil
+	end
+	local asset = Tools.Assets.FromDisk(cacheName)
+	Tools.Assets.Cache[cacheName] = asset or false
+	return asset
+end
+
+function Tools.Assets.Sources(name)
+	local list = {}
+	if name == "Logo.png" then
+		-- our own host proxies the repo PNG: raw.githubusercontent is blocked on some networks,
+		-- while the loader's own domain is proven to work.
+		table.insert(list, "https://walver-hub.vercel.app/api/logo")
+	end
+	table.insert(list, BASE_URL .. "Assets/" .. tostring(name))
+	table.insert(list, BASE_URL .. "Assets/" .. tostring(name) .. "?t=" .. tostring(math.floor(tick())))
+	return list
+end
+
+-- Worker-thread only: this is the only place that may block on the network.
+function Tools.Assets.Download(name, cacheName)
+	for _, url in ipairs(Tools.Assets.Sources(name)) do
+		local ok, body = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if ok and Tools.Assets.IsPng(body) then
+			if writefile and getcustomasset then
+				if pcall(writefile, cacheName, body) then
+					local okAsset, asset = pcall(getcustomasset, cacheName)
+					if okAsset and type(asset) == "string" and #asset > 0 then
+						return asset
+					end
+				end
+			end
+			return nil, "downloaded but could not be cached"
+		end
+	end
+	return nil, "no source returned a PNG"
+end
+
+-- Background load: returns a cached asset immediately if there is one, otherwise starts a worker
+-- and calls `apply(asset)` when (if) the download lands. Never yields, never throws.
+function Tools.Assets.Load(name, cacheName, apply)
+	local asset = Tools.Assets.Get(name, cacheName)
+	if asset then
+		if apply then
+			pcall(apply, asset)
+		end
+		return asset
+	end
+	if not cacheName or Tools.Assets.Busy[cacheName] then
+		return nil
+	end
+	Tools.Assets.Busy[cacheName] = true
+	Tools.Assets.Downloads = Tools.Assets.Downloads + 1
+	task.spawn(function()
+		local ok, result, why = pcall(Tools.Assets.Download, name, cacheName)
+		Tools.Assets.Busy[cacheName] = nil
+		if ok and result then
+			Tools.Assets.Cache[cacheName] = result
+			if apply then
+				pcall(apply, result)
+			end
+		else
+			Tools.Assets.Failures = Tools.Assets.Failures + 1
+			Tools.Assets.LastError = tostring(why or result)
+		end
+	end)
+	return nil
+	-- note: the worker may outlive this call; it never touches the boot thread's stack.
+end
+
+function Tools.Assets.Text()
+	return string.format("%d image(s) · %d failed%s", Tools.Assets.Downloads, Tools.Assets.Failures,
+		Tools.Assets.LastError and (" · " .. Tools.Assets.LastError) or "")
+end
+
+-- Compat alias: the old synchronous loader is now a pure cache read (no network, no yield).
+local function LoadImageAsset(name, cacheName)
+	return Tools.Assets.Get(name, cacheName)
 end
 
 --// [27b] UI effects (v2.2.4)
@@ -6485,6 +6553,78 @@ if not Window then
 end
 Tools.UI = Tools.UI or {}
 Tools.UI.Window = Window
+
+--// [28a] Boot trace + stall watchdog (v3.15.2)
+-- The whole hub is ONE top-level chunk: every tab is built inline. If a single step yields forever
+-- (a synchronous download) or throws, the window stays at "1 tab · 0 controls" with no clue at all.
+-- Each build phase now stamps its name, the status strip shows that stamp, and a watchdog turns a
+-- six-second silence into a visible warning naming the exact step.
+Tools.Boot = Tools.Boot or { Stage = "boot", Marks = {}, Done = false, Started = tick(), Last = tick(), Stalled = nil }
+
+function Tools.Boot.Mark(stage)
+	Tools.Boot.Stage = tostring(stage)
+	Tools.Boot.Last = tick()
+	local marks = Tools.Boot.Marks
+	table.insert(marks, { at = Tools.Boot.Last, stage = Tools.Boot.Stage, tabs = (Window and Window.Tabs and #Window.Tabs) or 0 })
+	while #marks > 40 do
+		table.remove(marks, 1)
+	end
+	pcall(function()
+		if Library then
+			Library.StatusNote = "⏳ " .. Tools.Boot.Stage
+		end
+	end)
+	return Tools.Boot.Stage
+end
+
+function Tools.Boot.Finish()
+	Tools.Boot.Done = true
+	Tools.Boot.Last = tick()
+	Tools.Boot.Took = tick() - (Tools.Boot.Started or tick())
+	pcall(function()
+		if Library then
+			Library.StatusNote = nil
+		end
+	end)
+end
+
+function Tools.Boot.Text()
+	local tabs = (Window and Window.Tabs and #Window.Tabs) or 0
+	return string.format("%s · %d tabs · %.1fs%s", tostring(Tools.Boot.Stage), tabs,
+		Tools.Boot.Done and (Tools.Boot.Took or 0) or (tick() - (Tools.Boot.Started or tick())),
+		Tools.Boot.Done and "" or " (booting)")
+end
+
+-- A silent 6 s gap is a stall: say so on the strip, in the log and in a toast, so a screenshot
+-- alone tells us which step died instead of "it is stuck here".
+task.spawn(function()
+	task.wait(2)
+	local lastStage, since = Tools.Boot.Stage, tick()
+	while Alive() and not Tools.Boot.Done do
+		if Tools.Boot.Stage ~= lastStage then
+			lastStage, since = Tools.Boot.Stage, tick()
+		end
+		if tick() - since > 6 and not Tools.Boot.Stalled then
+			Tools.Boot.Stalled = lastStage
+			RecordError("boot stall", tostring(lastStage))
+			pcall(function()
+				if Library then
+					Library.StatusNote = "⚠️ boot stuck at " .. tostring(lastStage)
+				end
+			end)
+			pcall(function()
+				if Tools.Say then
+					Tools.Say("Walver Hub", "Boot is stuck at " .. tostring(lastStage) .. " — the window works, the build is waiting.")
+				elseif Window and Window.Notify then
+					Window:Notify({ Title = "Walver Hub", Content = "Boot is stuck at " .. tostring(lastStage) .. ".", Duration = 15 })
+				end
+			end)
+		end
+		task.wait(0.5)
+	end
+end)
+
+Tools.Boot.Mark("core engines")
 
 -- Re-render the open tab from its specs. Specs keep their element state (Value / Label), so a
 -- repair restores a page's contents without losing toggle values or resetting the hub.
@@ -12030,11 +12170,15 @@ local function TravelToSea(sea)
 end
 
 --// ---- ⭐ INFO TAB (top) ----
+Tools.Boot.Mark("tab ⭐ Info")
 local InfoTab = Window:MakeTab({ Name = "⭐ Info", Icon = "gem" })
 
 local infoTitle = InfoTab:AddParagraph("⭐ WALVER HUB " .. VERSION, SeaNames[CurrentSea] .. " | " .. HubInfo.Executor .. " | The script auto-updates every time you execute.")
 
--- Banner image injected into the tab container (falls back silently).
+-- The Walver mark in the tab header: painted from the on-disk cache only, then filled in by a
+-- worker thread if a download lands later. The boot thread never waits for it (see [27a.1]) — the
+-- old version fetched the banner here, synchronously, which is what parked the window at
+-- "1 tab · 0 controls" on a slow CDN.
 do
 	local container = nil
 	pcall(function()
@@ -12042,17 +12186,26 @@ do
 			container = infoTitle.DESTROY_ELEMENT.Parent
 		end
 	end)
-	local bannerAsset = LoadImageAsset(BASE_URL .. "Assets/Banner.png", "walver_banner.png")
-	if container and bannerAsset then
+	if container then
+		local mark = nil
 		pcall(function()
-			local img = Instance.new("ImageLabel")
-			img.Name = "WalverBanner"
-			img.BackgroundTransparency = 1
-			img.Size = UDim2.new(1, 0, 0, 92)
-			img.Image = bannerAsset
-			img.ScaleType = Enum.ScaleType.Fit
-			img.Parent = container
+			mark = Instance.new("ImageLabel")
+			mark.Name = "WalverBanner"
+			mark.BackgroundTransparency = 1
+			mark.ImageTransparency = 1
+			mark.Size = UDim2.new(0, 0, 0, 0)
+			mark.ScaleType = Enum.ScaleType.Fit
+			mark.Parent = container
 		end)
+		if mark then
+			Tools.Assets.Load("Logo.png", "walver_logo.png", function(asset)
+				pcall(function()
+					mark.Size = UDim2.new(1, 0, 0, 72)
+					mark.Image = asset
+					mark.ImageTransparency = 0
+				end)
+			end)
+		end
 	end
 end
 
@@ -12090,6 +12243,10 @@ local function BuildDiagReport()
 	end
 	add("Loops running: " .. tostring(running) .. "/18")
 	add("Status: " .. tostring(HubStatus))
+	pcall(function()
+		add("Boot: " .. Tools.Boot.Text())
+		add("Images: " .. Tools.Assets.Text())
+	end)
 	local uiErrors = (Library and Library.Errors) or {}
 	if #uiErrors == 0 then
 		add("UI render errors: none")
@@ -12274,6 +12431,15 @@ InfoTab:AddToggle({
 Bind("ToastsOn", "Walver_ToastsOn")
 
 --// ---- ⚔️ MAIN TAB ----
+-- Draw the Info page NOW, before the other 21 tabs are built: if a later tab ever throws, the
+-- player still sees a working page with the diagnostics instead of an empty pane. Rendering is
+-- idempotent (Tab.Built), so the final "open the first tab" step stays a no-op.
+Tools.Boot.Mark("render info page")
+pcall(function()
+	Window:Select(InfoTab, true)
+end)
+
+Tools.Boot.Mark("tab ⚔️ Main")
 local MainTab = Window:MakeTab({ Name = "⚔️ Main", Icon = "sword" })
 
 MainTab:AddSection("🧰 v3.14 Utility Kit — store fruit · haki/styles · saber · race")
@@ -12975,6 +13141,7 @@ Bind("BringIgnoreBosses", "Walver_BringIgnoreBosses")
 --// ---- 🎄 CHRISTMAS TAB (sits right below ⚔️ Main)
 -- Stored on Tools, not a new local: the chunk is exactly at Roblox's 200 local
 -- limit, so every added feature has to reuse a table instead of a name.
+Tools.Boot.Mark("tab 🎄 Christmas")
 Tools.Christmas.Tab = Window:MakeTab({ Name = "🎄 Christmas", Icon = "gift" })
 
 Tools.Christmas.Tab:AddSection("🎄 Christmas Event (Update 31)")
@@ -13225,6 +13392,7 @@ Tools.Christmas.Tab:AddToggle({
 Bind("ChristmasGacha", "Walver_ChristmasGacha")
 
 --// ---- 💥 COMBAT TAB ----
+Tools.Boot.Mark("tab 💥 Combat")
 local CombatTab = Window:MakeTab({ Name = "💥 Combat", Icon = "crosshair" })
 
 CombatTab:AddSection("⚡ v3.12 Combat Kit — Fast Attack · Auto Ken · Aimbot")
@@ -13747,6 +13915,7 @@ CombatTab:AddSlider({
 Bind("DodgeCooldown", "Walver_DodgeCooldown")
 
 --// ---- 💀 BOSS TAB ----
+Tools.Boot.Mark("tab 💀 Boss")
 local BossTab = Window:MakeTab({ Name = "💀 Boss", Icon = "skull" })
 
 BossTab:AddSection("💀 Boss Farm")
@@ -14053,6 +14222,7 @@ BossTab:AddButton({
 Tools.Leviathan.Para = BossTab:AddParagraph("Leviathan status", "Turn on Auto Leviathan Hunt to start.")
 
 --// ---- 🏃 PLAYER TAB ----
+Tools.Boot.Mark("tab 🏃 Player")
 local PlayerTab = Window:MakeTab({ Name = "🏃 Player", Icon = "user" })
 
 PlayerTab:AddSection("🏃 Movement")
@@ -14172,6 +14342,7 @@ PlayerTab:AddButton({
 })
 
 --// ---- 👁️ ESP TAB ----
+Tools.Boot.Mark("tab 👁️ ESP")
 local ESPTab = Window:MakeTab({ Name = "👁️ ESP", Icon = "eye" })
 
 ESPTab:AddSection("🔆 Visuals")
@@ -14302,6 +14473,7 @@ ESPTab:AddButton({
 })
 
 --// ---- 🍒 FRUIT TAB ----
+Tools.Boot.Mark("tab 🍒 Fruit")
 local FruitTab = Window:MakeTab({ Name = "🍒 Fruit", Icon = "apple" })
 
 FruitTab:AddSection("🍒 Collect")
@@ -14368,6 +14540,7 @@ FruitTab:AddButton({
 FruitTab:AddParagraph("💡 Tip", "Enable 🟢 Fruit ESP + 🍒 Auto Collect Fruit and the hub handles the rest. While a farm mode is running the farmer picks fruit/chests up itself (a fruit becomes the top-priority target), so you never get two loops fighting over your character. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
 
 --// ---- 🍒 SNIPER TAB ----
+Tools.Boot.Mark("tab 🍒 Sniper")
 Tools.Sniper.Tab = Window:MakeTab({ Name = "🍒 Sniper", Icon = "target" })
 
 Tools.Sniper.Tab:AddSection("📊 Live spawns (Tools.Scan)")
@@ -14532,6 +14705,7 @@ Tools.Sniper.Tab:AddSection("⚠️ Test status")
 Tools.Sniper.Tab:AddParagraph("🟢 read / call / write (mock)", "🟢 mock-tested: the spawn list, tier filter, cooldown, prompt firing and stock parsing are covered by the recorded suite in `Tests/v3.2.0-Sniper.md` (read → call → write, plus the detector-offline path). Live behaviour — whether a real spawn answers the prompt — is unverified: no Roblox client in the build environment.")
 
 --// ---- 🌋 WORLD EVENTS TAB ----
+Tools.Boot.Mark("tab 🌋 Events")
 Tools.Events.Tab = Window:MakeTab({ Name = "🌋 Events", Icon = "globe" })
 
 Tools.Events.Tab:AddSection("🌋 Live events (Tools.Scan)")
@@ -14630,6 +14804,7 @@ Tools.Events.Tab:AddSection("⚠️ Test status")
 Tools.Events.Tab:AddParagraph("🟢 detect → attempt → verify (mock)", "🟢 mock-tested: event models classified from `Tools.Scan`, filter/range applied, spawn alerts fired through `WatchEvent`, walk-to-property and the offline gate. Lighting: the moon branch is read through `GetLightingState()`; the mock's services are plain tables, so it is proven with an injected `Lighting` child (`Tests/v3.3.0-WorldEvents.md`). Nothing here fires a remote.")
 
 --// ---- 📦 STORAGE TAB ----
+Tools.Boot.Mark("tab 📦 Storage")
 Tools.Storage.Tab = Window:MakeTab({ Name = "📦 Storage", Icon = "archive" })
 
 Tools.Storage.Tab:AddSection("📦 Bag & dock (Tools.Scan)")
@@ -14720,6 +14895,7 @@ Tools.Storage.Tab:AddSection("⚠️ Test status")
 Tools.Storage.Tab:AddParagraph("🟥 EXPERIMENTAL — store payload", "🟥 The storage remote is **discovered** (`GetStorageState().storageRemote`), but its argument shape cannot be read from the client, so the payload is a dropdown. A wrong shape reports *bag unchanged* instead of pretending. The flow itself is mock-proven (detect → fire once → re-read → verify).")
 
 --// ---- ⛵ BOAT / SAIL TAB ----
+Tools.Boot.Mark("tab ⛵ Boat")
 Tools.Boat.Tab = Window:MakeTab({ Name = "⛵ Boat", Icon = "navigation" })
 
 Tools.Boat.Tab:AddSection("⛵ Boat & helm (Tools.Scan)")
@@ -14810,6 +14986,7 @@ Tools.Boat.Tab:AddSection("⚠️ Test status")
 Tools.Boat.Tab:AddParagraph("🟥 EXPERIMENTAL — helm & steer", "🟥 The spawn remote and the boat model are **discovered**, but a boat has no heading remote: it is driven through its `VehicleSeat`. The tab writes `ThrottleFloat`/`SteerFloat` (pcall'd) toward the nearest detected island. The flow is mock-proven; whether a live boat answers those seat properties is not — verify in Third Sea, and use 🛑 Stop Sailing if the boat drifts.")
 
 --// ---- 📈 MASTERY TAB ---- (v3.7.0, tab 5 of the finalization brief)
+Tools.Boot.Mark("tab 📈 Mastery")
 Tools.Mastery.Tab = Window:MakeTab({ Name = "📈 Mastery", Icon = "award" })
 
 Tools.Mastery.Tab:AddSection("📈 Weapon mastery (Tools.Scan)")
@@ -14915,6 +15092,7 @@ Tools.Mastery.Tab:AddParagraph("🟥 EXPERIMENTAL — the mastery number",
 	"🟥 The equipped weapon is read through `Tools.Scan` and the farm (hover + Kill Aura + skills) is mock-proven, but Blox Fruits does not always expose a mastery attribute on the tool. When it does not, the tab says **detector offline — retry** and stops: it never guesses a number or fakes progress. Live-verify in Third Sea with a sword equipped; if the reading stays offline, raise it with the weapon's own mastery UI open.")
 
 --// ---- 🎣 FISHING TAB ---- (v3.8.0, tab 6 of the finalization brief)
+Tools.Boot.Mark("tab 🎣 Fishing")
 Tools.Fishing.Tab = Window:MakeTab({ Name = "🎣 Fishing", Icon = "fish" })
 
 Tools.Fishing.Tab:AddSection("🎣 Rod, cast & reel (Tools.Scan)")
@@ -15036,6 +15214,7 @@ Tools.Fishing.Tab:AddParagraph("🟥 EXPERIMENTAL — the bite signal",
 	"🟥 Cast and reel go through discovered remotes/prompts, but a bite and the minigame are read from the fishing UI's node names (`bite`, `minigame`, `fishbar`). The phase machine is mock-proven end to end; whether a live Blox Fruits bite exposes one of those names is not. If the status sits on `waiting` and the counter `timeouts` climbs, the bite node is named differently — use 🔄 Rescan and the timeout keeps the loop honest instead of silently idling.")
 
 --// ---- 🤝 TRADING TAB ---- (v3.9.0, tab 7 of the finalization brief)
+Tools.Boot.Mark("tab 🤝 Trading")
 Tools.Trading.Tab = Window:MakeTab({ Name = "🤝 Trading", Icon = "handshake" })
 
 Tools.Trading.Tab:AddSection("🤝 Requests & security (Tools.Scan)")
@@ -15161,6 +15340,7 @@ Tools.Trading.Tab:AddParagraph("🟥 EXPERIMENTAL — offer values",
 	"🟥 The trade window, the sender and the accept/decline/send remotes are discovered, and the decision order (whitelist → value guard → fire) is mock-proven. The **value** side reads item names from the two offer panels by their node names (`offer`/`give`/`have` vs `want`/`request`/`receive`); if a live trade UI names them differently the guard sees 0 items and falls back to whitelist-only. Verify in Third Sea with a friend: open a trade and watch the `Offered:`/`requested:` counts in this paragraph.")
 
 --// ---- 📜 QUESTS TAB ---- (v3.10.0, tab 8 of the finalization brief — 8 chains, one runner)
+Tools.Boot.Mark("tab 📜 Quests")
 Tools.Quests.Tab = Window:MakeTab({ Name = "📜 Quests", Icon = "scroll" })
 
 Tools.Quests.Tab:AddSection("📜 Chain runner (Tools.Scan)")
@@ -15275,6 +15455,7 @@ Tools.Quests.Tab:AddParagraph("🟥 EXPERIMENTAL — the chain steps",
 	"🟥 The eight chains are **goal descriptors** (the weapon/style/fruit that ends the chain) plus the NPC words that belong to it — the *steps* come from the live quest tracker (`Defeat <mob> n/m`), never from hardcoded internals. Farming, turn-in and boss-step switching are mock-proven; which NPC starts each chain is not, so with no tracked quest the runner says **no quest tracked — start the chain at its NPC, then this runner takes over** instead of guessing. Verify in Third Sea: accept the first quest of a chain by hand, then turn the runner on and watch the board flip ⏳ → ⚔️ → 📤 → ✅.")
 
 --// ---- 🏴 RAIDS TAB ---- (v3.11.0, tab 9 of the finalization brief — last one)
+Tools.Boot.Mark("tab 🏴 Raids")
 Tools.Raids.Tab = Window:MakeTab({ Name = "🏴 Raids", Icon = "flag" })
 
 Tools.Raids.Tab:AddSection("🏴 Raid runner (Tools.Scan)")
@@ -15405,6 +15586,7 @@ Tools.Raids.Tab:AddParagraph("🟥 EXPERIMENTAL — waves & reward",
 	"🟥 Entry, the boss flag and the chip count are discovered, and the phase machine (buy → enter → waves → boss → completion → repeat) is mock-proven. Two things a client cannot read: **how many waves are cleared** and **the reward pickup**. The paragraph says so instead of inventing numbers — a raid counts as complete when the raid model disappears, and the toast then reminds you to grab the chest. Verify in Third Sea: enter a Law raid by hand with the runner on and watch phase flip `entering → waves → boss → idle`.")
 
 --// ---- 🗺️ TELEPORT TAB ----
+Tools.Boot.Mark("tab 🗺️ Teleport")
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
 local locationNames = GetLocationNames()
@@ -15666,6 +15848,7 @@ TeleportTab:AddButton({
 })
 
 --// ---- 🛒 SHOP TAB ----
+Tools.Boot.Mark("tab 🛒 Shop")
 local ShopTab = Window:MakeTab({ Name = "🛒 Shop", Icon = "shoppingcart" })
 
 local shopOptions = {}
@@ -15711,6 +15894,7 @@ ShopTab:AddButton({
 })
 
 --// ---- 🔧 MISC TAB ----
+Tools.Boot.Mark("tab 🔧 Misc")
 local MiscTab = Window:MakeTab({ Name = "🔧 Misc", Icon = "settings2" })
 
 MiscTab:AddSection("🚀 Performance (no lag)")
@@ -15784,6 +15968,7 @@ MiscTab:AddSlider({
 Bind("HopAlonePlayers", "Walver_HopAlonePlayers")
 
 --// ---- 🛡️ SAFETY TAB ----
+Tools.Boot.Mark("tab 🛡️ Safety")
 local SafetyTab = Window:MakeTab({ Name = "🛡️ Safety", Icon = "shield" })
 
 SafetyTab:AddSection("🛡️ Item Insurance")
@@ -16275,6 +16460,7 @@ SafetyTab:AddToggle({
 Bind("WhiteFriends", "Walver_WhiteFriends")
 
 --// ---- ⚙️ SETTINGS TAB ----
+Tools.Boot.Mark("tab ⚙️ Settings")
 local SettingsTab = Window:MakeTab({ Name = "⚙️ Settings", Icon = "settings" })
 
 SettingsTab:AddSection("⚙️ Farm Settings")
@@ -16762,6 +16948,7 @@ task.spawn(function()
 	EquipSelected()
 end)
 
+Tools.Boot.Mark("floating button")
 --// [31] Floating toggle button (tap = open/close the UI, drag to move)
 task.spawn(function()
 	task.wait(0.3)
@@ -16774,6 +16961,7 @@ task.spawn(function()
 		logoAsset = Settings.LogoAssetId
 	end
 	if not logoAsset then
+		-- cache only: the floating button must never make the boot thread wait on a download
 		logoAsset = LoadImageAsset("Logo.png", "walver_logo.png")
 	end
 
@@ -16851,6 +17039,29 @@ task.spawn(function()
 	pcall(function()
 		drawMark(btn, true)
 	end)
+	if not logoAsset then
+		-- no cached PNG yet: use the vector mark now and swap in the real one when (if) the
+		-- background download lands. This is a worker thread, so a dead CDN can never stall us.
+		Tools.Assets.Load("Logo.png", "walver_logo.png", function(asset)
+			pcall(function()
+				if Gen.WalverToggleImage and Gen.WalverToggleImage.Parent then
+					Gen.WalverToggleImage.Image = asset
+					return
+				end
+				local image = Instance.new("ImageLabel")
+				image.Name = "Logo"
+				image.Image = asset
+				image.BackgroundTransparency = 1
+				image.Size = UDim2.new(1, 0, 1, 0)
+				image.ZIndex = 2
+				image.Parent = btn
+				local imageCorner = Instance.new("UICorner")
+				imageCorner.CornerRadius = UDim.new(0, 12)
+				imageCorner.Parent = image
+				Gen.WalverToggleImage = image
+			end)
+		end)
+	end
 	pcall(function()
 		local image = Gen.WalverToggleImage
 		if image then
@@ -17006,6 +17217,8 @@ pcall(function()
 		Tools.Settings = Settings
 		Tools.Diag = Diag
 		Tools.Version = VERSION
+		-- the UI framework, so the boot trace / status strip can be read from the console
+		Tools.Library = Library
 		target.Walver = Tools
 	end
 end)
@@ -17203,6 +17416,7 @@ local function HealthGuardLoop()
 	end
 end
 
+Tools.Boot.Mark("start loops")
 --// [32] Start
 -- Supervisor: a loop that throws restarts after a growing pause, so one bad
 -- frame can't silently kill a feature, and a failing loop never spins.
@@ -17225,7 +17439,7 @@ local function Supervise(name, fn)
 end
 
 -- Boot results live in a table, not new locals: the main chunk sits on Luau's 200-local ceiling.
-Tools.Boot = {}
+Tools.Boot = Tools.Boot or {}
 do
 	Tools.Boot.Run = { pcall(function()
 	-- capture the shipped defaults before anything (config load, flag bindings) can
@@ -17262,6 +17476,7 @@ do
 	Tools.UI.BootTick = tick()
 	-- Open on the first tab: Tab:Render only ran from Window:Select, so nothing was ever drawn
 	-- until the player clicked a tab by hand.
+	Tools.Boot.Mark("render first page")
 	Tools.Boot.Select = { pcall(function()
 		Window:Select(Window.Tabs[1])
 	end) }
@@ -17569,6 +17784,7 @@ if LoaderSettings.JoinTeam == "Pirates" or LoaderSettings.JoinTeam == "Marines" 
 	end)
 end
 
+Tools.Boot.Finish()
 SetStatus("🌙 Idle — turn on Auto Farm (⚔️ Main), the 🎄 Christmas route, or 🐋 Leviathan (" .. SeaNames[CurrentSea] .. ")")
 Notify("Walver Hub", "Loaded " .. VERSION .. " in " .. SeaNames[CurrentSea] .. "! Tap the floating logo to open/close.", 6)
 warn("[Walver Hub] Loaded " .. VERSION .. " for " .. Player.Name .. " via " .. HubInfo.Executor .. " | " .. SeaNames[CurrentSea])
