@@ -7,31 +7,28 @@ controls). Nothing here is copied from Redz: equivalent behaviour is implemented
 
 Status legend: ✅ implemented · 🟨 partial · ❌ not implemented · 🧪 mock-tested only (no live proof yet)
 
-## At a glance (v3.12.0)
+## At a glance (v3.13.0)
 
 | | Count |
 | - | ----- |
 | **Ours only** — we ship it, Redz's public list does not advertise it | **22** |
 | **Shared** — both hubs list it, ours is implemented | **15** |
-| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **13** |
+| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **4** |
 
 The 17, in the order you picked:
 
 | Release | # | What is left |
 | ------- | - | ------------ |
-| **v3.13 farm** | 1 | 🏝️ Chest farm mode selector |
-| | 2 | 🎒 Chest + fruit in one pass |
-| | 3 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) |
-| | 4 | 📈 Fast Level (level to cap) |
-| | 5 | 🧲 Bring Mobs radius / height |
-| | 6 | 🔁 Endless master switch |
-| | 7 | 🎲 Generic Auto Gacha |
-| | 8 | 🌐 Server hop presets (region / low ping / newest) |
-| | 9 | 🖥️ Low graphics / black screen (NoLag leftovers) |
-| **v3.14 utility** | 10 | 📦 Auto Store Fruit |
-| | 11 | 🗡️ Auto Saber |
-| | 12 | 🏃 Race Awakening V2–V4 |
-| | 13 | 🥋 Auto buy Haki / fighting styles |
+| **v3.14 utility** | 1 | 📦 Auto Store Fruit |
+| | 2 | 🗡️ Auto Saber |
+| | 3 | 🏃 Race Awakening V2–V4 |
+| | 4 | 🥋 Auto buy Haki / fighting styles |
+| **still open (not yet scheduled)** | 5 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) — needs the island walk-through from you |
+
+**Done in v3.13.0 (farm parity):** 🎯 Farm Mode (Level/Chest/Fruit/Boss/Nearest/Chest+Fruit),
+🎒 chest + fruit in one pass, 📈 Fast Level with level cap, 🔁 Endless master switch, 🧲 Bring
+height + max mobs, 🎲 Auto Gacha (Cousin remote → NPC fallback, money floor, cooldown, roll limit),
+🌐 server hop presets, 🖥️ black screen + 🧹 effect purge.
 
 **Done in v3.12.0 (combat parity):** ⚡ Fast Attack (3 modes, 1–10× rate), 👁️ Auto Ken
 (tap/hold/ken+dodge, own key, range, cooldown), 🎯 Aimbot v2 (pixel FOV + angle fallback, prediction,
@@ -89,11 +86,11 @@ behaviour instead of guessing.
 | 7 | 🏃 **Auto Race Awakening / Race V2-V3** | ❌ | v3.14 — needs the ritual step list |
 | 8 | 🎲 **Auto Gacha / fruit gamble** | 🟨 (Christmas gacha only) | v3.13 — generic buy-and-gamble loop |
 | 9 | 🥋 **Auto buy Haki / fighting styles** | ❌ | v3.14 — shop + teacher handling |
-| 10 | 🏝️ **Chest farm mode** in Auto Farm | 🟨 (Collect loop) | v3.13 — explicit mode selector (Level/Chest/Fruit/Boss/Nearest) |
-| 11 | 🔁 **Endless / never-stop modes** | 🟨 (per-module repeat toggles) | v3.13 — one master "endless" switch |
-| 12 | 🌐 **Server hop presets** (region / low ping / newest) | 🟨 (hop on low FPS, hop alone) | v3.13 — preset dropdown |
-| 13 | 🧲 **Bring Mobs variants** (radius, height, only-target) | 🟨 (Bring Mobs) | v3.13 — radius + height sliders |
-| 14 | 🎒 **Auto farm chest + fruit in one pass** | 🟨 | v3.13 — combined mode |
+| 10 | 🏝️ **Chest farm mode** in Auto Farm | ✅ v3.13 — 🎯 Farm Mode dropdown (7 values) | done |
+| 11 | 🔁 **Endless / never-stop modes** | ✅ v3.13 — 🔁 Endless re-arms raids/quests/farm mode | done |
+| 12 | 🌐 **Server hop presets** (region / low ping / newest) | ✅ v3.13 — Lowest/Highest/Newest/Random + Hop button | done |
+| 13 | 🧲 **Bring Mobs variants** (radius, height, only-target) | ✅ v3.13 — radius + height + max-mob sliders | done |
+| 14 | 🎒 **Auto farm chest + fruit in one pass** | ✅ v3.13 — "Chest + Fruit" mode | done |
 | 15 | 🖼️ **Real logo art** in the floating button | ✅ v3.11.5 — PNG via `/api/logo` + drawn replica fallback | done |
 
 ---

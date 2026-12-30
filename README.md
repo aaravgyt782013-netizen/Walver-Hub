@@ -31,6 +31,37 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.13.0 — 🌾 farm parity: modes, Fast Level, Endless, gacha, hop presets, black screen
+
+Fifteen new controls at the top of ⚔️ Main:
+
+- **🎯 Farm Mode** — one dropdown for what you farm: **Level · Chest · Fruit · Boss · Nearest ·
+  Chest + Fruit**. It sets the underlying modules exactly (everything else stops), so you cannot end up
+  with a chest farm and a boss farm fighting over your character. **Chest + Fruit** is the single-pass
+  mode: the collect loop empties fruit spawns and then chests in the same sweep.
+- **📈 Fast Level** — the Ajjan behaviour: quest-farms, spends a stat point on every pass, and stops
+  itself at the level cap you set (default 2600, 0 = never stop).
+- **🔁 Endless** — re-arms raids (`RaidsRepeat`), the quest chain and your farm mode when a death,
+  respawn or sea change turns them off. One switch instead of five.
+- **🧲 Bring Height / Bring Max Mobs** — the Void-style bring now has both sliders (height 0–30, count
+  1–30) next to the existing radius.
+- **🎲 Auto Gacha** — rolls through the `Cousin` remote first and falls back to the NPC's own menu;
+  money floor (default 100k, skipped when the game hides your money), cooldown, roll limit, and a
+  **Roll Once** button.
+- **🌐 Hop Preset + Hop With Preset** — Lowest players / Highest players / Newest / Random, applied to
+  the live public-server list instead of a random pick. ("Newest" uses the highest instance id — the
+  server list exposes no creation time; that is stated rather than faked.)
+- **🖥️ Black Screen** and **🧹 Purge Effects** — the NoLag pair: a black overlay so the GPU only draws
+  the hub, and particle/beam/trail disabling in passes.
+
+New suite **`Tests/harness/test_farm.lua`** (37 checks) covers every mode, the level cap switching
+itself off, Endless re-arming, gacha invoke + money floor + cooldown + roll limit, hop server choice
+per preset, black-screen lifetime and purge gating. Harness gained recorded `InvokeServer`,
+`Teleport`/`TeleportToPlaceInstance`, real `SetAttribute`/`GetAttribute` and a faithful
+`ReplicatedStorage.Remotes.CommF_`.
+
+Backlog left: **4** items (Auto Store Fruit, Auto Saber, Race Awakening, auto-buy Haki/styles) → v3.14.
+
 ## What's new in v3.12.0 — ⚔️ combat parity: Fast Attack, Auto Ken, Aimbot v2, aura presets
 
 The first of the three parity releases you asked for. Every block takes the approach that the hub
