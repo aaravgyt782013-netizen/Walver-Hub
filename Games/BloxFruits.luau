@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.11.4"
+local VERSION = "v3.11.5"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -5072,17 +5072,51 @@ local function RedeemAllCodes()
 end
 
 --// [27] Banner / logo assets
-local function LoadImageAsset(url, filename)
+-- Order matters: the website proxy first (same host as the loader, which is known to answer),
+-- then the repo, then a file cached by an earlier execute. Nested helpers keep the main chunk
+-- under Luau's 200-local ceiling.
+local function LoadImageAsset(name, cacheName)
+	if not writefile or not getcustomasset then
+		return nil
+	end
+	local function isPng(data)
+		-- a proxy error page is "long enough" but is not an image: check the signature first
+		return type(data) == "string" and #data > 1000 and string.sub(data, 1, 4) == "\137PNG"
+	end
+	local function cachedFile(path)
+		if not readfile then
+			return nil
+		end
+		local ok, data = pcall(readfile, path)
+		if ok and isPng(data) then
+			return data
+		end
+		return nil
+	end
+	local sources = {
+		"https://walver-hub.vercel.app/api/logo",
+		BASE_URL .. "Assets/" .. name,
+		BASE_URL .. "Assets/" .. name .. "?t=" .. tostring(math.floor(tick())),
+	}
+	local data = nil
+	for _, url in ipairs(sources) do
+		local ok, body = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if ok and isPng(body) then
+			data = body
+			break
+		end
+	end
+	if not data then
+		data = cachedFile(cacheName)
+	end
+	if not data then
+		return nil
+	end
 	local ok, asset = pcall(function()
-		if not writefile or not getcustomasset then
-			return nil
-		end
-		local data = game:HttpGet(url)
-		if not data or #data < 1000 then
-			return nil
-		end
-		writefile(filename, data)
-		return getcustomasset(filename)
+		writefile(cacheName, data)
+		return getcustomasset(cacheName)
 	end)
 	if ok and type(asset) == "string" and #asset > 0 then
 		return asset
@@ -14438,7 +14472,7 @@ task.spawn(function()
 		logoAsset = Settings.LogoAssetId
 	end
 	if not logoAsset then
-		logoAsset = LoadImageAsset(BASE_URL .. "Assets/Logo.png", "walver_logo.png")
+		logoAsset = LoadImageAsset("Logo.png", "walver_logo.png")
 	end
 
 	local gui = Instance.new("ScreenGui")
@@ -14462,12 +14496,37 @@ task.spawn(function()
 	-- The button itself is ALWAYS a visible TextButton: a custom asset that fails to load
 	-- (getcustomasset path invalid, image rejected, slow disk) used to paint an ImageButton with a
 	-- transparent background and a missing texture — an invisible logo, i.e. no way back into the UI.
+	-- The floating button is the Walver mark itself: violet rounded square + white four-point star
+	-- + two violet eyes (Assets/Logo.png). When the executor cannot render a custom asset, the same
+	-- mark is DRAWN with frames, so the logo never degrades to a letter.
 	local btn = Instance.new("TextButton")
-	btn.Text = "W"
+	btn.Text = ""
 	btn.Font = Enum.Font.GothamBlack
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	btn.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
 	btn.BorderSizePixel = 0
+	local markWhite = Color3.fromRGB(245, 244, 250)
+	local markViolet = Color3.fromRGB(124, 92, 255)
+	local function drawMark(parent, show)
+		local function shape(name, scaleX, scaleY, posX, posY, color)
+			local frame = Instance.new("Frame")
+			frame.Name = name
+			frame.Size = UDim2.new(scaleX, 0, scaleY, 0)
+			frame.Position = UDim2.new(posX, 0, posY, 0)
+			frame.BackgroundColor3 = color
+			frame.BorderSizePixel = 0
+			frame.Visible = show
+			frame.Parent = parent
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0)
+			corner.Parent = frame
+			return frame
+		end
+		shape("MarkV", 0.30, 0.78, 0.35, 0.11, markWhite)
+		shape("MarkH", 0.78, 0.30, 0.11, 0.35, markWhite)
+		shape("EyeLeft", 0.075, 0.20, 0.413, 0.40, markViolet)
+		shape("EyeRight", 0.075, 0.20, 0.512, 0.40, markViolet)
+	end
 	if logoAsset then
 		-- The downloaded logo is an overlay: if it renders, it covers the W; if it does not, the
 		-- letters stay visible and the button is still clickable.
@@ -14482,8 +14541,27 @@ task.spawn(function()
 			local imageCorner = Instance.new("UICorner")
 			imageCorner.CornerRadius = UDim.new(0, 12)
 			imageCorner.Parent = image
+			Gen.WalverToggleImage = image
 		end)
 	end
+	-- Always draw the vector mark underneath: if the image asset fails to decode, the logo is still
+	-- the right shape and colour instead of a blank button.
+	pcall(function()
+		drawMark(btn, true)
+	end)
+	pcall(function()
+		local image = Gen.WalverToggleImage
+		if image then
+			-- hide the drawn marks once a real image is on top of them
+			for _, name in ipairs({ "MarkV", "MarkH", "EyeLeft", "EyeRight" }) do
+				local part = btn:FindFirstChild(name)
+				if part then
+					part.Visible = false
+				end
+			end
+			image.Visible = true
+		end
+	end)
 	btn.Name = "Toggle"
 	btn.Size = UDim2.fromOffset(52, 52)
 	btn.Position = UDim2.new(0, 14, 0.45, 0)

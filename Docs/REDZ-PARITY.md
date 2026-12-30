@@ -92,6 +92,36 @@ Both hubs list these; ours are implemented and mock-tested, live behaviour still
 
 ---
 
+## F. Ajjan's Hub — what is left
+
+Ajjan's Hub advertises: *Auto Candy, Chimney Collection, Auto Farm, Fast Level, Sea Events, Gun
+Mastery, Auto Chest, Raids, Auto Quest, Sea Lairs, Krampus, Christmas event*.
+
+| Ajjan feature | Ours | Where | Left to do |
+| ------------- | ---- | ----- | ---------- |
+| Auto Candy | ✅ | 🎄 Christmas → Gifts, Elves & Candy | — |
+| Chimney Collection | ✅ | 🎄 Christmas (chimneys) | — |
+| Krampus / event mobs | ✅ | 🎄 Christmas | — |
+| Auto Farm | ✅ | ⚔️ Main → Auto Farm | — |
+| **Fast Level** (level to cap, no quest hunting) | ❌ | — | v3.12: level-cap loop + sea progression |
+| Sea Events | 🟨 | 🌋 Events (event alerts/travel) | v3.13: sea-event targeting + auto sail |
+| **Auto Chest** (dedicated chest farm) | 🟨 | Collect loop / Storage | v3.13: explicit Chest mode with chest list |
+| Raids | ✅ | 🏴 Raids | — |
+| Auto Quest | ✅ | 📜 Quests (8 chains) | — |
+| Gun Mastery | ✅ | 📈 Mastery (weapon select) | — |
+| **Sea Lairs** (Hydra / Kitsune / Frozen) | ❌ | — | v3.14: island-specific lair handlers |
+
+## G. Void Hub and NoLag — what we already took, what I need
+
+| Taken from | What is already in our build | Left |
+| ---------- | ---------------------------- | ---- |
+| Void-style | 🧲 **Bring Mobs (Void style)** in ⚔️ Main, hover-and-kill route, silent-hit chain | bring-radius/height sliders (v3.13); anything else Void-specific needs its feature list |
+| Redz-style | 🛰️ **Hover Engine (RedzHub hover-and-kill)**, silent hit, kill aura v2 | ⚡Fast Attack, 👁️Auto Ken (v3.12) |
+| NoLag-style | 🎨 **Walver NoLag theme**, 🔧 Misc → **Performance (no lag)** (FPS boost, low graphics), ping guard, scan budget | low-graphics/black-screen toggles (v3.13) |
+
+I do not have Void Hub's or NoLag's feature list. Send a screenshot of their menu (or the script text)
+and I will add the missing rows here and implement them — same as the Ajjan table above.
+
 ## D. What I need from you to make the backlog exact
 
 1. **Screenshots of each Redz tab** (or the script text) for the rows marked ❌/🟨 in table B — names,
