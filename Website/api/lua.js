@@ -8,6 +8,7 @@ const ALLOWED = {
 	"main.luau": "main.luau",
 	"Games/BloxFruits.luau": "Games/BloxFruits.luau",
 	"Library/main.luau": "Library/main.luau",
+	"Library/H7B.luau": "Library/H7B.luau",
 	"Library/Utils/Icons.lua": "Library/Utils/Icons.lua",
 	"Utils/BloxFruits/Codes.json": "Utils/BloxFruits/Codes.json",
 	"Utils/BloxFruits/GameModules/Quests.lua": "Utils/BloxFruits/GameModules/Quests.lua",

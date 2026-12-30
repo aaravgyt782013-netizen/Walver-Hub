@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.5.0"
+local VERSION = "v3.0.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -313,6 +313,9 @@ local Settings = {
 	SafeMode = true,
 	RandomBreaks = true,
 	Theme = "Nebula Violet",
+	UIEngine = "H7B",
+	H7BTheme = "Walver Dark",
+	UIScale = 100,
 	-- UI effects (v2.2.4)
 	WindowAnimation = "Paint Pop",
 	AnimationSpeed = 100,
@@ -3164,10 +3167,24 @@ function UIFX.ApplyFloating()
 end
 -- END UI effects
 
---// [28] UI bootstrap
-local Library = LoadLua("Library/main.luau")
+--// [28] UI bootstrap (Walver H7B first, legacy library as the automatic fallback)
+local Library = nil
+do
+	if tostring(Settings.UIEngine or "H7B") ~= "Legacy" then
+		Library = LoadLua("Library/H7B.luau")
+		if Library and Library.MakeWindow then
+			Tools.UIEngine = "H7B"
+		else
+			Library = nil
+		end
+	end
+	if not Library then
+		Library = LoadLua("Library/main.luau")
+		Tools.UIEngine = "Legacy"
+	end
+end
 if not Library or not Library.MakeWindow then
-	warn("[Walver Hub] UI Library failed to load. Check your internet / executor HttpGet.")
+	warn("[Walver Hub] UI framework failed to load (H7B and legacy). Check your internet / executor HttpGet.")
 	return nil
 end
 
@@ -3203,16 +3220,37 @@ do
 		saved = Library.Flags["Walver_Theme"]
 	end)
 	local wanted = type(saved) == "string" and saved or Settings.Theme
+	-- H7B ships its own presets; map the legacy theme names onto them so an old
+	-- config keeps its look instead of silently dropping to the default.
+	local LegacyToH7B = {
+		["Nebula Violet"] = "Walver Dark",
+		["Abyss Ocean"] = "Walver Ocean",
+		["Ember Gold"] = "Walver Blood",
+		["Darker"] = "Walver Legacy",
+	}
+	if Tools.UIEngine == "H7B" then
+		wanted = Settings.H7BTheme or LegacyToH7B[wanted] or "Walver Dark"
+	end
 	local themeOk, themeErr = pcall(function()
 		Library:SetTheme(wanted)
 	end)
 	if not themeOk then
 		RecordError("Theme", themeErr)
 		pcall(function()
-			Library:SetTheme("Nebula Violet")
+			Library:SetTheme(Tools.UIEngine == "H7B" and "Walver Dark" or "Nebula Violet")
+		end)
+	end
+	if Tools.UIEngine == "H7B" then
+		pcall(function()
+			Library:SetScale(Settings.UIScale)
 		end)
 	end
 end
+
+-- Diagnostics handles: let the Info tab / tests reach the live window without
+-- adding top-level locals (the file sits at 199 of Roblox's 200).
+Tools.UIRef = Library
+Tools.WindowRef = Window
 
 local function Notify(title, content, duration)
 	pcall(function()
@@ -3787,11 +3825,18 @@ function Tools.Waypoints.Refresh()
 end
 
 --// ---- [29c.9] Config v2
-Tools.Config = Tools.Config or { Dir = "WalverHub", File = "config_v2.json", Last = "", Loaded = false }
+Tools.Config = Tools.Config or {
+	Dir = "WalverHub",
+	File = "config_v3.json",
+	PrevFile = "config_v2.json",
+	Schema = 3,
+	Last = "",
+	Loaded = false,
+}
 
 function Tools.Config.Serialize()
 	local payload = {
-		schema = 2,
+		schema = Tools.Config.Schema or 3,
 		version = VERSION,
 		profile = Settings.ConfigProfile or "default",
 		savedAt = os.time and os.time() or 0,
@@ -3805,6 +3850,19 @@ function Tools.Config.Serialize()
 	end
 	payload.keybinds = Settings.Keybinds or {}
 	payload.waypoints = Settings.Waypoints or {}
+	-- schema 3: the UI block lives next to (not inside) settings so a v2 file can be
+	-- upgraded without guessing which of its keys were presentation.
+	payload.ui = {
+		engine = Settings.UIEngine or "H7B",
+		theme = Settings.H7BTheme or "Walver Dark",
+		legacyTheme = Settings.Theme,
+		scale = Settings.UIScale or 100,
+		animations = {
+			window = Settings.WindowAnimation,
+			speed = Settings.AnimationSpeed,
+			elements = Settings.ElementFX,
+		},
+	}
 	local ok, encoded = pcall(function()
 		return HttpService:JSONEncode(payload)
 	end)
@@ -3882,7 +3940,38 @@ function Tools.Config.Apply(payload)
 	if type(payload.profile) == "string" then
 		Settings.ConfigProfile = payload.profile
 	end
-	Tools.Log.Add("INFO", "Config applied: " .. tostring(applied) .. " values (schema " .. tostring(payload.schema or 1) .. ")")
+	-- schema 3: ui block. A v2 file has no ui block, so its theme/scale simply keep
+	-- whatever the live settings already say (nothing is reset by an upgrade).
+	local ui = payload.ui
+	if type(ui) == "table" then
+		if type(ui.engine) == "string" then
+			Settings.UIEngine = ui.engine
+			applied = applied + 1
+		end
+		if type(ui.theme) == "string" then
+			Settings.H7BTheme = ui.theme
+			applied = applied + 1
+		end
+		if type(ui.legacyTheme) == "string" then
+			Settings.Theme = ui.legacyTheme
+		end
+		if tonumber(ui.scale) then
+			Settings.UIScale = tonumber(ui.scale)
+			applied = applied + 1
+		end
+		if type(ui.animations) == "table" then
+			if type(ui.animations.window) == "string" then
+				Settings.WindowAnimation = ui.animations.window
+			end
+			if tonumber(ui.animations.speed) then
+				Settings.AnimationSpeed = tonumber(ui.animations.speed)
+			end
+			if type(ui.animations.elements) == "boolean" then
+				Settings.ElementFX = ui.animations.elements
+			end
+		end
+	end
+	Tools.Log.Add("INFO", "Config applied: " .. tostring(applied) .. " values (schema " .. tostring(payload.schema or 1) .. " -> v3)")
 	return true
 end
 
@@ -3893,6 +3982,15 @@ function Tools.Config.Load()
 			raw = readfile(Tools.Config.Path())
 		end
 	end)
+	if not raw then
+		-- v2 fallback: the schema-2 file a previous hub version wrote.
+		pcall(function()
+			local prev = Tools.Config.Dir .. "/" .. Tools.Config.PrevFile
+			if isfile(prev) then
+				raw = readfile(prev)
+			end
+		end)
+	end
 	if not raw then
 		-- v1 fallback: the old settings file the library used to write.
 		pcall(function()
@@ -3996,6 +4094,39 @@ function Tools.Config.ProfileNames()
 end
 
 -- Auto-save on change: cheap hash of the serialized payload every few seconds.
+-- Defaults snapshot: taken once, before any UI binding or config load can change
+-- a value, so "Reset All" restores the shipped defaults (not the loaded profile).
+function Tools.Config.SnapshotDefaults()
+	if Tools.Config.Defaults then
+		return Tools.Config.Defaults
+	end
+	local copy = {}
+	for key, value in pairs(Settings) do
+		if type(value) ~= "table" then
+			copy[key] = value
+		end
+	end
+	Tools.Config.Defaults = copy
+	return copy
+end
+
+function Tools.Config.ResetAll()
+	local defaults = Tools.Config.Defaults or Tools.Config.SnapshotDefaults()
+	local restored = 0
+	for key, value in pairs(defaults) do
+		if Settings[key] ~= nil then
+			Settings[key] = value
+			restored = restored + 1
+		end
+	end
+	Settings.Profiles = {}
+	Settings.Keybinds = {}
+	Settings.Waypoints = {}
+	Tools.Config.Save(true)
+	Tools.Toast.Show("🗂️ Config", "Reset " .. tostring(restored) .. " settings to defaults - re-execute to rebuild the UI with them.", 7)
+	return restored
+end
+
 function Tools.Config.Loop()
 	while Alive() do
 		if Settings.ConfigAutoSave then
@@ -8132,6 +8263,45 @@ Bind("FloatingFX", "Walver_FloatingFX", function()
 	UIFX.ApplyFloating()
 end)
 
+SettingsTab:AddSection("🎛️ Walver H7B (UI engine)")
+SettingsTab:AddParagraph(
+	"Framework",
+	"Walver H7B is the built-in framework: glass panels, animated toggles, lazy tabs, status strip, command palette and mobile layout. Legacy keeps the old window if you prefer it or if H7B ever fails to download."
+)
+SettingsTab:AddDropdown({
+	Name = "🧩 UI Framework",
+	Description = "H7B (default) or the legacy window. Switching needs one re-execute to rebuild the UI",
+	Options = { "H7B", "Legacy" },
+	Default = Settings.UIEngine,
+	Flag = "Walver_UIEngine",
+	Callback = function(v)
+		if type(v) ~= "string" then
+			return
+		end
+		Settings.UIEngine = v
+		Tools.Toast.Show("🧩 UI Engine", "Set to " .. v .. " — re-execute the hub to apply.", 5)
+	end,
+})
+Bind("UIEngine", "Walver_UIEngine")
+SettingsTab:AddDropdown({
+	Name = "🎨 H7B Theme",
+	Description = "Walver Dark, Light, Void, Ocean, Blood, Meow, NoLag or Legacy palette",
+	Options = { "Walver Dark", "Walver Light", "Walver Void", "Walver Ocean", "Walver Blood", "Walver Meow", "Walver NoLag", "Walver Legacy" },
+	Default = Settings.H7BTheme,
+	Flag = "Walver_H7BTheme",
+	Callback = function(v)
+		if type(v) ~= "string" then
+			return
+		end
+		Settings.H7BTheme = v
+		Settings.Theme = v
+		pcall(function()
+			Library:SetTheme(v)
+		end)
+	end,
+})
+Bind("H7BTheme", "Walver_H7BTheme")
+
 SettingsTab:AddSection("🎨 UI")
 SettingsTab:AddDropdown({
 	Name = "🎨 Theme",
@@ -8144,8 +8314,9 @@ SettingsTab:AddDropdown({
 			return
 		end
 		Settings.Theme = v
+		local presets = { ["Nebula Violet"] = "Walver Dark", ["Abyss Ocean"] = "Walver Ocean", ["Ember Gold"] = "Walver Blood", ["Darker"] = "Walver Legacy" }
 		pcall(function()
-			Library:SetTheme(v)
+			Library:SetTheme(Tools.UIEngine == "H7B" and (presets[v] or Settings.H7BTheme or "Walver Dark") or v)
 		end)
 	end,
 })
@@ -8155,14 +8326,20 @@ SettingsTab:AddSlider({
 	Min = 60,
 	Max = 160,
 	Increment = 5,
-	Default = 100,
+	Default = Settings.UIScale,
 	Flag = "Walver_UIScale",
 	Callback = function(v)
+		Settings.UIScale = v
 		pcall(function()
-			Library:SetUIScale(v / 100)
+			if type(Library.SetScale) == "function" then
+				Library:SetScale(v)
+			else
+				Library:SetUIScale(v / 100)
+			end
 		end)
 	end,
 })
+Bind("UIScale", "Walver_UIScale")
 SettingsTab:AddButton({
 	Name = "🗑️ Destroy UI",
 	Description = "Stops Walver Hub completely (re-execute to bring it back)",
@@ -8189,10 +8366,10 @@ SettingsTab:AddParagraph("ℹ️ About", "Walver Hub " .. VERSION .. " — Blox 
 
 
 --// ---- v2.5 CONFIG / KEYBINDS / PALETTE (Settings tab)
-SettingsTab:AddSection("🗂️ Config v2 (profiles + clipboard)")
+SettingsTab:AddSection("🗂️ Config v3 (profiles + clipboard)")
 SettingsTab:AddParagraph(
-	"Schema v2",
-	"Everything is saved to WalverHub/config_v2.json: auto-save on change, auto-load on join, named profiles, JSON export/import through the clipboard. Old v1 files are read and migrated (RenderDistance -> ESP_MaxDistance, CollectDistance -> CollectRange, AuraRange -> KillAuraRange, HoverHeightFarm -> FarmHeight)."
+	"Schema v3",
+	"Everything is saved to WalverHub/config_v3.json: auto-save on change, auto-load on join, named profiles, JSON export/import through the clipboard, and a ui block (engine, theme, scale, animations). A v2 file (config_v2.json) or the v1 flag file is read and migrated on first load - RenderDistance -> ESP_MaxDistance, CollectDistance -> CollectRange, AuraRange -> KillAuraRange, HoverHeightFarm -> FarmHeight."
 )
 SettingsTab:AddToggle({
 	Name = "💾 Auto-Save Config",
@@ -8253,9 +8430,16 @@ SettingsTab:AddButton({
 })
 SettingsTab:AddButton({
 	Name = "📥 Import Config From Clipboard",
-	Description = "Accepts schema 2 JSON and migrates old keys; re-execute to apply everything",
+	Description = "Accepts schema 3, 2 and 1 JSON and migrates old keys; re-execute to apply everything",
 	Callback = function()
 		Tools.Config.Import()
+	end,
+})
+SettingsTab:AddButton({
+	Name = "♻️ Reset All Settings",
+	Description = "Restores every shipped default and clears profiles, keybinds and waypoints",
+	Callback = function()
+		Tools.Config.ResetAll()
 	end,
 })
 
@@ -8592,6 +8776,9 @@ local function Supervise(name, fn)
 end
 
 pcall(function()
+	-- capture the shipped defaults before anything (config load, flag bindings) can
+	-- overwrite a value, so Reset All restores the real defaults.
+	Tools.Config.SnapshotDefaults()
 	if Settings.ConfigAutoLoad then
 		Tools.Config.Load()
 	end
