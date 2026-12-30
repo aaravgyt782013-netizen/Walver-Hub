@@ -31,6 +31,26 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.11.5 — 🎨 your logo, drawn into the UI
+
+The floating button now **is** the Walver mark (violet rounded square, white four-point star, two
+violet eyes) instead of a letter:
+
+- **Real image first.** `Assets/Logo.png` (already in the repo) is fetched through the new
+  `https://walver-hub.vercel.app/api/logo` proxy — the same host as the loader, which is known to
+  answer — then falls back to the GitHub raw URL, then to a file cached by an earlier execute. Every
+  candidate is **PNG-signature checked** before it is written, so a proxy error page can no longer be
+  saved as an "image".
+- **Drawn replica if the executor cannot render custom assets.** The mark is built from frames
+  (two white capsules = the star, two violet eyes) with the same colours, so the logo looks right even
+  on executors without `getcustomasset`. The drawn layer hides itself automatically when the real
+  image loads.
+- **Settings → 🖼️ Logo asset id** still overrides everything if you upload your own asset.
+
+Feature parity: `Docs/REDZ-PARITY.md` now also carries **Ajjan's Hub** (Auto Candy, Chimney, Fast
+Level, Sea Events, Auto Chest, Sea Lairs …) and **Void Hub / NoLag** tables, so you can see exactly
+what is left — the ❌ rows are the next three releases (v3.12 combat → v3.13 farm → v3.14 utility).
+
 ## What's new in v3.11.4 — 🩹 no more client freeze + a Redz-style look + the parity map
 
 - **The freeze had a cause: the auto-learn hook.** `Settings.AutoLearn` defaulted to **on**, which

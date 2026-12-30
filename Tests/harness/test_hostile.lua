@@ -70,8 +70,12 @@ local logoGui = M.findGui("WalverHubToggle")
 local logoBtn = logoGui and logoGui:FindFirstChild("Toggle")
 check("logo button present", logoBtn ~= nil)
 if logoBtn then
-	check("logo still a visible TextButton when the asset is junk", logoBtn._class == "TextButton"
-		and logoBtn._p.Text == "W" and logoBtn._p.BackgroundColor3 ~= nil)
+	-- a junk "image" must be rejected by the PNG signature check and the drawn mark used instead
+	local markV = logoBtn:FindFirstChild("MarkV")
+	local eye = logoBtn:FindFirstChild("EyeLeft")
+	check("junk image rejected, drawn mark visible instead", logoBtn._class == "TextButton"
+		and logoBtn._p.BackgroundColor3 ~= nil and markV ~= nil and markV._p.Visible == true
+		and eye ~= nil)
 	local win = gui:FindFirstChild("H7B_Window")
 	local before = win._p.Visible
 	if logoBtn.TouchTap then logoBtn.TouchTap:Fire() end

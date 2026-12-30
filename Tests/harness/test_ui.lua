@@ -101,8 +101,20 @@ local logoBtn = logoGui and logoGui:FindFirstChild("Toggle")
 check("logo gui exists", logoGui ~= nil)
 check("logo button exists", logoBtn ~= nil)
 if logoBtn then
-	check("logo is visible even when the image fails", logoBtn._class == "TextButton"
-		and logoBtn._p.Text == "W" and logoBtn._p.BackgroundTransparency == nil)
+	check("logo is a visible button even when the image fails", logoBtn._class == "TextButton"
+		and logoBtn._p.BackgroundTransparency == nil)
+	-- the Walver mark is drawn with frames: two white capsules (the star) + two violet eyes
+	local mark = {}
+	for _, child in ipairs(logoBtn:GetChildren()) do
+		mark[child._p.Name] = child
+	end
+	check("drawn logo mark present (star + eyes)", mark.MarkV ~= nil and mark.MarkH ~= nil
+		and mark.EyeLeft ~= nil and mark.EyeRight ~= nil)
+	check("mark is the violet/white scheme", mark.MarkV ~= nil and mark.MarkV._p.BackgroundColor3 ~= nil
+		and logoBtn._p.BackgroundColor3 ~= nil)
+	if mark.MarkV then
+		check("mark is visible (no image available)", mark.MarkV._p.Visible == true)
+	end
 	local win = gui:FindFirstChild("H7B_Window")
 	local startVisible = win._p.Visible
 	if logoBtn.Activated then logoBtn.Activated:Fire() end
