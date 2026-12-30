@@ -31,6 +31,22 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.2.1 — `Tools.Scan` facade
+
+- The five lookups every tab is built on, all `pcall`'d, all `nil` on failure, never throwing:
+  **`GetRemote(pattern)`**, **`GetModel(pattern)`**, **`WatchEvent(pattern, cb)`**, **`GetStock()`**,
+  **`GetLightingState()`**.
+- **1 s lookup cache** (`Tools.Scan.LookTTL`) so a hot loop can't hammer the walker; the cache is
+  invalidated by every 60 s (configurable) walk.
+- `WatchEvent` replays matches already discovered, then fires once per newly discovered instance and
+  once more if an instance is destroyed and replaced — never twice for the same object.
+- `GetStock` prefers the open dealer GUI (containers that name themselves shop/store/dealer/stock) and
+  falls back to world dealer names; tier ranking stays in 🍒 Sniper.
+- `GetLightingState` reads clock/brightness/fog plus any moon-named object in `Lighting`, for the
+  Full Moon / event windows.
+- 🍒 Sniper's stock reader now goes through `GetStock()` (one reader, one cache).
+- Suite `test24`: **28 checks + 1 injection check, `fails: 0`** (`Tests/v3.1.0-ScanAPI.md`).
+
 ## What's new in v3.2.0 — 🍒 Sniper
 
 - **New tab: 🍒 Sniper** — its own tab, its own `Supervise` loop (`"Sniper"`), killable on its own.
