@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.6.0)
+# Walver Hub — every GUI feature (v3.7.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **17 tabs**, **265 interactive controls** in the Third Sea (**264** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 73 section headers and 44 live info blocks.
-- What the running hub builds: 98 toggles · 67 buttons · 58 sliders · 23 dropdowns · 19 text boxes.
+- **18 tabs**, **273 interactive controls** in the Third Sea (**272** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 76 section headers and 46 live info blocks.
+- What the running hub builds: 100 toggles · 70 buttons · 60 sliders · 23 dropdowns · 20 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -31,7 +31,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🌋 Events | 2 | 2 | 2 | 1 | 0 | 3 |
 | 📦 Storage | 1 | 2 | 2 | 1 | 0 | 3 |
 | ⛵ Boat | 1 | 4 | 1 | 1 | 0 | 3 |
-| **Total** | **98** | **67** | **58** | **23** | **19** | **73** |
+| 📈 Mastery | 2 | 3 | 2 | 0 | 1 | 3 |
+| **Total** | **100** | **70** | **60** | **23** | **20** | **76** |
 
 ---
 
@@ -679,6 +680,32 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 📋 **🧾 Spawn Payload** — The spawn remote is discovered; its arguments are not *(default "None")*
 - 🎚️ **📏 Arrive Distance** — Stop and dismount when the island is this close *(10–200, step 10; default 40)*
 - 🔘 **🛑 Stop Sailing** — Zeroes the throttle and steer
+
+### ⚠️ Test status
+
+> *live info block*
+
+
+---
+
+## 📈 Mastery
+
+
+### 📈 Weapon mastery (Tools.Scan)
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Mastery** — Re-reads the equipped weapon and its mastery attribute
+- 🔘 **📈 Start Mastery Farm** — Hover-farms with Kill Aura + skills until the target mastery is reached
+- 🔘 **🛑 Stop Mastery Farm** — Stops the farm and turns off the Kill Aura it switched on
+
+### ⚙️ Farm settings
+
+- ☑️ **📈 Auto Mastery** — Keeps farming while the equipped weapon is under the target *(off by default)*
+- 🎚️ **🎯 Target mastery** — Stop once the equipped weapon reaches this mastery level *(10–600, step 10; default 100)*
+- 🎚️ **☁️ Mastery hover height** — Studs above the ground while the mastery farm is running *(5–80, step 5; default 25)*
+- ☑️ **🌀 Use skills while farming** — Fires the configured skill keys together with Kill Aura *(on by default)*
+- ⌨️ **🔤 Weapon name** — Leave blank to use the equipped tool *(default "")*
 
 ### ⚠️ Test status
 

@@ -11,7 +11,6 @@ const ALLOWED = {
 	"Library/H7B.luau": "Library/H7B.luau",
 	"Library/Hit.luau": "Library/Hit.luau",
 	"Library/Survival.luau": "Library/Survival.luau",
-	"Library/Scan.luau": "Library/Scan.luau",
 	"Library/Utils/Icons.lua": "Library/Utils/Icons.lua",
 	"Utils/BloxFruits/Codes.json": "Utils/BloxFruits/Codes.json",
 	"Utils/BloxFruits/GameModules/Quests.lua": "Utils/BloxFruits/GameModules/Quests.lua",
