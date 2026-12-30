@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.9.0)
+# Walver Hub — every GUI feature (v3.10.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **20 tabs**, **292 interactive controls** in the Third Sea (**291** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 83 section headers and 50 live info blocks.
-- What the running hub builds: 103 toggles · 77 buttons · 62 sliders · 27 dropdowns · 23 text boxes.
+- **21 tabs**, **300 interactive controls** in the Third Sea (**299** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 86 section headers and 52 live info blocks.
+- What the running hub builds: 104 toggles · 79 buttons · 64 sliders · 29 dropdowns · 24 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -34,7 +34,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 📈 Mastery | 2 | 3 | 2 | 0 | 1 | 3 |
 | 🎣 Fishing | 1 | 3 | 2 | 2 | 1 | 3 |
 | 🤝 Trading | 2 | 4 | 0 | 2 | 2 | 4 |
-| **Total** | **103** | **77** | **62** | **27** | **23** | **83** |
+| 📜 Quests | 1 | 2 | 2 | 2 | 1 | 3 |
+| **Total** | **104** | **79** | **64** | **29** | **24** | **86** |
 
 ---
 
@@ -766,6 +767,32 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - ⌨️ **🎯 Target player** — Username for the outgoing trade request *(default "")*
 - 🔘 **📨 Send Trade Request** — Fires the discovered send-trade remote with the target name
 - ⌨️ **➕ Extra whitelist** — Comma separated names that may trade with you beyond 🤝 Whitelisted Names *(default "")*
+
+### ⚠️ Test status
+
+> *live info block*
+
+
+---
+
+## 📜 Quests
+
+
+### 📜 Chain runner (Tools.Scan)
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Quests** — Re-reads the quest tracker, the bag and the turn-in remote
+
+### ⚙️ Chain settings
+
+- 📋 **📜 Chain** — Yama · Tushita · CDK · Godhuman · Superhuman · Special styles · Race V4 · Awakened fruit *(default "None")*
+- ☑️ **📜 Auto Quest Runner** — Farm → turn in → next step for the selected chain. Never guesses an untracked quest *(off by default)*
+- 📋 **🧾 Turn-in Payload** — The turn-in remote is discovered; its argument shape is not *(default "None")*
+- 🎚️ **☁️ Quest farm height** — Hover height for the mob steps *(5–80, step 5; default 25)*
+- 🎚️ **⏱️ Retry delay** — Seconds between turn-in / NPC attempts (never a spin loop) *(1–15, step 1; default 3)*
+- ⌨️ **➕ Extra goal patterns** — Comma separated bag names that finish the selected chain (e.g. your own weapon names) *(default "")*
+- 🔘 **🛑 Stop Quest Runner** — Stops the runner and turns off the farm it switched on
 
 ### ⚠️ Test status
 

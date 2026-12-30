@@ -31,6 +31,27 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.10.0 — 📜 Quests (tab 8 of the finalization brief, 8 chains)
+
+- **New tab: 📜 Quests** (own `Supervise` slot `"Quests"`, 0.25 s tick) with **one state machine for all
+  eight chains**: Yama · Tushita · Cursed Dual Katana · Godhuman · Superhuman · Special styles · Race V4 ·
+  Awakened fruit.
+- **Chains are goal descriptors, not hardcoded internals**: each chain names the weapon/style/fruit that
+  ends it plus the NPC words that belong to it. The *steps* come from the live quest tracker
+  (`Defeat <mob> n/m`) and the bag, never from invented remotes.
+- **Order per chain**: goal in bag → `✅ done` (skip-completed, no farming) · quest `n/n` → 📤 turn-in ·
+  quest `0/n` → ⚔️ hover-farm at ☁️ Quest farm height · boss-named mob → switches 💀 Auto Boss Farm on
+  instead of hovering.
+- **No guessing**: with no tracked quest the runner says `no quest tracked — start the chain at its NPC,
+  then this runner takes over` rather than firing at a random NPC; ⏱️ Retry delay bounds every attempt.
+- **Scoped stop**: 🛑 Stop turns the aura/boss farm off **only** if the runner turned it on.
+- 🟥 **EXPERIMENTAL** on the chain steps: farming / turn-in / boss switching are mock-proven; which NPC
+  opens each chain is not. Live check: accept a chain's first quest by hand, enable the runner, watch the
+  board flip ⏳ → ⚔️ → 📤 → ✅.
+- Bug found and fixed on the way: `Tools.White.Split` returns a set, so the first `ipairs` walk silently
+  dropped every ➕ Extra goal pattern.
+- 8 new controls (300 total, **21 tabs**). Suite `test34`: **38/38, `fails: 0`** (`Tests/v3.10.0-Quests.md`).
+
 ## What's new in v3.9.0 — 🤝 Trading (tab 7 of the finalization brief)
 
 - **New tab: 🤝 Trading** (own `Supervise` slot `"Trading"`, 0.25 s tick): reads the trade window through

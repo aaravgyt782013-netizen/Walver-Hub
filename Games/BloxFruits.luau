@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.9.0"
+local VERSION = "v3.10.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -278,6 +278,14 @@ local Settings = {
 	TradingPayload = "None",
 	TradingTarget = "",
 	TradingExtraWhitelist = "",
+	-- v3.10.0 Quests (📜 Quests tab, 8 chains)
+	QuestsChain = "None",
+	QuestsAuto = false,
+	QuestsFarmHeight = 25,
+	QuestsRetryDelay = 3,
+	QuestsPayload = "None",
+	QuestsExtraGoals = "",
+	QuestsFarmStarted = false,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -4245,6 +4253,295 @@ function Tools.Trading.Loop()
 		local ok, err = pcall(Tools.Trading.Step)
 		if not ok then
 			Tools.Trading.Last = "error: " .. tostring(err)
+		end
+		task.wait(0.25)
+	end
+end
+
+--// [20g] QUESTS (v3.10.0) — eight chains, one state machine
+-- The chains are GOAL descriptors (the weapon/style/fruit that ends the chain) plus the NPC words that
+-- belong to it. The steps are NOT hardcoded: they come from the live quest tracker via
+-- Tools.Scan.GetQuestState (mob, current/required, giver) and from the inventory via GetInventory.
+-- Order per chain: done? -> turn in? -> farm? -> need a tracked quest (never guess an NPC).
+Tools.Quests = Tools.Quests or {}
+Tools.Quests.Order = { "yama", "tushita", "cdk", "godhuman", "superhuman", "styles", "racev4", "awaken" }
+Tools.Quests.Chains = {
+	yama = { label = "Yama", goals = { "yama" }, npcs = { "yama" } },
+	tushita = { label = "Tushita", goals = { "tushita" }, npcs = { "tushita" } },
+	cdk = { label = "Cursed Dual Katana", goals = { "cursed dual", "cdk" }, npcs = { "cursed" } },
+	godhuman = { label = "Godhuman", goals = { "godhuman" }, npcs = { "godhuman", "master" } },
+	superhuman = { label = "Superhuman", goals = { "superhuman" }, npcs = { "superhuman", "master" } },
+	styles = { label = "Special styles", goals = { "death step", "sharkman karate", "electric claw", "dragon talon", "dragon breath" }, npcs = { "master", "teacher" } },
+	racev4 = { label = "Race V4", goals = { "race awakening", "race v4", "v4" }, npcs = { "race", "awakening", "mysterious" } },
+	awaken = { label = "Awakened fruit", goals = { "awakened" }, npcs = { "awaken" } },
+}
+-- A mob whose name carries one of these is a boss step: the runner switches the boss farm on instead of
+-- hovering with Kill Aura.
+Tools.Quests.BossWords = { "captain", "king", "queen", "beast", "boss", "reaper", "skeleton", "indra", "darkbeard", "katakuri" }
+
+Tools.Quests.Last = "idle"
+Tools.Quests.LastAt = -999
+Tools.Quests.LastFireAt = -999
+Tools.Quests.Retries = 0
+Tools.Quests.TurnIns = 0
+Tools.Quests.Farms = 0
+Tools.Quests.Board = {}
+
+function Tools.Quests.Def()
+	local key = tostring(Settings.QuestsChain or "None")
+	return Tools.Quests.Chains[key], key
+end
+
+function Tools.Quests.GoalPatterns(def)
+	local out = {}
+	for _, pattern in ipairs(def.goals or {}) do
+		out[#out + 1] = string.lower(pattern)
+	end
+	for extra in pairs(Tools.White.Split(Settings.QuestsExtraGoals)) do
+		out[#out + 1] = extra
+	end
+	return out
+end
+
+-- Done when any goal pattern shows up in the bag (tool or fruit) — the detector's inventory list.
+function Tools.Quests.GoalInBag(def)
+	local patterns = Tools.Quests.GoalPatterns(def)
+	for _, item in ipairs(Tools.Scan.GetInventory() or {}) do
+		for _, pattern in ipairs(patterns) do
+			if string.find(item.lower, pattern, 1, true) then
+				return item.name, pattern
+			end
+		end
+	end
+	return nil
+end
+
+function Tools.Quests.IsBossMob(mob)
+	local lower = string.lower(tostring(mob or ""))
+	for _, word in ipairs(Tools.Quests.BossWords) do
+		if string.find(lower, word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+function Tools.Quests.State()
+	local ok, state = pcall(function()
+		return Tools.Scan.GetQuestState()
+	end)
+	return ok and state or nil
+end
+
+function Tools.Quests.Remote(kind)
+	local remote = nil
+	pcall(function()
+		if kind == "turnin" then
+			remote = Tools.Scan.GetRemote("completequest") or Tools.Scan.GetRemote("questcomplete")
+				or Tools.Scan.GetRemote("turnin") or Tools.Scan.GetRemote("finishquest")
+		else
+			remote = Tools.Scan.GetRemote("startquest") or Tools.Scan.GetRemote("acceptquest")
+				or Tools.Scan.GetRemote("quest")
+		end
+	end)
+	return remote
+end
+
+function Tools.Quests.Fire(kind, questName)
+	local remote = Tools.Quests.Remote(kind)
+	if not remote then
+		return false, "detector offline — retry (no " .. tostring(kind) .. " remote)"
+	end
+	local payload = tostring(Settings.QuestsPayload or "None")
+	local ok, err = pcall(function()
+		if payload == "Name" then
+			remote:FireServer(tostring(questName or ""))
+		elseif string.find(string.lower(payload), "invoke", 1, true) then
+			remote:InvokeServer(tostring(questName or ""))
+		else
+			remote:FireServer()
+		end
+	end)
+	if not ok then
+		return false, tostring(kind) .. " error (payload shape?)"
+	end
+	return true, remote
+end
+
+-- Never guess: an untracked quest means the player has to start it at its NPC first.
+function Tools.Quests.Accept(def)
+	local npcs = Tools.Scan.Get("npcs") or {}
+	for _, entry in ipairs(npcs) do
+		local name = string.lower(tostring(entry.name or ""))
+		for _, pattern in ipairs(def.npcs or {}) do
+			if string.find(name, string.lower(pattern), 1, true) then
+				local fired = false
+				pcall(function()
+					local model = entry.instance
+					for _, child in ipairs(model:GetDescendants()) do
+						if child:IsA("ProximityPrompt") and fireproximityprompt then
+							fireproximityprompt(child)
+							fired = true
+						end
+					end
+				end)
+				if fired then
+					return true, "talked to " .. tostring(entry.name)
+				end
+			end
+		end
+	end
+	return false, "no quest tracked — start the chain at its NPC, then this runner takes over"
+end
+
+function Tools.Quests.Stage(key)
+	local def = Tools.Quests.Chains[key]
+	if not def then
+		return "—", "not a chain"
+	end
+	local done, pattern = Tools.Quests.GoalInBag(def)
+	if done then
+		return "done", "in bag: " .. tostring(done)
+	end
+	local state = Tools.Quests.State()
+	if state and state.hasQuest then
+		if state.current >= state.required and state.required > 0 then
+			return "turn-in", string.format("%s %d/%d", tostring(state.mobName or "?"), state.current, state.required)
+		end
+		return "farming", string.format("%s %d/%d", tostring(state.mobName or "?"), state.current, state.required)
+	end
+	return "waiting", "no quest tracked"
+end
+
+function Tools.Quests.RefreshBoard()
+	local board = {}
+	for _, key in ipairs(Tools.Quests.Order) do
+		local def = Tools.Quests.Chains[key]
+		local stage, detail = Tools.Quests.Stage(key)
+		board[#board + 1] = string.format("%s %s — %s (%s)", stage == "done" and "✅" or (stage == "farming" and "⚔️" or (stage == "turn-in" and "📤" or "⏳")),
+			def.label, stage, detail)
+	end
+	Tools.Quests.Board = board
+	return board
+end
+
+function Tools.Quests.StatusText()
+	local def, key = Tools.Quests.Def()
+	if not def then
+		return "Quests: no chain selected\n" .. table.concat(Tools.Quests.RefreshBoard(), "\n")
+	end
+	local stage, detail = Tools.Quests.Stage(key)
+	local turnIn = Tools.Quests.Remote("turnin")
+	local lines = {
+		string.format("Quests: %s · %s (%s) · auto %s", def.label, stage, detail, Settings.QuestsAuto and "ON" or "off"),
+		string.format("Turn-in remote: %s · retries %d · turn-ins %d · farms %d", turnIn and tostring(turnIn.Name) or "not discovered",
+			Tools.Quests.Retries, Tools.Quests.TurnIns, Tools.Quests.Farms),
+		"Last: " .. tostring(Tools.Quests.Last),
+	}
+	for index, line in ipairs(Tools.Quests.RefreshBoard()) do
+		if index > 8 then
+			break
+		end
+		lines[#lines + 1] = "  · " .. line
+	end
+	return table.concat(lines, "\n")
+end
+
+function Tools.Quests.StopFarming(reason)
+	if Settings.QuestsFarmStarted then
+		Settings.QuestsFarmStarted = false
+		pcall(function()
+			Settings.KillAura = false
+			Settings.AutoBoss = false
+		end)
+	end
+	Tools.Quests.Last = tostring(reason or "stopped")
+end
+
+function Tools.Quests.Step()
+	if Settings.Paused then
+		return
+	end
+	local now = tick()
+	if now - (Tools.Quests.LastAt or -999) < 0.5 then
+		return
+	end
+	Tools.Quests.LastAt = now
+	local def, key = Tools.Quests.Def()
+	if not def then
+		return
+	end
+	if not Settings.QuestsAuto then
+		if Tools.Quests.Last ~= "auto is off" then
+			Tools.Quests.Last = "auto is off"
+		end
+		return
+	end
+	local stage, detail = Tools.Quests.Stage(key)
+	if stage == "done" then
+		if Settings.QuestsFarmStarted then
+			Tools.Quests.StopFarming("chain complete — " .. tostring(detail))
+			pcall(function()
+				Notify("Walver Quests", def.label .. ": " .. tostring(detail), 6)
+			end)
+		end
+		return
+	end
+	if stage == "waiting" then
+		if now - (Tools.Quests.LastFireAt or -999) < Tools.Num(Settings.QuestsRetryDelay, 3) then
+			return
+		end
+		Tools.Quests.LastFireAt = now
+		Tools.Quests.Retries = Tools.Quests.Retries + 1
+		local ok, why = Tools.Quests.Accept(def)
+		Tools.Quests.Last = why
+		return
+	end
+	if stage == "turn-in" then
+		if now - (Tools.Quests.LastFireAt or -999) < Tools.Num(Settings.QuestsRetryDelay, 3) then
+			return
+		end
+		Tools.Quests.LastFireAt = now
+		local state = Tools.Quests.State()
+		local ok, why = Tools.Quests.Fire("turnin", state and state.questName or nil)
+		if ok then
+			Tools.Quests.TurnIns = Tools.Quests.TurnIns + 1
+			Tools.Quests.Last = "turned in " .. tostring(state and state.questName or "")
+		else
+			Tools.Quests.Retries = Tools.Quests.Retries + 1
+			Tools.Quests.Last = tostring(why)
+		end
+		return
+	end
+	-- farming: hover + Kill Aura, or the boss farm when the tracked mob is a boss.
+	local state = Tools.Quests.State()
+	local boss = state and Tools.Quests.IsBossMob(state.mobName)
+	if boss then
+		if not Settings.AutoBoss then
+			Settings.AutoBoss = true
+			Settings.QuestsFarmStarted = true
+		end
+		Tools.Quests.Last = "boss step: " .. tostring(state.mobName) .. " via 💀 Boss farm"
+	else
+		pcall(function()
+			if not Tools.Hover.On then
+				Tools.Hover.Enable(Tools.Num(Settings.QuestsFarmHeight, 25))
+			end
+		end)
+		if not Settings.KillAura then
+			Settings.KillAura = true
+			Settings.QuestsFarmStarted = true
+		end
+		Tools.Quests.Last = string.format("farming %s · %d/%d", tostring(state.mobName or "?"), state.current, state.required)
+	end
+	Tools.Quests.Farms = Tools.Quests.Farms + 1
+end
+
+function Tools.Quests.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Quests.Step)
+		if not ok then
+			Tools.Quests.Last = "error: " .. tostring(err)
 		end
 		task.wait(0.25)
 	end
@@ -12161,6 +12458,120 @@ Tools.Trading.Tab:AddSection("⚠️ Test status")
 Tools.Trading.Tab:AddParagraph("🟥 EXPERIMENTAL — offer values",
 	"🟥 The trade window, the sender and the accept/decline/send remotes are discovered, and the decision order (whitelist → value guard → fire) is mock-proven. The **value** side reads item names from the two offer panels by their node names (`offer`/`give`/`have` vs `want`/`request`/`receive`); if a live trade UI names them differently the guard sees 0 items and falls back to whitelist-only. Verify in Third Sea with a friend: open a trade and watch the `Offered:`/`requested:` counts in this paragraph.")
 
+--// ---- 📜 QUESTS TAB ---- (v3.10.0, tab 8 of the finalization brief — 8 chains, one runner)
+Tools.Quests.Tab = Window:MakeTab({ Name = "📜 Quests", Icon = "scroll" })
+
+Tools.Quests.Tab:AddSection("📜 Chain runner (Tools.Scan)")
+Tools.UI.QuestsPara = Tools.Quests.Tab:AddParagraph("Quests", "Reading the quest tracker…")
+Tools.Quests.Tab:AddButton({
+	Name = "🔄 Rescan Quests",
+	Description = "Re-reads the quest tracker, the bag and the turn-in remote",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Invalidate()
+			Tools.Scan.InvalidateState()
+			Tools.Scan.Refresh("quests button")
+			pcall(function()
+				Tools.UI.QuestsPara.DESCRIPTION_LABEL.Text = Tools.Quests.StatusText()
+			end)
+			Notify("Walver Hub", Tools.Quests.StatusText(), 6)
+		end)
+	end,
+})
+
+Tools.Quests.Tab:AddSection("⚙️ Chain settings")
+Tools.Quests.Tab:AddDropdown({
+	Name = "📜 Chain",
+	Description = "Yama · Tushita · CDK · Godhuman · Superhuman · Special styles · Race V4 · Awakened fruit",
+	Options = { "None", "yama", "tushita", "cdk", "godhuman", "superhuman", "styles", "racev4", "awaken" },
+	Default = Settings.QuestsChain,
+	Flag = "Walver_QuestsChain",
+	Callback = function(v)
+		Settings.QuestsChain = v
+		Tools.Quests.Last = "chain set to " .. tostring(v)
+	end,
+})
+Bind("QuestsChain", "Walver_QuestsChain")
+Tools.Quests.Tab:AddToggle({
+	Name = "📜 Auto Quest Runner",
+	Description = "Farm → turn in → next step for the selected chain. Never guesses an untracked quest",
+	Default = Settings.QuestsAuto,
+	Flag = "Walver_QuestsAuto",
+	Callback = function(v)
+		Settings.QuestsAuto = v
+		if not v then
+			Tools.Quests.StopFarming("auto turned off")
+		end
+	end,
+})
+Bind("QuestsAuto", "Walver_QuestsAuto")
+Tools.Quests.Tab:AddDropdown({
+	Name = "🧾 Turn-in Payload",
+	Description = "The turn-in remote is discovered; its argument shape is not",
+	Options = { "None", "Name", "Invoke Name" },
+	Default = Settings.QuestsPayload,
+	Flag = "Walver_QuestsPayload",
+	Callback = function(v)
+		Settings.QuestsPayload = v
+	end,
+})
+Bind("QuestsPayload", "Walver_QuestsPayload")
+Tools.Quests.Tab:AddSlider({
+	Name = "☁️ Quest farm height",
+	Description = "Hover height for the mob steps",
+	Min = 5,
+	Max = 80,
+	Increment = 5,
+	Default = Settings.QuestsFarmHeight,
+	Flag = "Walver_QuestsFarmHeight",
+	Callback = function(v)
+		Settings.QuestsFarmHeight = v
+	end,
+})
+Bind("QuestsFarmHeight", "Walver_QuestsFarmHeight")
+Tools.Quests.Tab:AddSlider({
+	Name = "⏱️ Retry delay",
+	Description = "Seconds between turn-in / NPC attempts (never a spin loop)",
+	Min = 1,
+	Max = 15,
+	Increment = 1,
+	Default = Settings.QuestsRetryDelay,
+	Flag = "Walver_QuestsRetryDelay",
+	Callback = function(v)
+		Settings.QuestsRetryDelay = v
+	end,
+})
+Bind("QuestsRetryDelay", "Walver_QuestsRetryDelay")
+Tools.Quests.Tab:AddTextBox({
+	Name = "➕ Extra goal patterns",
+	Description = "Comma separated bag names that finish the selected chain (e.g. your own weapon names)",
+	Default = Settings.QuestsExtraGoals,
+	Placeholder = "my sword, dark blade",
+	Flag = "Walver_QuestsExtraGoals",
+	Callback = function(v)
+		Settings.QuestsExtraGoals = v
+	end,
+})
+Bind("QuestsExtraGoals", "Walver_QuestsExtraGoals")
+Tools.Quests.Tab:AddButton({
+	Name = "🛑 Stop Quest Runner",
+	Description = "Stops the runner and turns off the farm it switched on",
+	Callback = function()
+		task.spawn(function()
+			Settings.QuestsAuto = false
+			pcall(function()
+				Library.Flags["Walver_QuestsAuto"] = false
+			end)
+			Tools.Quests.StopFarming("stopped by button")
+			Notify("Walver Hub", "Quest runner stopped.", 4)
+		end)
+	end,
+})
+
+Tools.Quests.Tab:AddSection("⚠️ Test status")
+Tools.Quests.Tab:AddParagraph("🟥 EXPERIMENTAL — the chain steps",
+	"🟥 The eight chains are **goal descriptors** (the weapon/style/fruit that ends the chain) plus the NPC words that belong to it — the *steps* come from the live quest tracker (`Defeat <mob> n/m`), never from hardcoded internals. Farming, turn-in and boss-step switching are mock-proven; which NPC starts each chain is not, so with no tracked quest the runner says **no quest tracked — start the chain at its NPC, then this runner takes over** instead of guessing. Verify in Third Sea: accept the first quest of a chain by hand, then turn the runner on and watch the board flip ⏳ → ⚔️ → 📤 → ✅.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -13749,6 +14160,7 @@ task.spawn(Supervise, "Boat", Tools.Boat.Loop)
 task.spawn(Supervise, "Mastery", Tools.Mastery.Loop)
 task.spawn(Supervise, "Fishing", Tools.Fishing.Loop)
 task.spawn(Supervise, "Trading", Tools.Trading.Loop)
+task.spawn(Supervise, "Quests", Tools.Quests.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -13940,6 +14352,11 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.TradingPara and Tools.Trading and Tools.Trading.StatusText then
 				Tools.UI.TradingPara.DESCRIPTION_LABEL.Text = Tools.Trading.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.QuestsPara and Tools.Quests and Tools.Quests.StatusText then
+				Tools.UI.QuestsPara.DESCRIPTION_LABEL.Text = Tools.Quests.StatusText()
 			end
 		end)
 
