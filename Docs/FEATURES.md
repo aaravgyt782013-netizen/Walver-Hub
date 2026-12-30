@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.2.1)
+# Walver Hub — every GUI feature (v3.2.2)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **14 tabs**, **229 interactive controls** in the Third Sea (**228** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 64 section headers and 34 live info blocks.
-- What the running hub builds: 87 toggles · 57 buttons · 48 sliders · 18 dropdowns · 19 text boxes.
+- **14 tabs**, **233 interactive controls** in the Third Sea (**232** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 64 section headers and 35 live info blocks.
+- What the running hub builds: 88 toggles · 58 buttons · 49 sliders · 19 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -27,8 +27,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🔧 Misc | 3 | 3 | 1 | 0 | 0 | 2 |
 | 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
 | ⚙️ Settings | 6 | 12 | 7 | 5 | 8 | 9 |
-| 🍒 Sniper | 2 | 3 | 2 | 1 | 0 | 4 |
-| **Total** | **87** | **57** | **48** | **18** | **19** | **64** |
+| 🍒 Sniper | 3 | 4 | 3 | 2 | 0 | 4 |
+| **Total** | **88** | **58** | **49** | **19** | **19** | **64** |
 
 ---
 
@@ -576,6 +576,12 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 
 - 🔘 **🔄 Refresh Stock** — Re-reads the stock list from whatever shop GUI is open
 - ☑️ **🏪 Walk To Dealer When Tier Matches** — When the stock has a fruit at or above your tier, go to the dealer and open its prompt *(off by default)*
+- ☑️ **🛒 Auto Buy From Dealer** — Fires the discovered shop remote for the best stock entry at or above your tier *(off by default)*
+- 📋 **🧾 Purchase Payload** — A remote's name is discoverable, its arguments are not — pick the shape this build expects *(default "Name")*
+- 🎚️ **⏱️ Buy Cooldown (s)** — Minimum gap between two purchase attempts *(2–30, step 1; default 5)*
+- 🔘 **🛒 Buy Best Stock Now** — One purchase attempt, then re-reads the stock to verify it worked
+> *live info block*
+
 > *live info block*
 
 
