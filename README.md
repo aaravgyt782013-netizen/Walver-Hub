@@ -31,6 +31,15 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.4.0
+
+- **🎄 New Christmas tab** (right below ⚔️ Main). Full Update-31 route: fly to the North Pole, hold the present circle for the free fruit drops, break gift boxes, farm Elves for Candy, pick up Ornaments / Stockings, fight Krampus, optionally do the chimney deliveries, and optionally buy from the candy shops / roll the Winter Gacha. Every step is its own toggle, and candy-spending steps are **off by default**.
+- **🧭 North Pole that finds itself.** The island is located through the game's own `_WorldOrigin.Locations` list (First Sea: beside Frozen Village, Second Sea: near Cursed Ship, Third Sea: the Candy Cane island in Sea of Treats), so nothing is hardcoded. If your server names it differently, stand on the island and press **📌 Mark North Pole Here** once.
+- **🐋 Leviathan hunt** (💀 Boss → 🐋 Leviathan Hunt). Dedicated chain: heart > tails/segments > head > Frozen Watcher > Frozen Dimension > Spy bribe (with a fragment cap). The Heart is harpooned with your Beast Hunter harpoon and flown to Tiki Outpost before it expires.
+- **🧠 Smart Guard** (🛡️ Safety → 🧠 Smart Guard): anti-stuck re-planning (only when a farm mode is on and nothing has moved for 4 minutes, kills count as progress), clean resume after death, and a lag guard that slows attacks/remote calls when ping stays high — because dropped inputs are what actually breaks a farm.
+- **🎲 Smarter humanizing.** Remote calls now jitter their pacing too (not just attacks), and every event loop uses the same randomized timing, stuck-target skipping and yielding supervision as the farm loops.
+- **Mock-tested, not live-tested.** The Christmas and Leviathan engines, the Smart Guard and all new UI callbacks were exercised in a mock Roblox harness (load, route, fights, prompts, GUI clicks, death/resume, anti-stuck, conflicts, on/off mid-fight). Confirm the event-specific object names in game before you rely on them.
+
 ## What's new in v2.3.0
 
 - **🛡️ Item insurance.** Add items (or fruits) to the insurance list in Safety → 🛡️ Item Insurance. Use "Insure Equipped Item" to add the tool you are holding. If an insured item is missing from your backpack and character for about 9 seconds, the hub recovers it with the method you choose: Farm Nearest Mobs, Collect Fruit, or Auto Boss. You get a notification when it goes missing and when it is back.
@@ -98,7 +107,12 @@ Honest note: no script can make an account "unbannable". Safe Mode, breaks and h
   - Kill Aura (+ configurable range)
   - Auto Farm Players (Bounty Hunter) + hover height + **friends guard**
   - Use Skills (Z X C V F picker), Auto Buso Haki
+- **🎄 Christmas (new tab)**
+  - Auto Christmas Event route: presents, gift boxes, Elves/Candy, Krampus, pickups, chimneys
+  - North Pole auto-detect + manual mark, live candy/route status, one-pass "Collect Everything"
+  - Optional candy shops (2x EXP / fragments / Elf & Santa Hat / Sleigh) and Winter Gacha — spend only when ticked
 - **💀 Boss**
+  - **🐋 Leviathan Hunt** — Spy bribe (fragment cap), Frozen Dimension, Frozen Watcher, tails/segments before the head, Heart harpoon + Tiki Outpost delivery, readiness check
   - Auto Boss Farm with **per-sea boss lists** (16 Sea 1 / 9 Sea 2 / 11 Sea 3 bosses, mined from the game) + auto-detect via the game's own `IsBoss`/`RaidBoss` attributes + Refresh Bosses
   - **🍰 Farm Cake Mobs** (Cake Prince spawn progress, Sea 3)
   - Auto Elite Hunter, Auto Sea Beast, Auto Kill Mob (any enemy by name)
@@ -121,6 +135,7 @@ Honest note: no script can make an account "unbannable". Safe Mode, breaks and h
   - 🚀 FPS Boost (particles/trails/beams/shadows/water off — no-lag), 🖼️ Low Graphics
   - Server Hop, Rejoin, Copy Job ID
 - **🛡️ Safety (new tab)**
+  - **🧠 Smart Guard** — anti-stuck re-planning, resume after death, lag guard with a ping limit
   - **🚨 Staff Watch** — auto **leave** or auto **rejoin** when a listed staff name / user ID joins
   - **🎲 Humanized Attacks** — ±30% random delay jitter + hover wobble (anti robotic pattern, on by default)
   - **🤝 Don't Attack Friends**
