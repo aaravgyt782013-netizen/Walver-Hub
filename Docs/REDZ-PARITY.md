@@ -7,6 +7,36 @@ controls). Nothing here is copied from Redz: equivalent behaviour is implemented
 
 Status legend: ✅ implemented · 🟨 partial · ❌ not implemented · 🧪 mock-tested only (no live proof yet)
 
+## At a glance (v3.11.5)
+
+| | Count |
+| - | ----- |
+| **Ours only** — we ship it, Redz's public list does not advertise it | **22** |
+| **Shared** — both hubs list it, ours is implemented | **15** |
+| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **17** |
+
+The 17, in the order you picked:
+
+| Release | # | What is left |
+| ------- | - | ------------ |
+| **v3.12 combat** | 1 | ⚡ Fast Attack (no-cooldown M1) |
+| | 2 | 👁️ Auto Ken / Observation |
+| | 3 | 🎯 Aimbot variants (FOV, prediction, camera lock) |
+| | 4 | 💥 Kill Aura presets |
+| **v3.13 farm** | 5 | 🏝️ Chest farm mode selector |
+| | 6 | 🎒 Chest + fruit in one pass |
+| | 7 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) |
+| | 8 | 📈 Fast Level (level to cap) |
+| | 9 | 🧲 Bring Mobs radius / height |
+| | 10 | 🔁 Endless master switch |
+| | 11 | 🎲 Generic Auto Gacha |
+| | 12 | 🌐 Server hop presets (region / low ping / newest) |
+| | 13 | 🖥️ Low graphics / black screen (NoLag leftovers) |
+| **v3.14 utility** | 14 | 📦 Auto Store Fruit |
+| | 15 | 🗡️ Auto Saber |
+| | 16 | 🏃 Race Awakening V2–V4 |
+| | 17 | 🥋 Auto buy Haki / fighting styles |
+
 ---
 
 ## A. In **our** script, **not** in Redz Hub's advertised list
@@ -63,7 +93,7 @@ behaviour instead of guessing.
 | 12 | 🌐 **Server hop presets** (region / low ping / newest) | 🟨 (hop on low FPS, hop alone) | v3.13 — preset dropdown |
 | 13 | 🧲 **Bring Mobs variants** (radius, height, only-target) | 🟨 (Bring Mobs) | v3.13 — radius + height sliders |
 | 14 | 🎒 **Auto farm chest + fruit in one pass** | 🟨 | v3.13 — combined mode |
-| 15 | 🖼️ **Real logo art** in the floating button | 🟨 (drawn "W"; real image needs an asset id) | Settings → 🖼️ Logo asset id (paste `rbxassetid://…`) |
+| 15 | 🖼️ **Real logo art** in the floating button | ✅ v3.11.5 — PNG via `/api/logo` + drawn replica fallback | done |
 
 ---
 
@@ -92,7 +122,7 @@ Both hubs list these; ours are implemented and mock-tested, live behaviour still
 
 ---
 
-## F. Ajjan's Hub — what is left
+## D. Ajjan's Hub — what is left
 
 Ajjan's Hub advertises: *Auto Candy, Chimney Collection, Auto Farm, Fast Level, Sea Events, Gun
 Mastery, Auto Chest, Raids, Auto Quest, Sea Lairs, Krampus, Christmas event*.
@@ -111,7 +141,7 @@ Mastery, Auto Chest, Raids, Auto Quest, Sea Lairs, Krampus, Christmas event*.
 | Gun Mastery | ✅ | 📈 Mastery (weapon select) | — |
 | **Sea Lairs** (Hydra / Kitsune / Frozen) | ❌ | — | v3.14: island-specific lair handlers |
 
-## G. Void Hub and NoLag — what we already took, what I need
+## E. Void Hub and NoLag — what we already took, what I need
 
 | Taken from | What is already in our build | Left |
 | ---------- | ---------------------------- | ---- |
@@ -122,20 +152,21 @@ Mastery, Auto Chest, Raids, Auto Quest, Sea Lairs, Krampus, Christmas event*.
 I do not have Void Hub's or NoLag's feature list. Send a screenshot of their menu (or the script text)
 and I will add the missing rows here and implement them — same as the Ajjan table above.
 
-## D. What I need from you to make the backlog exact
+## F. What I need from you to make the backlog exact
 
 1. **Screenshots of each Redz tab** (or the script text) for the rows marked ❌/🟨 in table B — names,
    defaults and the order of the controls. I will then match them 1:1 in our tab.
-2. **A Roblox asset id for the logo** (`rbxassetid://…`) if you want the drawn "W" replaced by real
-   art — executors without `getcustomasset` cannot render a downloaded file.
+2. **A Roblox asset id for the logo** (`rbxassetid://…`) *if* you want the exact PNG instead of the
+   drawn replica. v3.11.5 already fetches the real PNG through the website proxy and falls back to a
+   drawn copy of the same mark, so the button no longer shows a letter on any executor.
 3. If you paste a Redz script: I will not copy its code — I will read it, then implement the same
    behaviour in ours (and say clearly when something can only be approximated).
 
-## E. Honesty box
+## G. Honesty box
 
 - Everything above marked 🧪 is proven by the headless harness (`python3 Tests/harness/runner.py`,
   6 suites), **not** on a live server. Combat accuracy, Ken timing, trade detection and quest steps
   can only be verified in-game.
-- The two live blockers so far (blank pane, invisible window) were real bugs, both fixed and
-  regression-tested (v3.11.1 → v3.11.3). If the window still does not appear, the emergency panel now
-  appears instead and tells you why.
+- The three live blockers so far (blank pane, invisible window, client freeze) were real bugs, all
+  fixed and regression-tested (v3.11.1 → v3.11.4). If the window still does not appear, the emergency
+  panel appears instead and tells you why; `getgenv().Walver.Diag` has the counters.
