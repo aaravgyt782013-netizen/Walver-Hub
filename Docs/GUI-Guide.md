@@ -13,7 +13,7 @@ This is the exact flow the script runs for every option. All loops watch a **ses
 5. Loads quest data + NPC list for the current sea.
 6. Builds the Settings table, starts **18 background loops** (they all sleep until you tick something).
 7. Loads the UI library, opens the window, restores your **saved config from last time**.
-8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.4.0!".
+8. Spawns the **floating logo button** (tap = open/close, drag to move) and notifies "Loaded v2.4.1!".
 
 ---
 
@@ -25,6 +25,8 @@ This is the exact flow the script runs for every option. All loops watch a **ses
 | Player Profile | Refreshes every 1s: name, ⭐ Level, 💰 Bounty/Honor, 💎 Fragments, 🧬 Race |
 | Server Info | Refreshes every 1s: 🖥️ FPS (real counter), 📶 Ping, 👥 Players/Max, ⏱️ Session uptime, executor name, 🆔 Job ID |
 | Copy Loadstring / Job ID / Discord | Copies text to your clipboard |
+| ⏸ Pause / Resume All Automation | Freezes every farm, event, collector and guard action (and cancels the current fly) without re-executing the hub. The 🛡️ Protection card shows "⏸ PAUSED" while it is on |
+| 🛡️ Protection card | Safe Mode, Humanized, Random Breaks, Friends safe, staff auto-leave, session refresh, **automation running/paused** and **empty-server hop** state |
 
 ---
 
@@ -129,15 +131,22 @@ One shared loop refreshes every **2 seconds** while any ESP is on. Each target g
 
 | When ticked | Highlights | Color / label |
 |---|---|---|
-| ☑️ Player ESP | Other players | 🔴 name + their bounty |
-| ☑️ Enemy ESP | All enemies | 🟠 name + [HP] |
-| ☑️ Fruit ESP | Devil fruits on the ground | 🟢 fruit name |
-| ☑️ Chest ESP | Chests | 🟡 "Chest" |
-| ☑️ Island ESP | Islands/locations | 🔵 island name |
-| ☑️ Sea Beast ESP | Sea beasts | 🩵 beast name |
-| ☑️ NPC ESP | Quest givers / NPCs | 🟣 NPC name |
+| ☑️ Player ESP | Other players | 🔴 name + bounty + distance |
+| ☑️ Enemy ESP | All enemies | 🟠 name + [HP] + distance |
+| ☑️ Fruit ESP | Devil fruits on the ground | 🟢 fruit name + distance |
+| ☑️ Chest ESP | Chests (`workspace.ChestModels`, plus a name fallback) | 🟡 name + distance |
+| ☑️ Island ESP | Island models in `workspace`/Map, or the game's own `_WorldOrigin.Locations` markers when no model matches | 🔵 island name + distance (label floats 45 studs up) |
+| ☑️ Sea Beast ESP | Sea beasts | 🩵 beast name + distance |
+| ☑️ NPC ESP | Quest givers / NPCs | 🟣 NPC name + distance |
 
-Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everything instantly. Turning ESP off also stops the loop from scanning (zero lag).
+**How it works (v2.4.1):** each category is scanned nearest-first, everything beyond 📏 **ESP Render Distance** (default 1500) is skipped, and the total is hard-capped at 90 objects so ESP can never tank your FPS. Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everything instantly, and turning **all** ESP off clears the leftovers too (no stale glows).
+**Island ESP** used to do nothing: it only matched a *model* in `workspace` with exactly the same name as a location. It now also walks Map/Island folders and falls back to the location markers the Teleport tab uses, so the toggle always draws labels — even on a server that names islands differently.
+
+| Control | What it does |
+|---|---|
+| 📏 ESP Render Distance | 300–5000 studs. Lower = more FPS, higher = more information. |
+| 📐 Distance In Labels | Adds "· 118m" to every label (default on). |
+| ⭐ Rare Fruit Alert | Notifies you when a Dragon / Kitsune / Leopard / Dough / Spirit class fruit spawns anywhere in the server (8s scan, 5-minute per-fruit cooldown). |
 
 🔆 **Fullbright** (same tab): removes fog, max brightness, forces noon — the whole map is lit up. Untick restores the original lighting values (saved at load).
 
@@ -145,9 +154,11 @@ Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everythin
 
 ## 🍒 Fruit tab
 
-- ☑️ **Auto Collect Fruit** → loop: scans the map for ground fruits (cached scan every 3s), flies to the **closest** one, fires its ProximityPrompt/ClickDetector to pick it up, repeats.
-- ☑️ **Auto Collect Chest** → same flow for `workspace.ChestModels`.
+- ☑️ **Auto Collect Fruit** → loop: scans the map for ground fruits (cached scan every 2s), flies to the **closest** one inside the collect range, fires its ProximityPrompt/ClickDetector to pick it up, repeats.
+- ☑️ **Auto Collect Chest** → same flow for `workspace.ChestModels` (with a name-based fallback if the folder is missing).
+- 📏 **Auto Collect Range** (100–5000, default 800) → pickups farther than this are ignored so collecting never drags you across the map mid-quest.
 - 🍒 Collect Nearest Fruit Now → one-shot version.
+- **While a farm mode is running the farmer collects instead.** A nearby fruit becomes the farm loop's top-priority target (it flies there, picks it up, then goes back to the mobs) and the standalone collector stands down — the two loops used to fight over your character, which caused jitter and missed pickups.
 - Works great combined: 🟢 Fruit ESP shows them, auto-collect grabs them.
 
 ---
@@ -173,6 +184,7 @@ Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everythin
 - ☑️ **FPS Boost** → instantly: shadows off, fog removed, water flattened, every particle/trail/beam/fire/smoke/sparkle in the map disabled, and a live hook kills **new** effects the moment they spawn. Untick → restores.
 - ☑️ **Low Graphics** → everything above **plus** strips decal/texture data — biggest FPS gain, uglier map.
 - 🌐 Server Hop → joins a random public server (hub auto-reloads there). 🔁 Rejoin → same server. 🆔 Copy Job ID.
+- 👥 **Auto Hop Empty Servers** (off by default) + 👥 **Min Players To Stay** (1–10) → if the server stays at or below that player count for 45 seconds, the guard hops to a busier server (180s cooldown between hops). Empty servers respawn mobs slowly and nobody helps with bosses, which is the usual reason a "grind" crawls.
 
 ---
 
@@ -183,7 +195,7 @@ Unticking removes those highlights within 2s; 🧹 Clear All ESP wipes everythin
 | ✈️ Tween Speed | Studs/second for every fly movement (50–1000, default 350) |
 | 🖱️ Attack Delay | Seconds ×0.1 between attacks (1–20; default 2 = 0.2s). Lower = faster, riskier |
 | 🔍 UI Scale | 60–160% window size |
-| 🗑️ Destroy UI | Flips the session switch → **all 9 loops stop**, ESP cleared, fly removed, floating button + window destroyed. Re-execute to bring it back |
+| 🗑️ Destroy UI | Flips the session switch → **every loop stops**, ESP cleared, fly removed, floating button + window destroyed. Re-execute to bring it back |
 
 **Everything auto-saves**: every toggle/slider is stored under `WalverHub/LibrarySettings.json` in the executor and restored on the next execute.
 

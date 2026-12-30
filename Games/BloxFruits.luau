@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.4.0"
+local VERSION = "v2.4.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -227,9 +227,16 @@ local Settings = {
 	IslandESP = false,
 	SeaBeastESP = false,
 	NPCEsp = false,
+	-- ESP quality (v2.4.1)
+	ESP_MaxDistance = 1500,
+	ESP_ShowDistance = true,
+	RareFruitAlert = false,
 	-- Collect
 	AutoCollectFruit = false,
 	AutoCollectChest = false,
+	CollectRange = 800,
+	-- Master pause (v2.4.1): stops every automation loop without re-executing
+	Paused = false,
 	-- Performance
 	FPSBoost = false,
 	LowGraphics = false,
@@ -248,6 +255,9 @@ local Settings = {
 	RejoinHours = 6,
 	FPSWatch = false,
 	FPSLimit = 25,
+	-- Empty-server hopping (v2.4.1)
+	AutoHopAlone = false,
+	HopAlonePlayers = 1,
 	-- Boss extras
 	CakeProgress = false,
 	-- Anti-ban / stability (v2.2)
@@ -1255,10 +1265,32 @@ local function UseSkills()
 		return
 	end
 	local now = tick()
+	local ready = {}
 	for keyName, enabled in pairs(Settings.SkillKeys) do
 		if enabled and now >= (skillReadyAt[keyName] or 0) then
-			SendKey(keyName)
-			skillReadyAt[keyName] = now + 5
+			table.insert(ready, keyName)
+		end
+	end
+	if #ready == 0 then
+		return
+	end
+	-- Random order + a small gap between keys. A fixed Z,X,C,V,F burst on the
+	-- same frame every 5 s is the easiest pattern to flag, and it also throws
+	-- every skill out at once (wasted cooldowns).
+	for index = #ready, 2, -1 do
+		local swap = math.random(index)
+		ready[index], ready[swap] = ready[swap], ready[index]
+	end
+	local fired = 0
+	for _, keyName in ipairs(ready) do
+		if fired >= 3 then
+			break
+		end
+		SendKey(keyName)
+		skillReadyAt[keyName] = tick() + 5 + math.random() * 2
+		fired = fired + 1
+		if fired < #ready then
+			task.wait(0.05 + math.random() * 0.07)
 		end
 	end
 end
@@ -1324,7 +1356,31 @@ function Diag.Insure.IsActive(method)
 	return Diag.Insure.Recovering and Settings.InsuranceOn and Settings.InsuranceMethod == method
 end
 
+local function FirePrompts(model)
+	if not model then
+		return
+	end
+	for _, descendant in ipairs(model:GetDescendants()) do
+		if descendant:IsA("ProximityPrompt") and fireproximityprompt then
+			pcall(fireproximityprompt, descendant)
+		elseif descendant:IsA("ClickDetector") and fireclickdetector then
+			pcall(fireclickdetector, descendant)
+		end
+	end
+end
+
+local function GoToModel(model)
+	local part = ModelPart(model)
+	if not part then
+		return false
+	end
+	return TweenTo(part.Position + Vector3.new(0, 3, 0), Settings.TweenSpeed, 20)
+end
+
 local function ModeActive(kind)
+	if Settings.Paused then
+		return false -- master pause: every farm mode reads as OFF
+	end
 	if kind == "kill" then
 		return Settings.AutoKillMob and Settings.KillMobName ~= ""
 	elseif kind == "boss" then
@@ -1346,6 +1402,22 @@ local function ModeActive(kind)
 end
 
 local function FindTarget()
+	-- 0) Fruit / chest collection goes through the farm loop while it runs.
+	-- Two loops driving the character at the same time is what made the old
+	-- collector and the farmer fight each other (jitter, missed targets), so the
+	-- farmer owns the character and treats a fruit as the highest-priority target.
+	if Settings.AutoCollectFruit then
+		local fruit = Tools.ESP.Nearest(Tools.ESP.ScanFruits(), Settings.CollectRange)
+		if fruit then
+			return fruit, fruit.Name, "fruit"
+		end
+	end
+	if Settings.AutoCollectChest then
+		local chest = Tools.ESP.Nearest(Tools.ESP.ScanChests(), Settings.CollectRange)
+		if chest then
+			return chest, "Chest", "chest"
+		end
+	end
 	-- 1) Specific mob
 	if Settings.AutoKillMob and Settings.KillMobName ~= "" then
 		local name = Settings.KillMobName
@@ -1492,6 +1564,22 @@ local function FarmStep()
 		EquipSelected()
 	end
 
+	if kind == "fruit" or kind == "chest" then
+		local part = ModelPart(target)
+		if part then
+			SetStatus(kind == "fruit" and ("🍒 Collecting fruit: " .. tostring(name)) or "🎁 Collecting chest")
+			TweenTo(part.Position + Vector3.new(0, 3, 0), Settings.TweenSpeed, 15)
+			FirePrompts(target)
+			task.wait(0.4)
+			TweenTo(part.Position, Settings.TweenSpeed, 10)
+			FirePrompts(target)
+			-- Do not keep re-targeting a fruit that refuses to be picked up.
+			IgnoredUntil[target] = tick() + 30
+		end
+		task.wait(0.3)
+		return
+	end
+
 	if quest then
 		StartQuest(quest)
 		if not Alive() then
@@ -1605,7 +1693,7 @@ end
 --// [16] Kill Aura loop ---------------------------------------------------------
 local function KillAuraLoop()
 	while Alive() do
-		if Settings.KillAura and not OnBreak and not Escaping then
+		if Settings.KillAura and not OnBreak and not Escaping and not Settings.Paused then
 			local ok = pcall(function()
 				local hrp = GetRoot()
 				local folder = GetEnemiesFolder()
@@ -1647,7 +1735,7 @@ end
 --// [17] Player hunter (bounty farm) loop ---------------------------------------
 local function PlayerHunterLoop()
 	while Alive() do
-		if Settings.AutoFarmPlayers and not OnBreak and not Escaping then
+		if Settings.AutoFarmPlayers and not OnBreak and not Escaping and not Settings.Paused then
 			local ok = pcall(function()
 				local target = FindNearestPlayerCharacter()
 				if not target then
@@ -1678,8 +1766,6 @@ local function PlayerHunterLoop()
 end
 
 --// [18] Fruits & chests --------------------------------------------------------
-local fruitCache = {}
-local fruitCacheTime = 0
 
 local function IsFruitModel(model)
 	if not model or not model:IsA("Model") then
@@ -1698,58 +1784,226 @@ local function IsFruitModel(model)
 	return true
 end
 
+-- Scanning lives in Tools.ESP (see [19]) so ESP and the collector share ONE
+-- optimised implementation. These wrappers keep the old call sites working.
 local function ScanFruits()
-	if tick() - fruitCacheTime < 3 then
-		return fruitCache
-	end
-	fruitCacheTime = tick()
-	fruitCache = {}
-	local seen = {}
-	for _, model in ipairs(workspace:GetDescendants()) do
-		if not seen[model] and IsFruitModel(model) then
-			seen[model] = true
-			table.insert(fruitCache, model)
-		end
-	end
-	return fruitCache
+	return Tools.ESP.ScanFruits()
 end
 
 local function ScanChests()
-	local folder = workspace:FindFirstChild("ChestModels")
-	local out = {}
-	if folder then
-		for _, model in ipairs(folder:GetChildren()) do
-			table.insert(out, model)
-		end
-	end
-	return out
+	return Tools.ESP.ScanChests()
 end
 
 local function ScanSeaBeasts()
-	local folder = Tools.Folder()
-	local out = {}
-	if folder then
-		for _, model in ipairs(folder:GetChildren()) do
-			if TargetAlive(model) then
-				table.insert(out, model)
-			end
-		end
-	end
-	return out
+	return Tools.ESP.ScanSeaBeasts()
 end
 
 local function ScanIslands()
-	local out = {}
-	local seen = {}
-	local locationSet = {}
-	for _, locName in ipairs(GetLocationNames()) do
-		locationSet[locName] = true
+	return Tools.ESP.ScanIslands()
+end
+
+local function CollectLoop()
+	while Alive() do
+		local acted = false
+		-- The farm loop collects fruit/chests itself while it is running, so this
+		-- loop only works when no farm mode owns the character (otherwise the two
+		-- loops fight over the same tweens and miss each other's targets).
+		if Settings.Paused or AnyFarmActive() then
+			task.wait(0.5)
+		else
+			if Settings.AutoCollectFruit or Diag.Insure.IsActive("Collect Fruit") then
+				local fruits = ScanFruits()
+				if #fruits > 0 then
+					acted = true
+					local best = Tools.ESP.Nearest(fruits, Settings.CollectRange)
+					if best then
+						SetStatus("🍒 Collecting fruit: " .. best.Name)
+						if GoToModel(best) then
+							FirePrompts(best)
+							task.wait(0.5)
+							GoToModel(best)
+							FirePrompts(best)
+							IgnoredUntil[best] = tick() + 30
+						end
+					end
+				end
+			end
+			if Alive() and Settings.AutoCollectChest then
+				local chests = ScanChests()
+				if #chests > 0 then
+					acted = true
+					local best = Tools.ESP.Nearest(chests, Settings.CollectRange)
+					if best then
+						SetStatus("🎁 Collecting chest")
+						if GoToModel(best) then
+							FirePrompts(best)
+							task.wait(0.5)
+							IgnoredUntil[best] = tick() + 30
+						end
+					end
+				end
+			end
+			task.wait(acted and 0.25 or 1)
+		end
 	end
-	for _, child in ipairs(workspace:GetChildren()) do
-		if child:IsA("Model") and not seen[child] then
-			local lower = string.lower(child.Name)
-			if locationSet[child.Name] or string.find(lower, "island", 1, true) then
-				if ModelPart(child) then
+end
+
+--// [19] ESP --------------------------------------------------------------------
+-- One highlight + one billboard per object, pooled in ESPObjects.
+--   * Island ESP now really finds islands: it matches real island models by the
+--     game's own location names, and if no model matches it falls back to the
+--     `_WorldOrigin.Locations` markers the teleport tab already uses - so the
+--     toggle always shows something instead of silently doing nothing.
+--   * Every category is distance-capped, nearest-first and hard-limited, so ESP
+--     can never be the reason the frame rate drops.
+--   * Labels carry distance (and HP / bounty), so you can choose a target.
+--   * Turning every ESP off clears the leftovers instead of leaving stale
+--     highlights stuck on screen.
+local ESPObjects = {} -- object -> { Highlight, Billboard, Text }
+local ESPLimit = 90
+
+Tools.ESP = Tools.ESP or {}
+Tools.ESP.Colors = {
+	Player = Color3.fromRGB(255, 80, 80),
+	Enemy = Color3.fromRGB(255, 170, 60),
+	Fruit = Color3.fromRGB(120, 255, 120),
+	Chest = Color3.fromRGB(255, 220, 80),
+	Island = Color3.fromRGB(90, 160, 255),
+	SeaBeast = Color3.fromRGB(80, 200, 255),
+	NPC = Color3.fromRGB(200, 120, 255),
+}
+Tools.ESP.Cache = { fruitAt = nil, fruits = {} }
+-- Enough to catch the fruits people actually hop servers for.
+Tools.ESP.RareNames = {
+	"dragon", "kitsune", "leopard", "dough", "spirit", "venom", "shadow",
+	"buddha", "mammoth", "t-rex", "gas", "yet", "phoenix", "blizzard",
+	"portal", "control", "sound", "pain", "gravity", "quake",
+}
+
+function Tools.ESP.Distance(part)
+	local hrp = GetRoot()
+	if not hrp or not part then
+		return nil
+	end
+	return (part.Position - hrp.Position).Magnitude
+end
+
+function Tools.ESP.Limit()
+	return math.max(100, Tools.Num(Settings.ESP_MaxDistance, 1500))
+end
+
+-- "Bandit [42] · 118m"
+function Tools.ESP.Label(name, part, extra)
+	local text = tostring(name or "?")
+	if extra ~= nil and tostring(extra) ~= "" then
+		text = text .. " [" .. tostring(extra) .. "]"
+	end
+	if Settings.ESP_ShowDistance then
+		local dist = Tools.ESP.Distance(part)
+		if dist then
+			text = text .. " · " .. tostring(math.floor(dist)) .. "m"
+		end
+	end
+	return text
+end
+
+-- Nearest single object from a list, optionally limited by distance.
+function Tools.ESP.Nearest(list, maxDist)
+	local best, bestDist = nil, Tools.Num(maxDist, math.huge)
+	local hrp = GetRoot()
+	if not hrp then
+		return nil, nil
+	end
+	for _, obj in ipairs(list or {}) do
+		if obj and obj.Parent and (IgnoredUntil[obj] or 0) <= tick() then
+			local part = nil
+			pcall(function()
+				part = ModelPart(obj)
+			end)
+			if part then
+				local dist = (part.Position - hrp.Position).Magnitude
+				if dist < bestDist then
+					best, bestDist = obj, dist
+				end
+			end
+		end
+	end
+	return best, bestDist
+end
+
+-- Build a nearest-first list of { obj, part, dist, label, color } for ESP.
+function Tools.ESP.Collect(list, color, nameOf, extraOf)
+	local out = {}
+	local hrp = GetRoot()
+	for _, obj in ipairs(list or {}) do
+		if obj and obj.Parent then
+			local part = nil
+			pcall(function()
+				part = ModelPart(obj)
+			end)
+			if part then
+				local dist = hrp and (part.Position - hrp.Position).Magnitude or 0
+				local name = nameOf and nameOf(obj) or obj.Name
+				local extra = extraOf and extraOf(obj) or nil
+				table.insert(out, {
+					obj = obj,
+					part = part,
+					dist = dist,
+					color = color,
+					label = Tools.ESP.Label(name, part, extra),
+				})
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		return a.dist < b.dist
+	end)
+	return out
+end
+
+-- Fruits: bounded scan. Fruits are workspace models; walking every descendant
+-- of the whole game every few seconds is what used to stutter the client.
+function Tools.ESP.ScanFruits()
+	local cache = Tools.ESP.Cache
+	-- nil means "never scanned yet": comparing against 0 breaks during the first
+	-- seconds of a session (tick() starts near 0), which is how a cache can look
+	-- permanently empty.
+	if cache.fruitAt and tick() - cache.fruitAt < 2 then
+		return cache.fruits
+	end
+	cache.fruitAt = tick()
+	local out, seen = {}, {}
+	local function scan(container, depth)
+		for _, child in ipairs(container:GetChildren()) do
+			if not seen[child] and IsFruitModel(child) then
+				seen[child] = true
+				table.insert(out, child)
+			elseif depth < 2 and (child:IsA("Folder") or child:IsA("Model")) and Tools.Has(child.Name, { "fruit", "drop" }) then
+				scan(child, depth + 1)
+			end
+		end
+	end
+	scan(workspace, 0)
+	cache.fruits = out
+	return out
+end
+
+function Tools.ESP.ScanChests()
+	local out, seen = {}, {}
+	local folder = workspace:FindFirstChild("ChestModels")
+	if folder then
+		for _, child in ipairs(folder:GetChildren()) do
+			if not seen[child] and ModelPart(child) then
+				seen[child] = true
+				table.insert(out, child)
+			end
+		end
+	end
+	if #out == 0 then
+		-- Fallback for servers that keep chests somewhere else.
+		for _, child in ipairs(workspace:GetChildren()) do
+			if not seen[child] and (child:IsA("Model") or child:IsA("BasePart")) then
+				if string.find(string.lower(child.Name), "chest", 1, true) and ModelPart(child) then
 					seen[child] = true
 					table.insert(out, child)
 				end
@@ -1759,86 +2013,75 @@ local function ScanIslands()
 	return out
 end
 
-local function FirePrompts(model)
-	if not model then
-		return
-	end
-	for _, descendant in ipairs(model:GetDescendants()) do
-		if descendant:IsA("ProximityPrompt") and fireproximityprompt then
-			pcall(fireproximityprompt, descendant)
-		elseif descendant:IsA("ClickDetector") and fireclickdetector then
-			pcall(fireclickdetector, descendant)
+function Tools.ESP.ScanSeaBeasts()
+	local out, seen = {}, {}
+	local function scan(container, keywords)
+		if not container then
+			return
+		end
+		for _, model in ipairs(container:GetChildren()) do
+			if not seen[model] and TargetAlive(model) and Tools.Has(model.Name, keywords) then
+				seen[model] = true
+				table.insert(out, model)
+			end
 		end
 	end
-end
-
-local function GoToModel(model)
-	local part = ModelPart(model)
-	if not part then
-		return false
+	scan(Tools.Folder(), { "sea beast", "seabeast", "beast", "leviathan", "hydra", "terror" })
+	if #out == 0 then
+		scan(workspace, { "sea beast", "seabeast", "leviathan", "terror shark" })
 	end
-	return TweenTo(part.Position + Vector3.new(0, 3, 0), Settings.TweenSpeed, 20)
+	return out
 end
 
-local function CollectLoop()
-	while Alive() do
-		local acted = false
-		if Settings.AutoCollectFruit or Diag.Insure.IsActive("Collect Fruit") then
-			local fruits = ScanFruits()
-			if #fruits > 0 then
-				acted = true
-				local hrp = GetRoot()
-				local best, bestDist = nil, math.huge
-				for _, fruit in ipairs(fruits) do
-					local part = ModelPart(fruit)
-					if part and hrp then
-						local dist = (part.Position - hrp.Position).Magnitude
-						if dist < bestDist then
-							best, bestDist = fruit, dist
-						end
-					end
-				end
-				if best then
-					SetStatus("🍒 Collecting fruit: " .. best.Name)
-					if GoToModel(best) then
-						FirePrompts(best)
-						task.wait(0.5)
-						GoToModel(best)
-						FirePrompts(best)
+-- The game's own location markers. They always exist, which is why they are the
+-- guaranteed fallback for Island ESP.
+function Tools.ESP.LocationMarkers()
+	local out = {}
+	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
+	local locations = worldOrigin and worldOrigin:FindFirstChild("Locations")
+	if locations then
+		for _, child in ipairs(locations:GetChildren()) do
+			if child:IsA("BasePart") then
+				table.insert(out, child)
+			end
+		end
+	end
+	return out
+end
+
+function Tools.ESP.ScanIslands()
+	local out, seen = {}, {}
+	local markerNames = {}
+	for _, marker in ipairs(Tools.ESP.LocationMarkers()) do
+		markerNames[string.lower(marker.Name)] = true
+	end
+	-- Real island models can live in workspace or in a Map/Islands folder.
+	local containers = { workspace }
+	for _, child in ipairs(workspace:GetChildren()) do
+		if (child:IsA("Folder") or child:IsA("Model")) and Tools.Has(child.Name, { "map", "island", "location" }) then
+			table.insert(containers, child)
+		end
+	end
+	for _, container in ipairs(containers) do
+		for _, child in ipairs(container:GetChildren()) do
+			if not seen[child] and (child:IsA("Model") or child:IsA("BasePart")) then
+				local lower = string.lower(child.Name)
+				if markerNames[lower] or string.find(lower, "island", 1, true) then
+					local part = ModelPart(child)
+					if part then
+						seen[child] = true
+						table.insert(out, child)
 					end
 				end
 			end
 		end
-		if Alive() and Settings.AutoCollectChest then
-			local chests = ScanChests()
-			if #chests > 0 then
-				acted = true
-				local hrp = GetRoot()
-				local best, bestDist = nil, math.huge
-				for _, chest in ipairs(chests) do
-					local part = ModelPart(chest)
-					if part and hrp then
-						local dist = (part.Position - hrp.Position).Magnitude
-						if dist < bestDist then
-							best, bestDist = chest, dist
-						end
-					end
-				end
-				if best then
-					SetStatus("🎁 Collecting chest")
-					if GoToModel(best) then
-						FirePrompts(best)
-						task.wait(0.5)
-					end
-				end
-			end
-		end
-		task.wait(acted and 0.25 or 1)
 	end
+	if #out == 0 then
+		-- No island models this server: label the location markers instead.
+		return Tools.ESP.LocationMarkers()
+	end
+	return out
 end
-
---// [19] ESP --------------------------------------------------------------------
-local ESPObjects = {} -- model -> { Highlight, Billboard, Text }
 
 local function RemoveESP(model)
 	local entry = ESPObjects[model]
@@ -1863,7 +2106,7 @@ local function ClearAllESP()
 	end
 end
 
-local function AddESP(model, label, color)
+local function AddESP(model, label, color, offsetY)
 	if not model or not model.Parent then
 		return
 	end
@@ -1876,11 +2119,12 @@ local function AddESP(model, label, color)
 		local highlight = Instance.new("Highlight")
 		highlight.FillTransparency = 0.5
 		highlight.OutlineTransparency = 0
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 		highlight.Parent = model
 		local billboard = Instance.new("BillboardGui")
-		billboard.Size = UDim2.new(0, 140, 0, 35)
+		billboard.Size = UDim2.new(0, 170, 0, 34)
 		billboard.AlwaysOnTop = true
-		billboard.StudsOffset = Vector3.new(0, 3.5, 0)
+		billboard.StudsOffset = Vector3.new(0, offsetY or 3.5, 0)
 		billboard.Adornee = part
 		billboard.Parent = part
 		local text = Instance.new("TextLabel")
@@ -1897,6 +2141,9 @@ local function AddESP(model, label, color)
 		entry.Highlight.FillColor = color
 		entry.Highlight.OutlineColor = color
 	end
+	if entry.Billboard and offsetY then
+		entry.Billboard.StudsOffset = Vector3.new(0, offsetY, 0)
+	end
 	if entry.Text then
 		entry.Text.Text = label
 		entry.Text.TextColor3 = color
@@ -1908,65 +2155,115 @@ local function ESPLoop()
 		local anyOn = Settings.PlayerESP or Settings.EnemyESP or Settings.FruitESP
 			or Settings.ChestESP or Settings.IslandESP or Settings.SeaBeastESP or Settings.NPCEsp
 		if not anyOn then
+			if next(ESPObjects) ~= nil then
+				ClearAllESP()
+			end
 			task.wait(1)
 		else
 			local seen = {}
-			if Settings.PlayerESP then
-				for _, plr in ipairs(Players:GetPlayers()) do
-					if plr ~= Player and plr.Character then
-						local stats = plr:FindFirstChild("leaderstats")
-						local b = stats and stats:FindFirstChild("Bounty/Honor")
-						local suffix = b and (" | " .. tostring(b.Value)) or ""
-						AddESP(plr.Character, plr.Name .. suffix, Color3.fromRGB(255, 80, 80))
-						seen[plr.Character] = true
+			local count = 0
+			local maxDist = Tools.ESP.Limit()
+			local colors = Tools.ESP.Colors
+			local function add(item)
+				if count >= ESPLimit or not item or not item.obj or not item.obj.Parent then
+					return false
+				end
+				if item.dist and item.dist > maxDist then
+					return false
+				end
+				AddESP(item.obj, item.label, item.color, item.offsetY)
+				seen[item.obj] = true
+				count = count + 1
+				return true
+			end
+			-- Per-category budget: 25 each. One busy category (usually enemies)
+			-- must never starve the others, e.g. islands or chests.
+			local function addMany(items)
+				local used = 0
+				for _, item in ipairs(items) do
+					if used >= 25 or count >= ESPLimit then
+						break
+					end
+					if add(item) then
+						used = used + 1
 					end
 				end
 			end
+
+			if Settings.PlayerESP then
+				local list = {}
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr ~= Player and plr.Character then
+						table.insert(list, plr.Character)
+					end
+				end
+				addMany(Tools.ESP.Collect(list, colors.Player, nil, function(char)
+					local owner = Players:GetPlayerFromCharacter(char)
+					local stats = owner and owner:FindFirstChild("leaderstats")
+					local bounty = stats and stats:FindFirstChild("Bounty/Honor")
+					if bounty then
+						return tostring(bounty.Value)
+					end
+					return nil
+				end))
+			end
+
 			if Settings.EnemyESP then
+				local list = {}
 				local folder = GetEnemiesFolder()
 				if folder then
 					for _, model in ipairs(folder:GetChildren()) do
 						if TargetAlive(model) then
-							local hum = model:FindFirstChildOfClass("Humanoid")
-							AddESP(model, model.Name .. " [" .. tostring(math.floor(hum.Health)) .. "]", Color3.fromRGB(255, 170, 60))
-							seen[model] = true
+							table.insert(list, model)
 						end
 					end
 				end
+				addMany(Tools.ESP.Collect(list, colors.Enemy, nil, function(model)
+					local hum = model:FindFirstChildOfClass("Humanoid")
+					if hum then
+						return tostring(math.floor(hum.Health))
+					end
+					return nil
+				end))
 			end
+
 			if Settings.FruitESP then
-				for _, model in ipairs(ScanFruits()) do
-					AddESP(model, model.Name, Color3.fromRGB(120, 255, 120))
-					seen[model] = true
-				end
+				addMany(Tools.ESP.Collect(Tools.ESP.ScanFruits(), colors.Fruit))
 			end
+
 			if Settings.ChestESP then
-				for _, model in ipairs(ScanChests()) do
-					AddESP(model, "Chest", Color3.fromRGB(255, 220, 80))
-					seen[model] = true
-				end
+				addMany(Tools.ESP.Collect(Tools.ESP.ScanChests(), colors.Chest))
 			end
+
 			if Settings.IslandESP then
-				for _, model in ipairs(ScanIslands()) do
-					AddESP(model, model.Name, Color3.fromRGB(90, 160, 255))
-					seen[model] = true
+				local items = Tools.ESP.Collect(Tools.ESP.ScanIslands(), colors.Island)
+				for _, item in ipairs(items) do
+					-- Islands are big: float the label higher so it clears the terrain.
+					item.offsetY = 45
 				end
+				addMany(items)
 			end
+
 			if Settings.SeaBeastESP then
-				for _, model in ipairs(ScanSeaBeasts()) do
-					AddESP(model, model.Name, Color3.fromRGB(80, 200, 255))
-					seen[model] = true
-				end
+				addMany(Tools.ESP.Collect(Tools.ESP.ScanSeaBeasts(), colors.SeaBeast))
 			end
+
 			if Settings.NPCEsp then
+				local list = {}
+				local scanned = 0
 				for _, name in ipairs(GetNPCList()) do
+					scanned = scanned + 1
+					if scanned > 300 or count >= ESPLimit then
+						break
+					end
 					local model = FindNPCByName(name)
 					if model and model.Parent then
-						AddESP(model, name, Color3.fromRGB(200, 120, 255))
-						seen[model] = true
+						table.insert(list, model)
 					end
 				end
+				addMany(Tools.ESP.Collect(list, colors.NPC))
 			end
+
 			for model in pairs(ESPObjects) do
 				if not seen[model] or not model.Parent then
 					RemoveESP(model)
@@ -3285,7 +3582,7 @@ end
 function Tools.Christmas.Loop()
 	local lastUi = 0
 	while Alive() do
-		if not Settings.ChristmasMaster then
+		if not Settings.ChristmasMaster or Settings.Paused then
 			task.wait(0.5)
 		elseif Escaping then
 			task.wait(0.5)
@@ -3582,7 +3879,7 @@ end
 function Tools.Leviathan.Loop()
 	local lastUi = 0
 	while Alive() do
-		if not Settings.LeviathanAuto then
+		if not Settings.LeviathanAuto or Settings.Paused then
 			task.wait(0.5)
 		elseif Escaping then
 			task.wait(0.5)
@@ -3625,6 +3922,10 @@ function Tools.Guard.Tick()
 			Tools.Guard.DeadSince = tick()
 			SetStatus("💀 Character is down - waiting for respawn (loops pause safely)")
 			Notify("🛡️ Walver Guard", "You died. The hub pauses and resumes automatically after respawn.", 4)
+		end
+		-- Click the game's own respawn button instead of waiting for the timer.
+		if Settings.AutoRespawn and tick() - Tools.Guard.DeadSince > 2 and Tools.Ready("respawn_click", 3) then
+			Tools.GuiClick({ "respawn", "play again", "continue" })
 		end
 		return
 	end
@@ -3673,6 +3974,43 @@ function Tools.Guard.Tick()
 		else
 			Tools.Guard.LastPos = root.Position
 			Tools.Guard.LastMove = tick()
+		end
+	end
+
+	-- Rare fruit alert (opt-in): pings you when a rare fruit is on the map.
+	if Settings.RareFruitAlert and Tools.Ready("rare_fruit_scan", 8) then
+		local ok, fruits = pcall(Tools.ESP.ScanFruits)
+		if ok and fruits then
+			for _, fruit in ipairs(fruits) do
+				local lower = string.lower(fruit.Name)
+				local hit = nil
+				for _, rare in ipairs(Tools.ESP.RareNames) do
+					if string.find(lower, rare, 1, true) then
+						hit = rare
+						break
+					end
+				end
+				if hit and Tools.Notice("rare_" .. hit, "⭐ Rare fruit spawned: " .. fruit.Name, 300, 8) then
+					break
+				end
+			end
+		end
+	end
+
+	-- Empty server? A solo server respawns slowly and nobody helps with bosses,
+	-- so hopping is usually the better grind. Opt-in.
+	if Settings.AutoHopAlone then
+		local wanted = math.max(1, Tools.Num(Settings.HopAlonePlayers, 1))
+		local players = #Players:GetPlayers()
+		if players <= wanted then
+			Tools.Guard.AloneSince = Tools.Guard.AloneSince or tick()
+			if tick() - Tools.Guard.AloneSince > 45 and Tools.Ready("hop_alone", 180) then
+				Notify("🛡️ Walver Guard", "Server is quiet (" .. tostring(players) .. " player(s)) - hopping to a busier one.", 6)
+				SetStatus("🌐 Empty server - hopping")
+				ServerHop()
+			end
+		else
+			Tools.Guard.AloneSince = nil
 		end
 	end
 
@@ -4073,6 +4411,21 @@ local sessionPara = InfoTab:AddParagraph("This session", "Starting...")
 
 InfoTab:AddSection("🛡️ Protection")
 local protectPara = InfoTab:AddParagraph("Active safety", "Loading...")
+InfoTab:AddButton({
+	Name = "⏸ Pause / Resume All Automation",
+	Description = "Freezes every farm, event, collector and guard action without re-executing the hub. Press again to resume.",
+	Callback = function()
+		Settings.Paused = not Settings.Paused
+		if Settings.Paused then
+			pcall(StopTween)
+			SetStatus("⏸ Paused - automation stopped")
+			Notify("Walver Hub", "Paused. Nothing will farm, collect or run events until you press it again.", 6)
+		else
+			SetStatus("▶️ Resumed")
+			Notify("Walver Hub", "Resumed.", 3)
+		end
+	end,
+})
 
 InfoTab:AddSection("🩺 Diagnostics")
 local diagPara = InfoTab:AddParagraph("Health check", "Checking...")
@@ -5099,7 +5452,7 @@ ESPTab:AddToggle({
 Bind("ChestESP", "Walver_ChestESP")
 ESPTab:AddToggle({
 	Name = "🔵 Island ESP",
-	Description = "Highlights islands / locations",
+	Description = "Highlights every island with its name + distance. Finds island models, and falls back to the game's own location markers so it always works",
 	Default = Settings.IslandESP,
 	Flag = "Walver_IslandESP",
 	Callback = function(v)
@@ -5127,6 +5480,40 @@ ESPTab:AddToggle({
 	end,
 })
 Bind("NPCEsp", "Walver_NPCEsp")
+ESPTab:AddSection("📏 Range & Labels")
+ESPTab:AddSlider({
+	Name = "📏 ESP Render Distance",
+	Description = "Objects farther than this are skipped. Lower = more FPS, higher = more information",
+	Min = 300,
+	Max = 5000,
+	Increment = 100,
+	Default = Settings.ESP_MaxDistance,
+	Flag = "Walver_ESP_MaxDistance",
+	Callback = function(v)
+		Settings.ESP_MaxDistance = v
+	end,
+})
+Bind("ESP_MaxDistance", "Walver_ESP_MaxDistance")
+ESPTab:AddToggle({
+	Name = "📐 Distance In Labels",
+	Description = "Shows the distance to every ESP label (e.g. Bandit [42] · 118m)",
+	Default = Settings.ESP_ShowDistance,
+	Flag = "Walver_ESP_ShowDistance",
+	Callback = function(v)
+		Settings.ESP_ShowDistance = v
+	end,
+})
+Bind("ESP_ShowDistance", "Walver_ESP_ShowDistance")
+ESPTab:AddToggle({
+	Name = "⭐ Rare Fruit Alert",
+	Description = "Notifies you when a rare fruit (Dragon, Kitsune, Leopard, Dough, Spirit...) spawns in the server",
+	Default = Settings.RareFruitAlert,
+	Flag = "Walver_RareFruitAlert",
+	Callback = function(v)
+		Settings.RareFruitAlert = v
+	end,
+})
+Bind("RareFruitAlert", "Walver_RareFruitAlert")
 ESPTab:AddButton({
 	Name = "🧹 Clear All ESP",
 	Callback = function()
@@ -5158,6 +5545,19 @@ FruitTab:AddToggle({
 	end,
 })
 Bind("AutoCollectChest", "Walver_AutoCollectChest")
+FruitTab:AddSlider({
+	Name = "📏 Auto Collect Range",
+	Description = "Only fruit/chests within this distance are picked up (keeps the grind on track)",
+	Min = 100,
+	Max = 5000,
+	Increment = 100,
+	Default = Settings.CollectRange,
+	Flag = "Walver_CollectRange",
+	Callback = function(v)
+		Settings.CollectRange = v
+	end,
+})
+Bind("CollectRange", "Walver_CollectRange")
 FruitTab:AddButton({
 	Name = "🍒 Collect Nearest Fruit Now",
 	Callback = function()
@@ -5185,7 +5585,7 @@ FruitTab:AddButton({
 		end)
 	end,
 })
-FruitTab:AddParagraph("💡 Tip", "Enable 🟢 Fruit ESP + 🍒 Auto Collect Fruit and the hub handles the rest. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
+FruitTab:AddParagraph("💡 Tip", "Enable 🟢 Fruit ESP + 🍒 Auto Collect Fruit and the hub handles the rest. While a farm mode is running the farmer picks fruit/chests up itself (a fruit becomes the top-priority target), so you never get two loops fighting over your character. Picked-up fruits go to your inventory; eat/store them from the normal game menu.")
 
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
@@ -5445,6 +5845,29 @@ MiscTab:AddButton({
 		end
 	end,
 })
+MiscTab:AddToggle({
+	Name = "👥 Auto Hop Empty Servers",
+	Description = "If the server stays at or below the player count below for 45 s, hops to a busier one",
+	Default = Settings.AutoHopAlone,
+	Flag = "Walver_AutoHopAlone",
+	Callback = function(v)
+		Settings.AutoHopAlone = v
+	end,
+})
+Bind("AutoHopAlone", "Walver_AutoHopAlone")
+MiscTab:AddSlider({
+	Name = "👥 Min Players To Stay",
+	Description = "Hop when the server has this many players or fewer",
+	Min = 1,
+	Max = 10,
+	Increment = 1,
+	Default = Settings.HopAlonePlayers,
+	Flag = "Walver_HopAlonePlayers",
+	Callback = function(v)
+		Settings.HopAlonePlayers = v
+	end,
+})
+Bind("HopAlonePlayers", "Walver_HopAlonePlayers")
 
 --// ---- 🛡️ SAFETY TAB ----
 local SafetyTab = Window:MakeTab({ Name = "🛡️ Safety", Icon = "shield" })
@@ -6333,6 +6756,7 @@ task.spawn(function()
 				"🛡️ Safe Mode: " .. onOff(Settings.SafeMode) .. "   🎲 Humanized: " .. onOff(Settings.HumanizeAttacks),
 				"☕ Random Breaks: " .. onOff(Settings.RandomBreaks) .. "   🤝 Friends safe: " .. onOff(Settings.DontAttackFriends),
 				"🚪 Staff auto-leave: " .. onOff(Settings.AutoLeaveOnStaff or Settings.AutoRejoinOnStaff) .. "   🔄 Session refresh: " .. onOff(Settings.AutoRejoinHours),
+				"⏸ Automation: " .. (Settings.Paused and "⏸ PAUSED" or "▶️ running") .. "   👥 Empty-server hop: " .. onOff(Settings.AutoHopAlone),
 			}
 			protectPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
 		end)
