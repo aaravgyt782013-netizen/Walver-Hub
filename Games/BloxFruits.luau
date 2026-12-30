@@ -16,7 +16,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.3.0"
+local VERSION = "v2.3.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -108,7 +108,7 @@ local HubStatus = "🌙 Starting up..."
 local HubStatusTime = tick()
 
 -- Diagnostics: recent errors and which loops are alive. Shown in the Info tab.
-local Diag = { Errors = {}, Running = {}, Insure = { Missing = {}, Misses = {}, Status = {}, Notified = {}, Recovering = false, CheckSeconds = 3, MissesToLoss = 3 } }
+local Diag = { Errors = {}, Running = {}, Insure = { Missing = {}, Misses = {}, Status = {}, Notified = {}, Recovering = false, CheckSeconds = 3, MissesToLoss = 3 }, Attacks = { ok = 0, fail = 0, last = "none", lastAt = 0 } }
 local function RecordError(source, err)
 	table.insert(Diag.Errors, 1, { source = source, text = tostring(err), at = tick() })
 	while #Diag.Errors > 8 do
@@ -393,6 +393,27 @@ local function GetRoot(char)
 		return char:FindFirstChild("HumanoidRootPart")
 	end
 	return nil
+end
+
+-- Ground snap for every travel target. Returns a point ~4 studs above the floor
+-- under pos, so the character lands on top of an island, never inside it.
+-- Markers on the map can sit below the surface; the raw position is the fallback.
+function Diag.Land(pos)
+	local ok, result = pcall(function()
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local char = GetCharacter()
+		params.FilterDescendantsInstances = char and { char } or {}
+		local hit = workspace:Raycast(pos + Vector3.new(0, 500, 0), Vector3.new(0, -1000, 0), params)
+		if hit then
+			return Vector3.new(hit.Position.X, hit.Position.Y + 4, hit.Position.Z)
+		end
+		return pos + Vector3.new(0, 5, 0)
+	end)
+	if ok and result then
+		return result
+	end
+	return pos + Vector3.new(0, 5, 0)
 end
 
 local function GetLevel()
@@ -881,7 +902,7 @@ local function StartQuest(quest)
 	if npc then
 		local root = EnemyRoot(npc)
 		if root then
-			TweenTo(root.Position + Vector3.new(0, 3, 5), Settings.TweenSpeed, 30)
+			TweenTo(Diag.Land(root.Position + Vector3.new(0, 0, 5)), Settings.TweenSpeed, 30)
 		end
 	end
 	task.wait(0.25)
@@ -1218,32 +1239,43 @@ local function AttackOnce(targetPos)
 	if Escaping then
 		return false
 	end
-	local tool = GetEquippedTool()
-	if tool then
-		if pcall(function()
-			tool:Activate()
-		end) then
-			return true
+	local ok, how = (function()
+		local tool = GetEquippedTool()
+		if tool then
+			if pcall(function()
+				tool:Activate()
+			end) then
+				return true, tool.Name
+			end
+			local remote = tool:FindFirstChild("RemoteEvent")
+			if remote and targetPos then
+				return pcall(function()
+					remote:FireServer("TAP", targetPos)
+				end), tool.Name .. " (TAP)"
+			end
+			return false, "no tool"
 		end
-		local remote = tool:FindFirstChild("RemoteEvent")
-		if remote and targetPos then
+		if mouse1click then
+			return pcall(mouse1click), "mouse"
+		end
+		if VirtualInputManager and workspace.CurrentCamera then
+			local center = workspace.CurrentCamera.ViewportSize / 2
 			return pcall(function()
-				remote:FireServer("TAP", targetPos)
-			end)
+				VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+				VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
+			end), "virtual click"
 		end
-		return false
+		return false, "no input method"
+	end)()
+	local attacks = Diag.Attacks
+	if ok then
+		attacks.ok = attacks.ok + 1
+	else
+		attacks.fail = attacks.fail + 1
 	end
-	if mouse1click then
-		return pcall(mouse1click)
-	end
-	if VirtualInputManager and workspace.CurrentCamera then
-		local center = workspace.CurrentCamera.ViewportSize / 2
-		return pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
-			VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
-		end)
-	end
-	return false
+	attacks.last = tostring(how or "?")
+	attacks.lastAt = tick()
+	return ok
 end
 
 -- Humanized attack delay: random jitter around the base delay so the click
@@ -1575,9 +1607,8 @@ local function KillAuraLoop()
 						lastEquipTry = tick()
 						EquipSelected()
 					end
-					if Settings.AutoClick then
-						AttackOnce(hrp.Position)
-					end
+					-- Kill Aura is an attack feature: it attacks on its own, whatever Auto Click says.
+					AttackOnce(hrp.Position)
 					UseSkills()
 				end
 			end)
@@ -2852,6 +2883,8 @@ local function BuildDiagReport()
 	add("Character: " .. (char and "found" or "missing") .. " | Health " .. (hum and tostring(math.floor(hum.Health)) or "n/a"))
 	local tool = GetEquippedTool()
 	add("Weapon: " .. (tool and tool.Name or "none equipped"))
+	local atk = Diag.Attacks
+	add("Attacks: " .. tostring(atk.ok) .. " ok, " .. tostring(atk.fail) .. " failed | last: " .. tostring(atk.last) .. (atk.lastAt > 0 and (" (" .. tostring(math.floor(tick() - atk.lastAt)) .. "s ago)") or ""))
 	add("Low-HP escape: " .. (Escaping and "ACTIVE (healing, combat paused)" or ("ready at " .. tostring(Settings.EscapeHPPercent) .. "% HP")))
 	local running = 0
 	for _, on in pairs(Diag.Running) do
@@ -3660,7 +3693,7 @@ TeleportTab:AddButton({
 		local pos = GetLocationPos(selectedLocation)
 		local hrp = GetRoot()
 		if pos and hrp then
-			TweenTo(pos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 30, { instant = true })
+			TweenTo(Diag.Land(pos), Settings.TweenSpeed, 30, { instant = true })
 		else
 			Notify("Walver Hub", "Location not found in this sea.", 3)
 		end
@@ -3674,7 +3707,7 @@ TeleportTab:AddButton({
 			SetStatus("✈️ Flying to: " .. tostring(selectedLocation))
 			local pos = GetLocationPos(selectedLocation)
 			if pos then
-				TweenTo(pos + Vector3.new(0, 5, 0), Settings.TweenSpeed, 60)
+				TweenTo(Diag.Land(pos), Settings.TweenSpeed, 60)
 			else
 				Notify("Walver Hub", "Location not found in this sea.", 3)
 			end
@@ -3692,7 +3725,7 @@ TeleportTab:AddButton({
 			local root = npc and EnemyRoot(npc)
 			local hrp = GetRoot()
 			if root and hrp then
-				MoveNear(root.Position + Vector3.new(0, 3, 5))
+				MoveNear(Diag.Land(root.Position + Vector3.new(0, 0, 5)))
 				Notify("Walver Hub", "Teleported to " .. tostring(npcName), 3)
 			else
 				Notify("Walver Hub", "Quest NPC not found in this sea.", 3)
@@ -3731,7 +3764,7 @@ do
 			local root = npc and EnemyRoot(npc)
 			local hrp = GetRoot()
 			if root and hrp then
-				MoveNear(root.Position + Vector3.new(0, 3, 5))
+				MoveNear(Diag.Land(root.Position + Vector3.new(0, 0, 5)))
 			else
 				Notify("Walver Hub", "NPC not found.", 3)
 			end
@@ -4626,7 +4659,11 @@ task.spawn(function()
 	while Alive() do
 		-- Idle watchdog
 		if tick() - HubStatusTime > 3 then
-			HubStatus = "🌙 Idle — turn on Auto Farm / Kill Aura / Collect in the tabs"
+			if AnyFarmActive() or Settings.KillAura or Settings.AutoCollectFruit or Settings.AutoCollectChest then
+				HubStatus = "⚙️ Running (moving or waiting; no new step yet)"
+			else
+				HubStatus = "🌙 Idle — turn on Auto Farm / Kill Aura / Collect in the tabs"
+			end
 		end
 		pcall(function()
 			statusPara.DESCRIPTION_LABEL.Text = HubStatus

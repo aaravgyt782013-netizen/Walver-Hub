@@ -31,6 +31,14 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.3.1
+
+- **💥 Kill Aura attacks on its own.** Before, it only moved enemies in and attacked when Auto Click was also on.
+- **⚡ Teleports land on the island.** Location teleports, Tween To Location, and quest NPC travel now find the floor under the target, so the character lands on top instead of falling through.
+- **📊 Attack counters.** The Info tab's Diagnostics report shows successful and failed attacks and which method ran last.
+- **⚙️ Status fix.** The status no longer says "Idle" while a farm is running.
+- **Not live-tested.** Auto Farm hits and Kill Aura pull still need checking in game. If Auto Farm hovers but does not hit, try a lower Farm Height in ⚔️ Main.
+
 ## What's new in v2.3.0
 
 - **🛡️ Item insurance.** Add items (or fruits) to the insurance list in Safety → 🛡️ Item Insurance. Use "Insure Equipped Item" to add the tool you are holding. If an insured item is missing from your backpack and character for about 9 seconds, the hub recovers it with the method you choose: Farm Nearest Mobs, Collect Fruit, or Auto Boss. You get a notification when it goes missing and when it is back.
