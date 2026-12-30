@@ -319,6 +319,31 @@ function H7B.Animator.Fade(instance, target, ms)
 	H7B.Animator.Tween(instance, { BackgroundTransparency = target }, ms or 150)
 end
 
+--// canvas fit (v3.15.3) ---------------------------------------------------------
+-- AutomaticCanvasSize is not honoured on every client/executor build. When it is ignored the page
+-- scrolls nowhere and every control past the first screen is unreachable — which reads as "the
+-- panel is blank, the toggles never appeared". If the client is not sizing the canvas itself, size
+-- it from the measured content once the page is rendered.
+function H7B.FitCanvas(page)
+	if not page or not page.CanvasSize then
+		return false
+	end
+	local applied = false
+	pcall(function()
+		local automatic = page.AutomaticCanvasSize
+		if automatic ~= nil and automatic ~= Enum.AutomaticSize.None then
+			return -- the client sizes the canvas; do not fight it
+		end
+		local size = page.AbsoluteContentSize
+		local height = size and tonumber(size.Y) or nil
+		if height and height > 0 then
+			page.CanvasSize = UDim2.new(0, 0, 0, math.ceil(height) + px(12))
+			applied = true
+		end
+	end)
+	return applied
+end
+
 --// instance helpers ----------------------------------------------------------
 local function make(class, props, parent)
 	local ok, inst = pcall(function()
@@ -1869,6 +1894,36 @@ function Tab:Render()
 		return
 	end
 	self.Built = true
+	-- A rail entry created ahead of its body (Window:Prebuild) that never received a single control
+	-- is a section of the build that died. Say so on the page instead of showing an empty pane.
+	if #self.Specs == 0 then
+		local okNotice = pcall(function()
+			local holder = make("Frame", {
+				Name = "H7B_Unfinished",
+				BackgroundColor3 = Color3.fromRGB(60, 18, 26),
+				BackgroundTransparency = 0.1,
+				BorderSizePixel = 0,
+				Size = UDim2.new(1, 0, 0, px(72)),
+				LayoutOrder = 1,
+				Parent = self.Page,
+			})
+			if holder then
+				corner(holder, 8)
+				local text = label(holder, "⚠️ This tab did not finish building. Open ⭐ Info → 🩺 Diagnostics, press 🔧 Repair UI, or send 📋 Copy Diagnostics Report — your settings are untouched.", 11.5, Color3.fromRGB(255, 138, 138))
+				if text then
+					text.Size = UDim2.new(1, -px(16), 1, 0)
+					text.Position = UDim2.new(0, px(8), 0, 0)
+					text.TextWrapped = true
+				end
+			end
+		end)
+		pcall(function()
+			H7B.RecordError("tab " .. tostring(self.Name), "no controls were registered (build did not reach this tab)")
+		end)
+		if not okNotice then
+			H7B.RecordError("tab " .. tostring(self.Name), "could not draw the unfinished notice")
+		end
+	end
 	for _, spec in ipairs(self.Specs) do
 		local row = nil
 		local element = spec.element
@@ -1930,6 +1985,7 @@ function Tab:Render()
 			spec.sectionEntry.Row = row
 		end
 	end
+	pcall(H7B.FitCanvas, self.Page)
 end
 
 --// window --------------------------------------------------------------------
@@ -1978,6 +2034,7 @@ function Window:Select(tab, force)
 		end
 		pcall(tabsFlushVisibility, self, tab)
 	end
+	pcall(H7B.FitCanvas, tab.Page)
 	-- 3) cosmetics last, each one isolated: a dead tween must never cost a page
 	for _, other in ipairs(self.Tabs) do
 		local selected = other == tab
@@ -1993,8 +2050,50 @@ function Window:Select(tab, force)
 	end
 end
 
+-- Find a tab by title. Rail entries can exist before their body runs (see Window:Prebuild).
+function Window:FindTab(name)
+	if name == nil then
+		return nil
+	end
+	for _, tab in ipairs(self.Tabs or {}) do
+		if tostring(tab.Name) == tostring(name) then
+			return tab
+		end
+	end
+	return nil
+end
+
 function Window:MakeTab(config)
+	config = config or {}
+	local existing = self:FindTab(config.Name)
+	if existing then
+		-- Already on the rail: fill this one in instead of adding a second button with the same
+		-- title. This is what keeps all 22 tabs visible even when one section of the build dies.
+		existing.Prebuilt = nil
+		if config.Icon and config.Icon ~= "" then
+			existing.Icon = config.Icon
+		end
+		return existing
+	end
 	return newTab(self, config, #self.Tabs + 1)
+end
+
+-- Create the rail buttons + pages for tabs whose bodies come later. Nothing else changes: MakeTab
+-- returns these tabs by name, so the existing build code fills them exactly as before.
+function Window:Prebuild(list)
+	local built = {}
+	for _, entry in ipairs(list or {}) do
+		local name = type(entry) == "table" and entry[1] or entry
+		local icon = type(entry) == "table" and entry[2] or ""
+		if name and not self:FindTab(name) then
+			local tab = newTab(self, { Name = name, Icon = icon }, #self.Tabs + 1)
+			if tab then
+				tab.Prebuilt = true
+				table.insert(built, tab)
+			end
+		end
+	end
+	return built
 end
 
 function Window:Notify(config)

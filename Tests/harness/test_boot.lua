@@ -188,6 +188,85 @@ check("the strip is repainted from StatusText", type(statusLabel) == "table"
 	and tostring(statusLabel.Text) == tostring(Library.StatusText()),
 	string.format("(%s vs %s)", tostring(statusLabel and statusLabel.Text), tostring(Library.StatusText())))
 
+--// ---- v3.15.3: every tab on the rail before its body runs ----------------------------------
+local win = Tool.UI and Tool.UI.Window
+check("the window is reachable from the console handle", type(win) == "table" and type(win.Tabs) == "table")
+local names, unique = {}, {}
+local duplicates = {}
+for _, tab in ipairs((win and win.Tabs) or {}) do
+	names[tostring(tab.Name)] = true
+	if unique[tostring(tab.Name)] then
+		table.insert(duplicates, tostring(tab.Name))
+	end
+	unique[tostring(tab.Name)] = true
+end
+check("22 tabs on the rail", (win and #win.Tabs or 0) == 22, tostring(win and #win.Tabs))
+check("no duplicate tab titles (prebuild + MakeTab never double up)", #duplicates == 0,
+	table.concat(duplicates, " , "))
+
+local prebuildAt, mainTabs = nil, nil
+for index, mark in ipairs(Boot.Marks or {}) do
+	if mark.stage == "prebuild tabs" then prebuildAt = index end
+	if mark.stage == "tab ⚔️ Main" and mark.tabs then mainTabs = mark.tabs end
+end
+check("the rail is prebuilt before the Main body", type(prebuildAt) == "number")
+check("all 22 rail entries existed before the Main body ran", mainTabs == 22, tostring(mainTabs))
+check("every tab title is on the rail", names["⚙️ Settings"] == true and names["⚔️ Main"] == true
+	and names["🏴 Raids"] == true)
+
+-- a prebuilt tab that never receives controls must SAY so instead of being an empty pane
+local probe = win and win:Prebuild({ { "🧪 Prebuild probe", "" } })
+check("Prebuild creates a rail entry", type(probe) == "table" and #probe == 1)
+win:Select(probe[1], true)
+for _ = 1, 6 do M.advance(0.05) end
+local notice = nil
+for _, child in ipairs(probe[1].Page:GetChildren()) do
+	for _, d in ipairs({ child }) do
+		local text = d._p.Text
+		if type(text) == "string" and string.find(text, "did not finish building", 1, true) then
+			notice = text
+		end
+	end
+	for _, d in ipairs(child:GetChildren()) do
+		local text = d._p.Text
+		if type(text) == "string" and string.find(text, "did not finish building", 1, true) then
+			notice = text
+		end
+	end
+end
+check("an unfinished tab explains itself", notice ~= nil, tostring(probe[1] and probe[1].Name))
+check("the unfinished tab is recorded as an error", #(Library.Errors or {}) > 0,
+	tostring((Library.Errors or {})[1]))
+
+--// ---- v3.15.3: the canvas is sized when the client ignores AutomaticCanvasSize --------------
+check("FitCanvas is exposed", type(Library and Library.FitCanvas) == "function")
+local fakePage = {
+	AutomaticCanvasSize = Enum.AutomaticSize.None,
+	AbsoluteContentSize = { Y = 420 },
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+}
+check("FitCanvas sizes a page whose canvas the client ignores", Library.FitCanvas(fakePage) == true)
+check("the canvas is tall enough for the content", fakePage.CanvasSize.Y.Offset >= 420,
+	tostring(fakePage.CanvasSize.Y.Offset))
+local automaticPage = {
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	AbsoluteContentSize = { Y = 420 },
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+}
+check("FitCanvas leaves a client-managed canvas alone", Library.FitCanvas(automaticPage) == false)
+check("FitCanvas survives a page without a canvas", Library.FitCanvas({}) == false)
+check("FitCanvas survives nil", Library.FitCanvas(nil) == false)
+
+--// ---- no unbounded instance waits in the hub source ------------------------------------------
+local hubSource = io.open(ROOT .. "Games/BloxFruits.luau", "rb")
+local source = hubSource and hubSource:read("*a") or ""
+if hubSource then hubSource:close() end
+local unbounded = {}
+for name in string.gmatch(source, ":WaitForChild%s*%(%s*[\"'][^\"']+[\"']%s*%)") do
+	table.insert(unbounded, name)
+end
+check("every WaitForChild has a timeout", #unbounded == 0, table.concat(unbounded, " , "))
+
 --// ---- the diagnostics report carries the trace ----------------------------------------------
 check("Settings are exposed for the report", type(Settings) == "table")
 
