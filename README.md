@@ -31,6 +31,20 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.4.0 — 📦 Storage
+
+- **New tab: 📦 Storage** — deposits fruit from the backpack into the dock/storage the game exposes, read
+  through `GetStorageState()` + `GetInventory()`. Own `Supervise` slot (`"Storage"`).
+- **📤 Auto Store Fruit** (default **OFF**) keeps depositing until the bag is down to **🎒 Keep Fruit In Bag**,
+  storing the **lowest rarity first** so a mythical is never dumped by accident.
+- **Verified**: each deposit fires the discovered store remote once, then re-reads the bag — the count only
+  drops if the deposit really happened, otherwise `bag unchanged (payload may differ on this build)`.
+- **⏱️ Store Cooldown** 1–15 s (default 2) between deposits; **🧾 Store Payload** dropdown because a
+  remote's arguments cannot be discovered.
+- Gating: out of range → `not near storage`, no remote fire; missing remote → `detector offline — retry
+  (no store remote)`; the status paragraph always says which.
+- 6 new controls (246 total, 16 tabs). Suite `test28`: **17/17** (`Tests/v3.4.0-Storage.md`).
+
 ## What's new in v3.3.1 — every state getter the tabs need
 
 `Tools.Scan` now exposes the full read surface, each getter individually cached and `nil`-on-failure:

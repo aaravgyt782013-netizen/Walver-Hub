@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.3.1"
+local VERSION = "v3.4.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -249,6 +249,10 @@ local Settings = {
 	EventTravel = false,
 	EventTravelCooldown = 10,
 	StorageReach = 60,
+	StorageAuto = false,
+	StorageKeep = 3,
+	StorageCooldown = 2,
+	StoragePayload = "Name",
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -3061,6 +3065,184 @@ pcall(function()
 		end
 	end)
 end)
+
+--// [20b] STORAGE (v3.4.0)
+-- Deposits fruit from the backpack into the dock/storage the game exposes. Everything is read through
+-- Tools.Scan: the storage object + its remote (GetStorageState), and the backpack (GetInventory).
+-- No name is hardcoded, and every attempt is pcall'd, rate-limited and verified by re-reading the bag.
+Tools.Storage = Tools.Storage or {}
+Tools.Storage.Stored = 0
+Tools.Storage.Fails = 0
+Tools.Storage.Last = "idle"
+Tools.Storage.LastAt = -999
+Tools.Storage.State = nil
+
+function Tools.Storage.IsFruit(item)
+	if not item or not item.lower then
+		return false
+	end
+	if string.find(item.lower, "fruit", 1, true) then
+		return true
+	end
+	local _, rank = Tools.Scan.RarityOf(item.name)
+	return (rank or 0) > 0
+end
+
+function Tools.Storage.Fruits()
+	local out = {}
+	for _, item in ipairs(Tools.Scan.GetInventory() or {}) do
+		if Tools.Storage.IsFruit(item) then
+			table.insert(out, item)
+		end
+	end
+	return out
+end
+
+function Tools.Storage.Keep()
+	return math.max(0, Tools.Num(Settings.StorageKeep, 3))
+end
+
+-- How many are over the threshold right now.
+function Tools.Storage.Excess()
+	local n = #Tools.Storage.Fruits()
+	return math.max(0, n - Tools.Storage.Keep()), n
+end
+
+function Tools.Storage.Payload(remote, name)
+	local mode = tostring(Settings.StoragePayload or "Name")
+	if string.find(mode, "Invoke", 1, true) then
+		return remote:InvokeServer(name)
+	elseif string.find(mode, "1", 1, true) then
+		return remote:FireServer(name, 1)
+	end
+	return remote:FireServer(name)
+end
+
+function Tools.Storage.CountNamed(name)
+	local lower = string.lower(tostring(name or ""))
+	local n = 0
+	for _, item in ipairs(Tools.Scan.GetInventory() or {}) do
+		if item.lower == lower then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+function Tools.Storage.StatusText()
+	local state = Tools.Storage.State
+	local near = state and state.nearStorage and "in range" or "out of range"
+	local excess, total = Tools.Storage.Excess()
+	return string.format("Storage: %s · %s · %d fruit in bag · keep %d · %d to store\nNoops: %d · stored %d · last: %s", Tools.Storage.DetectorText(), near, total, Tools.Storage.Keep(), excess, Tools.Storage.Fails, Tools.Storage.Stored, tostring(Tools.Storage.Last))
+end
+
+function Tools.Storage.DetectorText()
+	local state = Tools.Storage.State
+	if state == nil then
+		return "detector offline — retry"
+	end
+	if state.storageRemote == nil then
+		return "detector offline — retry (no store remote)"
+	end
+	return "detector online"
+end
+
+function Tools.Storage.Refresh()
+	local ok, state = pcall(function()
+		return Tools.Scan.GetStorageState()
+	end)
+	Tools.Storage.State = ok and state or nil
+	if Tools.Storage.State == nil then
+		Tools.Storage.Last = "detector offline — retry (storage)"
+	end
+	return Tools.Storage.State
+end
+
+-- One deposit: fire the discovered store remote, then prove the bag actually shrank.
+function Tools.Storage.Store(item)
+	if not item then
+		Tools.Storage.Last = "nothing to store"
+		return false
+	end
+	local state = Tools.Storage.Refresh()
+	if state == nil then
+		Tools.Storage.Last = "detector offline — retry (storage)"
+		return false
+	end
+	if not state.storageRemote then
+		Tools.Storage.Last = "detector offline — retry (no store remote)"
+		return false
+	end
+	if not state.nearStorage then
+		Tools.Storage.Last = "not near storage"
+		return false
+	end
+	local gap = Tools.Num(Settings.StorageCooldown, 2)
+	if tick() - (Tools.Storage.LastAt or -999) < gap then
+		Tools.Storage.Last = string.format("cooling down (%.1fs left)", gap - (tick() - Tools.Storage.LastAt))
+		return false
+	end
+	Tools.Storage.LastAt = tick()
+	local before = Tools.Storage.CountNamed(item.name)
+	local ok, err = pcall(Tools.Storage.Payload, state.storageRemote, item.name)
+	if not ok then
+		Tools.Storage.Last = "remote error: " .. tostring(err)
+		return false
+	end
+	task.wait(0.4)
+	if Tools.Scan.InvalidateState then
+		Tools.Scan.InvalidateState()
+	end
+	local after = Tools.Storage.CountNamed(item.name)
+	if after < before then
+		Tools.Storage.Stored = Tools.Storage.Stored + 1
+		Tools.Storage.Last = string.format("stored %s (%s)", tostring(item.name), tostring(state.storageRemote.Name))
+		SetStatus("📦 Storage: stored " .. tostring(item.name))
+		return true
+	end
+	Tools.Storage.Fails = Tools.Storage.Fails + 1
+	Tools.Storage.Last = string.format("%s via %s → bag unchanged (payload may differ on this build)", tostring(item.name), tostring(state.storageRemote.Name))
+	return false
+end
+
+function Tools.Storage.Step()
+	if Settings.Paused or not Settings.StorageAuto then
+		return
+	end
+	local state = Tools.Storage.Refresh()
+	if state == nil or not state.storageRemote then
+		return -- StatusText already says "detector offline — retry"
+	end
+	if not state.nearStorage then
+		Tools.Storage.Last = "not near storage"
+		return
+	end
+	local excess = Tools.Storage.Excess()
+	if excess <= 0 then
+		return
+	end
+	local fruits = Tools.Storage.Fruits()
+	-- store the lowest-value fruit first so a mythical is never dumped by accident
+	table.sort(fruits, function(a, b)
+		local _, ra = Tools.Scan.RarityOf(a.name)
+		local _, rb = Tools.Scan.RarityOf(b.name)
+		if (ra or 0) ~= (rb or 0) then
+			return (ra or 0) < (rb or 0)
+		end
+		return a.lower < b.lower
+	end)
+	pcall(Tools.Storage.Store, fruits[1])
+end
+
+function Tools.Storage.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Storage.Step)
+		if not ok then
+			Tools.Storage.Last = "error: " .. tostring(err)
+		end
+		task.wait(1)
+	end
+end
 
 --// [21] Fullbright
 local LightingDefaults = {}
@@ -9634,6 +9816,96 @@ Tools.UI.EventStatus = Tools.Events.Tab:AddParagraph("Status", "Events: idle")
 Tools.Events.Tab:AddSection("⚠️ Test status")
 Tools.Events.Tab:AddParagraph("🟢 detect → attempt → verify (mock)", "🟢 mock-tested: event models classified from `Tools.Scan`, filter/range applied, spawn alerts fired through `WatchEvent`, walk-to-property and the offline gate. Lighting: the moon branch is read through `GetLightingState()`; the mock's services are plain tables, so it is proven with an injected `Lighting` child (`Tests/v3.3.0-WorldEvents.md`). Nothing here fires a remote.")
 
+--// ---- 📦 STORAGE TAB ----
+Tools.Storage.Tab = Window:MakeTab({ Name = "📦 Storage", Icon = "archive" })
+
+Tools.Storage.Tab:AddSection("📦 Bag & dock (Tools.Scan)")
+Tools.UI.StorageList = Tools.Storage.Tab:AddParagraph("Fruit in bag", "Reading the backpack…")
+Tools.Storage.Tab:AddButton({
+	Name = "🔄 Rescan Storage",
+	Description = "Re-reads the backpack and looks for the dock/storage again",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Invalidate()
+			Tools.Scan.InvalidateState()
+			Tools.Scan.Refresh("storage button")
+			Tools.Storage.Refresh()
+			pcall(function()
+				Tools.UI.StorageList.DESCRIPTION_LABEL.Text = Tools.Storage.StatusText()
+			end)
+			Notify("Walver Hub", string.format("Storage: %d fruit, %s.", #Tools.Storage.Fruits(), Tools.Storage.DetectorText()), 4)
+		end)
+	end,
+})
+
+Tools.Storage.Tab:AddSection("📤 Deposit")
+Tools.Storage.Tab:AddToggle({
+	Name = "📤 Auto Store Fruit",
+	Description = "Keeps depositing until the bag is down to your Keep amount",
+	Default = Settings.StorageAuto,
+	Flag = "Walver_StorageAuto",
+	Callback = function(v)
+		Settings.StorageAuto = v
+	end,
+})
+Bind("StorageAuto", "Walver_StorageAuto")
+Tools.Storage.Tab:AddSlider({
+	Name = "🎒 Keep Fruit In Bag",
+	Description = "How many fruit stay in the backpack (lowest rarity is stored first)",
+	Min = 0,
+	Max = 20,
+	Increment = 1,
+	Default = Settings.StorageKeep,
+	Flag = "Walver_StorageKeep",
+	Callback = function(v)
+		Settings.StorageKeep = v
+	end,
+})
+Bind("StorageKeep", "Walver_StorageKeep")
+Tools.Storage.Tab:AddSlider({
+	Name = "⏱️ Store Cooldown (s)",
+	Description = "Minimum gap between two deposits",
+	Min = 1,
+	Max = 15,
+	Increment = 1,
+	Default = Settings.StorageCooldown,
+	Flag = "Walver_StorageCooldown",
+	Callback = function(v)
+		Settings.StorageCooldown = v
+	end,
+})
+Bind("StorageCooldown", "Walver_StorageCooldown")
+Tools.Storage.Tab:AddDropdown({
+	Name = "🧾 Store Payload",
+	Description = "The store remote is discovered; its arguments are not — pick the shape this build expects",
+	Options = { "Name", "Name + 1", "Invoke Name" },
+	Default = Settings.StoragePayload,
+	Flag = "Walver_StoragePayload",
+	Callback = function(v)
+		Settings.StoragePayload = v
+	end,
+})
+Bind("StoragePayload", "Walver_StoragePayload")
+Tools.Storage.Tab:AddButton({
+	Name = "📤 Store One Now",
+	Description = "One deposit, then re-reads the bag to verify it worked",
+	Callback = function()
+		task.spawn(function()
+			local fruits = Tools.Storage.Fruits()
+			if #fruits == 0 then
+				Notify("Walver Hub", "No fruit in the backpack.", 4)
+				return
+			end
+			local ok = Tools.Storage.Store(fruits[1])
+			Notify("Walver Hub", (ok and "Stored: " or "Not stored: ") .. tostring(Tools.Storage.Last), 5)
+		end)
+	end,
+})
+Tools.UI.StorageStatus = Tools.Storage.Tab:AddParagraph("Status", "Storage: idle")
+
+Tools.Storage.Tab:AddSection("⚠️ Test status")
+Tools.Storage.Tab:AddParagraph("🟥 EXPERIMENTAL — store payload", "🟥 The storage remote is **discovered** (`GetStorageState().storageRemote`), but its argument shape cannot be read from the client, so the payload is a dropdown. A wrong shape reports *bag unchanged* instead of pretending. The flow itself is mock-proven (detect → fire once → re-read → verify).")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -11052,6 +11324,7 @@ end)
 task.spawn(Supervise, "Scan", Tools.Scan.Loop)
 task.spawn(Supervise, "Sniper", Tools.Sniper.Loop)
 task.spawn(Supervise, "Events", Tools.Events.Loop)
+task.spawn(Supervise, "Storage", Tools.Storage.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -11213,6 +11486,12 @@ task.spawn(function()
 				Tools.UI.EventList.DESCRIPTION_LABEL.Text = Tools.Events.ListText()
 				Tools.UI.LightPara.DESCRIPTION_LABEL.Text = Tools.Events.LightText()
 				Tools.UI.EventStatus.DESCRIPTION_LABEL.Text = Tools.Events.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.StorageList and Tools.Storage and Tools.Storage.StatusText then
+				Tools.UI.StorageList.DESCRIPTION_LABEL.Text = Tools.Storage.StatusText()
+				Tools.UI.StorageStatus.DESCRIPTION_LABEL.Text = Tools.Storage.StatusText()
 			end
 		end)
 
