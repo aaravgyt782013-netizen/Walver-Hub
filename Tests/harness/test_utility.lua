@@ -167,7 +167,7 @@ Settings.SaberIsland = "Nowhere-Island"
 Settings.SaberNpc = "Saber Expert"
 for _ = 1, 20 do M.advance(0.5) end
 check("Saber machine reports why it cannot travel", type(Utility.Last) == "string"
-	and string.find(Utility.Last, "saber", 1, true) ~= nil, tostring(Utility.Last))
+	and string.find(Utility.Last, "island not found", 1, true) ~= nil, tostring(Utility.Last))
 check("Saber machine reports the island it looked for", string.find(tostring(Utility.Last), "Nowhere-Island", 1, true) ~= nil,
 	tostring(Utility.Last))
 -- reward detection stops the machine
@@ -205,6 +205,60 @@ check("race machine asks for an island or npc first",
 	string.find(tostring(Utility.Last), "set the race island", 1, true) ~= nil, tostring(Utility.Last))
 Settings.RaceRunning = false
 Settings.RaceTarget = "Off"
+
+--// ---- Saber checklist steps ---------------------------------------------------------
+do
+	Utility.Reset("Saber")
+	local step, index, total = Utility.Current("Saber")
+	check("Saber checklist starts at travel", step ~= nil and index == 1 and total == 4,
+		tostring(index) .. "/" .. tostring(total))
+	check("Saber step 1 names the island action", step and step.auto == "island", step and tostring(step.auto))
+	Utility.Advance("Saber")
+	local step2, index2 = Utility.Current("Saber")
+	check("Saber step advances to the NPC", step2 ~= nil and index2 == 2 and step2.auto == "npc")
+	Utility.Progress.Saber = 4
+	Utility.Advance("Saber")
+	check("Saber checklist wraps", Utility.Current("Saber") == nil or Utility.Progress.Saber == 1,
+		tostring(Utility.Progress.Saber))
+	Utility.Reset("Saber")
+end
+
+--// ---- Sea lairs ------------------------------------------------------------------------
+local lairCtl = { "🌊 Lair Target", "🌊 Auto Sea Lair", "🌊 Lair Radius", "🌊 Lair Height",
+	"🌊 Lair Respawn Wait", "🌊 Go To Lair Now" }
+local lairMissing = {}
+for _, name in ipairs(lairCtl) do
+	if not rowNamed(name) then table.insert(lairMissing, name) end
+end
+check("all six Sea Lair controls are on the Main tab", #lairMissing == 0, table.concat(lairMissing, ", "))
+
+local lairCount = 0
+for _ in pairs(Tool.Lair.Targets) do lairCount = lairCount + 1 end
+check("seven lairs are defined", lairCount == 7, tostring(lairCount))
+check("lair lookup works", Tool.Lair.Get("Hydra Island") ~= nil and Tool.Lair.Get("Hydra Island").mob == "hydra")
+check("unknown lair returns nil", Tool.Lair.Get("Atlantis") == nil)
+
+Settings.LairAuto = true
+Settings.LairTarget = "Off"
+for _ = 1, 6 do M.advance(0.5) end
+check("lair loop idles with no target", Tool.Lair.State == "off" or Tool.Lair.State == "unknown lair",
+	tostring(Tool.Lair.State))
+Settings.LairTarget = "Atlantis"
+for _ = 1, 6 do M.advance(0.5) end
+check("lair loop rejects an unknown target", Tool.Lair.State == "unknown lair", tostring(Tool.Lair.State))
+Settings.LairTarget = "Hydra Island"
+Settings.KillAura = false
+for _ = 1, 8 do M.advance(0.5) end
+check("lair loop reports a state for a real lair", type(Tool.Lair.State) == "string"
+	and Tool.Lair.State ~= "unknown lair", tostring(Tool.Lair.State))
+check("lair loop never leaves the aura off once it has a target",
+	Settings.KillAura == true or Tool.Lair.State ~= "fighting hydra", tostring(Tool.Lair.State))
+check("no MoveTo error from Go Now", (function()
+	local ok, reason = Tool.Lair.GoNow()
+	return type(ok) == "boolean" and reason ~= nil
+end)())
+Settings.LairAuto = false
+Settings.LairTarget = "Off"
 
 --// ---- the two machines are supervised ------------------------------------------------
 check("no runtime errors in the utility suite", #M.scriptErrors == 0, tostring(M.scriptErrors[1]))

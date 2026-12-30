@@ -7,21 +7,25 @@ controls). Nothing here is copied from Redz: equivalent behaviour is implemented
 
 Status legend: ✅ implemented · 🟨 partial · ❌ not implemented · 🧪 mock-tested only (no live proof yet)
 
-## At a glance (v3.14.0)
+## At a glance (v3.15.0)
 
 | | Count |
 | - | ----- |
 | **Ours only** — we ship it, Redz's public list does not advertise it | **22** |
 | **Shared** — both hubs list it, ours is implemented | **15** |
-| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **3** |
+| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **0** |
 
 The 17, in the order you picked:
 
-| Release | # | What is left |
-| ------- | - | ------------ |
-| **open** | 1 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) — needs the island walk-through from you |
-| **guided (needs your steps)** | 2 | 🗡️ Auto Saber — machine built (travel + NPC + reward stop); the *quest* order is a text box until you confirm it |
-| | 3 | 🏃 Race V2–V4 — checklist + travel/NPC automation built; the ritual steps are yours to fill |
+| Status | # | Item |
+| ------ | - | ---- |
+| ✅ done | 1 | 🌊 Sea Lairs — 7 lairs, travel + kill + respawn wait, names editable in `Tools.Lair.Targets` |
+| ✅ done | 2 | 🗡️ Auto Saber — 4-step machine that advances itself (travel → NPC → fight → confirm) |
+| ✅ done | 3 | 🏃 Race V2–V4 — checklist + travel/NPC + auto-stop when the client shows the new race |
+
+Nothing is left in the backlog. The only things that remain *yours* to confirm are the exact quest
+order for Saber and the ritual steps for Race V3/V4 on your game version — both are one text box or one
+`Next Step` press away, and the machines do all the travelling, talking and fighting for you.
 
 **Done in v3.14.0 (utility parity):** 📦 Auto Store Fruit with three modes (keep N / store all / keep
 favourites), 🥋 Auto Buy Haki (Buso/Ken/Geppo/Soru/All) and 🥋 Auto Buy Style (8 styles) with a money

@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.14.0"
+local VERSION = "v3.15.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -406,6 +406,13 @@ local Settings = {
 	RaceIsland = "",
 	RaceNpc = "",
 	RaceRunning = false,
+	RaceAutoAdvance = true,
+	-- Sea lairs (v3.15)
+	LairTarget = "Off",
+	LairAuto = false,
+	LairRadius = 300,
+	LairHeight = 25,
+	LairCooldown = 20,
 	-- Bring mobs v2 (v2.5)
 	BringOffset = 8,
 	BringMaxMobs = 10,
@@ -5808,7 +5815,6 @@ end
 -- spawns, and stop the moment a Saber tool is in the bag. Every step is reported, so if a game
 -- version changed the order you can see exactly where it stopped instead of watching nothing happen.
 function Tools.Utility.SaberLoop()
-	local lastReport = 0
 	while Alive() do
 		if not (Settings.AutoSaber and not Settings.Paused and not OnBreak and not Escaping) then
 			task.wait(2)
@@ -5820,45 +5826,267 @@ function Tools.Utility.SaberLoop()
 					Tools.Utility.Say("🗡️ Auto Saber", "Saber is in your inventory — switched off.", 10)
 					return
 				end
+				local step, index, total = Tools.Utility.Current("Saber")
 				local island = tostring(Settings.SaberIsland or "Jungle")
 				local npc = tostring(Settings.SaberNpc or "Saber Expert")
-				local okTravel, travelReason = Tools.Utility.TravelTo(island)
-				if not okTravel then
-					Tools.Utility.Last = "saber: " .. tostring(travelReason) .. " (" .. island .. ")"
-				else
-					local okTalk, talkReason = Tools.Utility.TalkTo(npc)
-					Tools.Utility.Last = "saber: " .. tostring(talkReason)
+				local action = step and step.auto or "manual"
+				if action == "island" then
+					local ok, reason = Tools.Utility.TravelTo(island)
+					Tools.Utility.Last = ok and ("travelling to " .. island) or (tostring(reason) .. " (" .. island .. ")")
+					if ok then
+						Tools.Utility.Advance("Saber")
+					end
+				elseif action == "npc" then
+					local ok, reason = Tools.Utility.TalkTo(npc)
+					Tools.Utility.Last = tostring(reason)
 					Tools.Utility.SaberTries = Tools.Utility.SaberTries + 1
-					-- he spawns a fight: make sure the aura is on so it dies while you stand there
-					if okTalk and not Settings.KillAura then
+					if ok then
+						Tools.Utility.Advance("Saber")
+					end
+				elseif action == "fight" then
+					-- he spawns the fight: keep the aura on and let it do the work
+					if not Settings.KillAura then
 						Settings.KillAura = true
 						Tools.FarmKit.SyncFlags({ Walver_KillAura = true })
 					end
+					local mob = Tools.FindNearest({ "saber" }, { maxDepth = 4, maxDist = 200, maxNodes = 3000 })
+					Tools.Utility.Last = mob and "fighting the Saber spawn" or "nothing to fight yet"
+					if not mob then
+						Tools.Utility.Advance("Saber")
+					end
+				elseif action == "reward" then
+					-- no Saber in the bag after the fight: back to looking for him
+					Tools.Utility.Progress.Saber = math.max(1, index - 1)
+					Tools.Utility.Last = "no Saber yet — going back to the NPC"
+				else
+					Tools.Utility.Last = "waiting for you to confirm this step"
 				end
-				if tick() - lastReport > 6 then
-					lastReport = tick()
-					SetStatus("🗡️ Auto Saber: " .. tostring(Tools.Utility.Last))
-				end
+				local nowStep = Tools.Utility.Current("Saber")
+				SetStatus(string.format("🗡️ Auto Saber %d/%d: %s — %s", index, total,
+					tostring(nowStep and nowStep.label or step and step.label), tostring(Tools.Utility.Last)))
 			end)
 			task.wait(6)
 		end
 	end
 end
 
-Tools.Utility.RaceSteps = {
-	V2 = { "Travel to the Race V2 trial island", "Talk to the trial NPC", "Survive / finish the trial", "Confirm Race V2" },
-	V3 = { "Travel to the Race V3 island", "Talk to the trial NPC", "Pay the fragment cost", "Finish the trial", "Confirm Race V3" },
-	V4 = { "Travel to the Trial of God", "Talk to the trial NPC", "Finish the trial with your team", "Confirm Race V4" },
+-- Step lists for the guided machines. Each entry is a label plus the automation that step can do on
+-- its own; anything the game does not expose (a ritual, a dialogue choice) stays a manual "Next Step".
+Tools.Utility.Lists = {
+	Saber = {
+		{ label = "Travel to the Saber island", auto = "island" },
+		{ label = "Talk to the Saber NPC (prompt + dialogue)", auto = "npc" },
+		{ label = "Fight what spawns until the Saber drops", auto = "fight" },
+		{ label = "Confirm the Saber is in your bag", auto = "reward" },
+	},
+	V2 = {
+		{ label = "Travel to the Race V2 trial island", auto = "island" },
+		{ label = "Talk to the trial NPC", auto = "npc" },
+		{ label = "Survive / finish the trial", auto = "fight" },
+		{ label = "Confirm Race V2", auto = "race" },
+	},
+	V3 = {
+		{ label = "Travel to the Race V3 island", auto = "island" },
+		{ label = "Talk to the trial NPC", auto = "npc" },
+		{ label = "Pay the fragment cost", auto = "manual" },
+		{ label = "Finish the trial", auto = "fight" },
+		{ label = "Confirm Race V3", auto = "race" },
+	},
+	V4 = {
+		{ label = "Travel to the Trial of God", auto = "island" },
+		{ label = "Talk to the trial NPC", auto = "npc" },
+		{ label = "Finish the trial with your team", auto = "fight" },
+		{ label = "Confirm Race V4", auto = "race" },
+	},
 }
+
+-- Back-compat: the old plain-string tables the v3.14 UI/tests used.
+Tools.Utility.RaceSteps = Tools.Utility.RaceSteps or {}
+for _, race in ipairs({ "V2", "V3", "V4" }) do
+	local labels = {}
+	for _, step in ipairs(Tools.Utility.Lists[race]) do
+		table.insert(labels, step.label)
+	end
+	Tools.Utility.RaceSteps[race] = labels
+end
+
+Tools.Utility.Progress = Tools.Utility.Progress or { Saber = 1, V2 = 1, V3 = 1, V4 = 1 }
+
+function Tools.Utility.Current(key)
+	key = tostring(key or "")
+	if key == "Race" then
+		key = tostring(Settings.RaceTarget or "Off")
+	end
+	local steps = Tools.Utility.Lists[key]
+	if not steps then
+		return nil, 0, 0
+	end
+	local index = math.clamp(tonumber(Tools.Utility.Progress[key]) or 1, 1, #steps)
+	return steps[index], index, #steps
+end
+
+function Tools.Utility.Advance(key)
+	key = tostring(key or "")
+	if key == "Race" then
+		key = tostring(Settings.RaceTarget or "Off")
+	end
+	local steps = Tools.Utility.Lists[key]
+	if not steps then
+		return false, "no such checklist"
+	end
+	local index = math.clamp(tonumber(Tools.Utility.Progress[key]) or 1, 1, #steps)
+	local label = steps[index].label
+	Tools.Utility.Progress[key] = (index >= #steps) and 1 or (index + 1)
+	return true, label
+end
+
+function Tools.Utility.Reset(key)
+	key = tostring(key or "")
+	if key == "Race" then
+		key = tostring(Settings.RaceTarget or "Off")
+	end
+	if Tools.Utility.Lists[key] then
+		Tools.Utility.Progress[key] = 1
+		return true
+	end
+	return false
+end
+
+-- Does the game already show the race you are going for? Tried on every attribute the client can
+-- expose; when nothing is readable we return false and the checklist stays manual.
+function Tools.Utility.RaceDetected(target)
+	target = tostring(target or "")
+	if target == "" then
+		return false
+	end
+	local found = false
+	pcall(function()
+		for _, name in ipairs({ "Race", "RaceV2", "RaceV3", "RaceV4", "RaceName" }) do
+			local value = Player:GetAttribute(name)
+			if value ~= nil and string.find(string.upper(tostring(value)), target, 1, true) then
+				found = true
+			end
+		end
+	end)
+	pcall(function()
+		local stats = Player:FindFirstChild("leaderstats")
+		local race = stats and stats:FindFirstChild("Race")
+		if race and race.Value and string.find(string.upper(tostring(race.Value)), target, 1, true) then
+			found = true
+		end
+	end)
+	return found
+end
+
+--// ---- 🌊 Sea Lairs ---------------------------------------------------------------
+Tools.Lair = Tools.Lair or { State = "idle", ClearedAt = 0, Target = nil }
+
+-- Each lair: the island to travel to and the mob keyword to look for. Names are the ones the client
+-- exposes; every one can be re-pointed from the UI without a release.
+Tools.Lair.Targets = {
+	["Hydra Island"] = { island = "Hydra", mob = "hydra", note = "Hydra (Third Sea) — island boss/event mobs" },
+	["Kitsune Island"] = { island = "Kitsune", mob = "kitsune", note = "Kitsune shrine mobs" },
+	["Frozen Dimension"] = { island = "Frozen", mob = "frozen", note = "Frozen Dimension — ice mobs" },
+	["Prehistoric Island"] = { island = "Prehistoric", mob = "dino", note = "Prehistoric — dino mobs" },
+	["Haunted Ship"] = { island = "Haunted", mob = "ghost", note = "Haunted Ship — ghost crew" },
+	["Cursed Ship"] = { island = "Cursed", mob = "cursed", note = "Cursed Ship — cursed crew" },
+	["Castle on the Sea"] = { island = "Castle", mob = "stone", note = "Castle on the Sea — stone guards" },
+}
+
+function Tools.Lair.Get(name)
+	return Tools.Lair.Targets[tostring(name or "")]
+end
+
+function Tools.Lair.FindMob(lair)
+	if not lair then
+		return nil, nil
+	end
+	local range = Tools.Num(Settings.LairRadius, 300)
+	local npc, part = Tools.FindNearest({ string.lower(tostring(lair.mob or "")) },
+		{ maxDepth = 5, maxDist = range, maxNodes = 6000 })
+	return npc, part
+end
+
+function Tools.Lair.Step()
+	if not (Settings.LairAuto and not Settings.Paused and not OnBreak and not Escaping) then
+		Tools.Lair.State = "off"
+		return
+	end
+	local lair = Tools.Lair.Get(Settings.LairTarget)
+	if not lair then
+		Tools.Lair.State = "unknown lair"
+		return
+	end
+	Tools.Lair.Target = Settings.LairTarget
+	local mob, part = Tools.Lair.FindMob(lair)
+	if mob then
+		Tools.Lair.ClearedAt = 0
+		Tools.Lair.State = "fighting " .. tostring(lair.mob)
+		if not Settings.KillAura then
+			Settings.KillAura = true
+			Tools.FarmKit.SyncFlags({ Walver_KillAura = true })
+		end
+		if part then
+			pcall(function()
+				Tools.Safe.Go(part.Position + Vector3.new(0, Tools.Num(Settings.LairHeight, 25), 0),
+					{ noSkyHop = true, timeout = 10 })
+			end)
+		end
+		return
+	end
+	-- no mob: either the lair is cleared (wait for respawn) or we are not there yet
+	if Tools.Lair.ClearedAt == 0 then
+		Tools.Lair.ClearedAt = tick()
+	end
+	local cooled = tick() - Tools.Lair.ClearedAt > Tools.Num(Settings.LairCooldown, 20)
+	if cooled then
+		Tools.Lair.State = "waiting for " .. tostring(lair.mob) .. " to respawn"
+		local okTravel, reason = Tools.Utility.TravelTo(lair.island)
+		if not okTravel then
+			Tools.Lair.State = "waiting for " .. tostring(lair.mob) .. " (" .. tostring(reason) .. ")"
+		end
+	else
+		Tools.Lair.State = "cleared — collecting"
+	end
+end
+
+function Tools.Lair.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Lair.Step)
+		if not ok then
+			Tools.Lair.State = "error: " .. tostring(err)
+		end
+		if Settings.LairAuto and not Settings.Paused then
+			SetStatus("🌊 Sea Lair: " .. tostring(Tools.Lair.State) .. " · " .. tostring(Settings.LairTarget))
+		end
+		task.wait(1.5)
+	end
+end
+
+function Tools.Lair.GoNow()
+	local lair = Tools.Lair.Get(Settings.LairTarget)
+	if not lair then
+		return false, "pick a lair first"
+	end
+	local mob, part = Tools.Lair.FindMob(lair)
+	if part then
+		Tools.Safe.Go(part.Position + Vector3.new(0, Tools.Num(Settings.LairHeight, 25), 0),
+			{ noSkyHop = true, timeout = 10 })
+		return true, "moved to " .. tostring(lair.mob)
+	end
+	local ok, reason = Tools.Utility.TravelTo(lair.island)
+	return ok, reason
+end
 
 function Tools.Utility.RaceStep()
 	local target = tostring(Settings.RaceTarget or "Off")
-	local steps = Tools.Utility.RaceSteps[target]
-	if not steps then
+	if not Tools.Utility.Lists[target] then
 		return nil
 	end
-	local index = math.clamp(tonumber(Settings.RaceStep) or 1, 1, #steps)
-	return steps[index], index, #steps
+	-- Settings.RaceStep is the saved mirror so an old config keeps its place
+	Tools.Utility.Progress[target] = tonumber(Settings.RaceStep) or Tools.Utility.Progress[target] or 1
+	local step, index, total = Tools.Utility.Current(target)
+	return step and step.label or nil, index, total
 end
 
 function Tools.Utility.RaceNext()
@@ -5866,9 +6094,11 @@ function Tools.Utility.RaceNext()
 	if not step then
 		return false, "no race target"
 	end
-	Settings.RaceStep = (index >= total) and 1 or (index + 1)
-	Tools.Utility.Say("🏃 Race machine", "Step " .. tostring(index + 1) .. "/" .. tostring(total), 4)
-	return true, step
+	local ok, label = Tools.Utility.Advance(tostring(Settings.RaceTarget))
+	Settings.RaceStep = Tools.Utility.Progress[tostring(Settings.RaceTarget)]
+	local nextStep = Tools.Utility.RaceStep()
+	Tools.Utility.Say("🏃 Race machine", "Step " .. tostring(Settings.RaceStep) .. "/" .. tostring(total), 4)
+	return ok, nextStep or label
 end
 
 function Tools.Utility.RaceLoop()
@@ -5882,6 +6112,13 @@ function Tools.Utility.RaceLoop()
 				if not step then
 					Settings.RaceRunning = false
 					Tools.FarmKit.SyncFlags({ Walver_RaceRunning = false })
+					return
+				end
+				if Settings.RaceAutoAdvance ~= false and Tools.Utility.RaceDetected(Settings.RaceTarget) then
+					Settings.RaceRunning = false
+					Tools.FarmKit.SyncFlags({ Walver_RaceRunning = false })
+					Tools.Utility.Progress[tostring(Settings.RaceTarget)] = 1
+					Tools.Utility.Say("🏃 Race machine", tostring(Settings.RaceTarget) .. " detected — machine stopped.", 10)
 					return
 				end
 				local island = tostring(Settings.RaceIsland or "")
@@ -11907,6 +12144,83 @@ MainTab:AddSlider({
 })
 Bind("BuyMoneyFloor", "Walver_BuyMoneyFloor")
 
+MainTab:AddSection("🌊 v3.15 Sea Lairs · guided steps")
+MainTab:AddDropdown({
+	Name = "🌊 Lair Target",
+	Description = "Which sea lair to run: Hydra / Kitsune / Frozen / Prehistoric / Haunted Ship / Cursed Ship / Castle",
+	Options = { "Off", "Hydra Island", "Kitsune Island", "Frozen Dimension", "Prehistoric Island", "Haunted Ship", "Cursed Ship", "Castle on the Sea" },
+	Default = Settings.LairTarget,
+	Flag = "Walver_LairTarget",
+	Callback = function(v)
+		if type(v) == "string" then
+			Settings.LairTarget = v
+			Tools.Lair.ClearedAt = 0
+		end
+	end,
+})
+Bind("LairTarget", "Walver_LairTarget")
+MainTab:AddToggle({
+	Name = "🌊 Auto Sea Lair",
+	Description = "Travels to the lair, kills its mobs with the aura on, and waits for the respawn between clears",
+	Default = Settings.LairAuto,
+	Flag = "Walver_LairAuto",
+	Callback = function(v)
+		Settings.LairAuto = v
+		if v then
+			local lair = Tools.Lair.Get(Settings.LairTarget)
+			Tools.Utility.Say("🌊 Sea Lair", lair and ("Target: " .. tostring(Settings.LairTarget)) or "Pick a lair target first.", 6)
+		end
+	end,
+})
+Bind("LairAuto", "Walver_LairAuto")
+MainTab:AddSlider({
+	Name = "🌊 Lair Radius",
+	Description = "Studs around you that count as 'the lair's mobs'",
+	Min = 50,
+	Max = 800,
+	Increment = 25,
+	Default = Settings.LairRadius,
+	Flag = "Walver_LairRadius",
+	Callback = function(v)
+		Settings.LairRadius = v
+	end,
+})
+Bind("LairRadius", "Walver_LairRadius")
+MainTab:AddSlider({
+	Name = "🌊 Lair Height",
+	Description = "How high above each lair mob you hover before hitting it",
+	Min = 0,
+	Max = 60,
+	Increment = 1,
+	Default = Settings.LairHeight,
+	Flag = "Walver_LairHeight",
+	Callback = function(v)
+		Settings.LairHeight = v
+	end,
+})
+Bind("LairHeight", "Walver_LairHeight")
+MainTab:AddSlider({
+	Name = "🌊 Lair Respawn Wait",
+	Description = "Seconds to wait before travelling back once a lair looks cleared",
+	Min = 0,
+	Max = 120,
+	Increment = 5,
+	Default = Settings.LairCooldown,
+	Flag = "Walver_LairCooldown",
+	Callback = function(v)
+		Settings.LairCooldown = v
+	end,
+})
+Bind("LairCooldown", "Walver_LairCooldown")
+MainTab:AddButton({
+	Name = "🌊 Go To Lair Now",
+	Description = "Jump to the lair's mobs (or its island) right now",
+	Callback = function()
+		local ok, reason = Tools.Lair.GoNow()
+		Notify("🌊 Sea Lair", ok and tostring(reason) or ("No move: " .. tostring(reason)), 6)
+	end,
+})
+
 MainTab:AddSection("🗡️ Auto Saber · 🏃 Race Awakening (guided)")
 MainTab:AddToggle({
 	Name = "🗡️ Auto Saber",
@@ -12014,6 +12328,33 @@ MainTab:AddButton({
 			step and (tostring(index) .. "/" .. tostring(total) .. " — " .. tostring(step)) or "Pick a race target first.", 8)
 	end,
 })
+MainTab:AddButton({
+	Name = "✅ Saber: Next Step",
+	Description = "Mark the current Saber step done (the machine also advances on its own when a step succeeds)",
+	Callback = function()
+		local ok, label = Tools.Utility.Advance("Saber")
+		local step, index, total = Tools.Utility.Current("Saber")
+		Notify("🗡️ Auto Saber", ok and (string.format("Step %d/%d — %s", index, total, tostring(step and step.label))) or tostring(label), 8)
+	end,
+})
+MainTab:AddButton({
+	Name = "🗺️ Saber: Where am I?",
+	Description = "Shows the current Saber step in a toast",
+	Callback = function()
+		local step, index, total = Tools.Utility.Current("Saber")
+		Notify("🗡️ Auto Saber", step and (string.format("%d/%d — %s", index, total, step.label)) or "no checklist", 8)
+	end,
+})
+MainTab:AddToggle({
+	Name = "🏃 Race Auto-Advance",
+	Description = "Stops the race machine and resets the checklist as soon as the game shows your new race",
+	Default = Settings.RaceAutoAdvance,
+	Flag = "Walver_RaceAutoAdvance",
+	Callback = function(v)
+		Settings.RaceAutoAdvance = v
+	end,
+})
+Bind("RaceAutoAdvance", "Walver_RaceAutoAdvance")
 
 MainTab:AddSection("🌾 v3.13 Farm Kit — mode · fast level · endless · gacha · hop")
 MainTab:AddDropdown({
@@ -16753,6 +17094,7 @@ task.spawn(Supervise, "Farm graphics", Tools.FarmKit.GraphicsLoop)
 task.spawn(Supervise, "Auto buy", Tools.Utility.BuyLoop)
 task.spawn(Supervise, "Auto Saber", Tools.Utility.SaberLoop)
 task.spawn(Supervise, "Race machine", Tools.Utility.RaceLoop)
+task.spawn(Supervise, "Sea Lair", Tools.Lair.Loop)
 task.spawn(Supervise, "Staff watch", StaffWatchLoop)
 task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)
