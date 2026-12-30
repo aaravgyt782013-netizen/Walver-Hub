@@ -188,6 +188,17 @@ H7B.Themes = {
 		danger = rgb(240, 96, 96),
 		stroke = rgb(50, 58, 58),
 	},
+	-- Redz-style palette: near-black glass, vivid violet accent, high-contrast white text.
+	["Redz Violet"] = {
+		bg = rgb(6, 6, 12),
+		panel = rgb(14, 12, 24),
+		raised = rgb(24, 20, 40),
+		accent = rgb(150, 96, 255),
+		text = rgb(244, 242, 255),
+		muted = rgb(150, 142, 176),
+		danger = rgb(255, 84, 112),
+		stroke = rgb(52, 42, 84),
+	},
 	["Walver Legacy"] = {
 		bg = rgb(20, 20, 24),
 		panel = rgb(30, 30, 36),

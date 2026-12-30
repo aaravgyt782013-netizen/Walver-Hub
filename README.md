@@ -31,6 +31,32 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.11.4 — 🩹 no more client freeze + a Redz-style look + the parity map
+
+- **The freeze had a cause: the auto-learn hook.** `Settings.AutoLearn` defaulted to **on**, which
+  installed a `__namecall` hook and then ran `getnamecallmethod()`, `select("#", …)` and `{…}` on
+  **every remote call in the game, forever** — the listen window was 12 s but the handler was never
+  removed. On a phone that is client-wide stutter, and it looks exactly like "the game is stuck and no
+  tap does anything". Now: the handler exits on a single comparison when the window is closed, it
+  **uninstalls itself** when the window ends, and auto-learn ships **off** (`⚔️ Combat` has the
+  one-tap learn button when you need the exact packet).
+- **Emergency panel.** If the window cannot be shown (container refused, client wiped it), a raw
+  instance panel appears after 10 s with the reason and three buttons — **SHOW WINDOW**, **REDRAW**,
+  **RELOAD** — and removes itself once the real window is healthy. You can never be left with a dead
+  logo again.
+- **Console handle:** `getgenv().Walver` exposes `UI.Repair()`, `Scan.MissCount`, `Diag.Errors`,
+  `Settings` — so any remaining problem can be diagnosed from the executor console.
+- **Look:** new **Redz Violet** palette (near-black glass, vivid violet accent) is now the default;
+  Walver Dark and the other 8 presets are still one dropdown away.
+- **Logo:** Settings → 🖼️ **Logo asset id** — paste `rbxassetid://…` and the floating button uses real
+  art (falling back to the drawn **W** if the asset does not load). A downloaded PNG needs
+  `getcustomasset`, which not every executor has; an uploaded id always works.
+- **📊 `Docs/REDZ-PARITY.md`**: the full diff you asked for — what we have that Redz's public list does
+  not, what Redz has that we lack (the ⚡Fast Attack / 👁️Auto Ken / 🗡️Auto Saber backlog), and what is
+  shared. Send Redz tab screenshots or scripts and I will match them exactly.
+
+Suites: **6** (`ui`, `hostile`, `mount`, `safety`, `clickall`, `soak`) — `python3 Tests/harness/runner.py`.
+
 ## What's new in v3.11.3 — 🩹 "only the W logo shows, nothing opens" (root cause found)
 
 Your screenshot (game running, purple **W** logo, no window at all) was reproduced in the harness and
