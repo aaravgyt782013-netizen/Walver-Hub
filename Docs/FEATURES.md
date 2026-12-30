@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.11.5)
+# Walver Hub — every GUI feature (v3.12.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **22 tabs**, **310 interactive controls** in the Third Sea (**309** in First/Second — the
+- **22 tabs**, **325 interactive controls** in the Third Sea (**309** in First/Second — the
   🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 89 section headers and 54 live info blocks.
-- What the running hub builds: 107 toggles · 82 buttons · 65 sliders · 32 dropdowns · 24 text boxes.
+- What the running hub builds: 111 toggles · 82 buttons · 71 sliders · 36 dropdowns · 25 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -17,7 +17,7 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | ⭐ Info | 1 | 6 | 1 | 1 | 0 | 9 |
 | ⚔️ Main | 6 | 3 | 7 | 2 | 0 | 4 |
 | 🎄 Christmas | 13 | 4 | 1 | 0 | 2 | 3 |
-| 💥 Combat | 12 | 0 | 11 | 3 | 0 | 6 |
+| 💥 Combat | 16 | 0 | 17 | 7 | 1 | 8 |
 | 💀 Boss | 9 | 5 | 5 | 1 | 3 | 5 |
 | 🏃 Player | 7 | 1 | 3 | 0 | 0 | 2 |
 | 👁️ ESP | 10 | 1 | 1 | 0 | 0 | 3 |
@@ -174,6 +174,27 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 
 ## 💥 Combat
 
+
+### ⚡ v3.12 Combat Kit — Fast Attack · Auto Ken · Aimbot
+
+- 📋 **🔁 Kill Aura Preset** — One tap sets range, tick, hover, teleport and miss chance together: Balanced / Redz Sphere / Void Aggressive / Legit / Rage *(default "Balanced")*
+- ☑️ **⚡ Fast Attack** — Swings your weapon faster than the game's own swing delay while a target is in aura range *(off by default)*
+- 🎚️ **⚡ Fast Attack Rate** — Swing multiplier (1 = normal, 10 = fastest). Higher is more detectable *(1–10, step 1; default 3)*
+- 📋 **⚡ Fast Attack Mode** — Hybrid = Activate then remote · Redz = Activate only · Void = weapon remote only (use this if Activate does nothing) *(default "Hybrid")*
+- ☑️ **👁️ Auto Ken (Observation)** — Presses your Ken key when an enemy is close, so you do not have to watch for them *(off by default)*
+- 🎚️ **👁️ Ken Range** — Studs: an enemy this close triggers Ken *(10–150, step 5; default 45)*
+- 📋 **👁️ Ken Mode** — Tap = quick press each cooldown · Hold = keep the key down while an enemy is near · Ken + Dodge = also dash away *(default "Tap")*
+- ✏️ **👁️ Ken Key** — The keyboard key your Ken is bound to in Blox Fruits (one letter, default K)
+- 🎚️ **👁️ Ken Cooldown** — Seconds between Ken presses (too low just wastes the skill) *(0.2–5, step 0.2; default 1.2)*
+
+### 🎯 Aimbot v2 (FOV · prediction · camera lock)
+
+- ☑️ **🎯 Aimbot v2** — Keeps the camera on the best enemy inside the FOV circle, with velocity lead *(off by default)*
+- 🎚️ **🎯 Aimbot FOV (pixels)** — Radius of the aim circle from the middle of the screen. 250 is a phone-friendly default *(50–800, step 25; default 250)*
+- 🎚️ **🎯 Prediction** — How far ahead of the target's movement to aim (0 = at them, 1 = far ahead) *(0–1, step 0.05; default 0.15)*
+- 🎚️ **🎯 Smoothness** — 0 = snap instantly, 0.9 = glide slowly (smoother looks less robotic) *(0–0.9, step 0.05; default 0.35)*
+- 📋 **🎯 Target Part** — Head hits hardest · Torso is steadier · Nearest is whatever is closest to the camera *(default "Head")*
+- ☑️ **🔒 Camera Lock** — Stays on the same target until it dies or leaves the aura range instead of jumping to the nearest *(off by default)*
 
 ### 💥 Kill Aura
 

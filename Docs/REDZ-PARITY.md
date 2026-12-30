@@ -7,35 +7,36 @@ controls). Nothing here is copied from Redz: equivalent behaviour is implemented
 
 Status legend: ✅ implemented · 🟨 partial · ❌ not implemented · 🧪 mock-tested only (no live proof yet)
 
-## At a glance (v3.11.5)
+## At a glance (v3.12.0)
 
 | | Count |
 | - | ----- |
 | **Ours only** — we ship it, Redz's public list does not advertise it | **22** |
 | **Shared** — both hubs list it, ours is implemented | **15** |
-| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **17** |
+| **Left to get** — in Redz / Ajjan / Void, still missing or partial here | **13** |
 
 The 17, in the order you picked:
 
 | Release | # | What is left |
 | ------- | - | ------------ |
-| **v3.12 combat** | 1 | ⚡ Fast Attack (no-cooldown M1) |
-| | 2 | 👁️ Auto Ken / Observation |
-| | 3 | 🎯 Aimbot variants (FOV, prediction, camera lock) |
-| | 4 | 💥 Kill Aura presets |
-| **v3.13 farm** | 5 | 🏝️ Chest farm mode selector |
-| | 6 | 🎒 Chest + fruit in one pass |
-| | 7 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) |
-| | 8 | 📈 Fast Level (level to cap) |
-| | 9 | 🧲 Bring Mobs radius / height |
-| | 10 | 🔁 Endless master switch |
-| | 11 | 🎲 Generic Auto Gacha |
-| | 12 | 🌐 Server hop presets (region / low ping / newest) |
-| | 13 | 🖥️ Low graphics / black screen (NoLag leftovers) |
-| **v3.14 utility** | 14 | 📦 Auto Store Fruit |
-| | 15 | 🗡️ Auto Saber |
-| | 16 | 🏃 Race Awakening V2–V4 |
-| | 17 | 🥋 Auto buy Haki / fighting styles |
+| **v3.13 farm** | 1 | 🏝️ Chest farm mode selector |
+| | 2 | 🎒 Chest + fruit in one pass |
+| | 3 | 🌊 Sea Events targeting + Sea Lairs (Hydra / Kitsune / Frozen) |
+| | 4 | 📈 Fast Level (level to cap) |
+| | 5 | 🧲 Bring Mobs radius / height |
+| | 6 | 🔁 Endless master switch |
+| | 7 | 🎲 Generic Auto Gacha |
+| | 8 | 🌐 Server hop presets (region / low ping / newest) |
+| | 9 | 🖥️ Low graphics / black screen (NoLag leftovers) |
+| **v3.14 utility** | 10 | 📦 Auto Store Fruit |
+| | 11 | 🗡️ Auto Saber |
+| | 12 | 🏃 Race Awakening V2–V4 |
+| | 13 | 🥋 Auto buy Haki / fighting styles |
+
+**Done in v3.12.0 (combat parity):** ⚡ Fast Attack (3 modes, 1–10× rate), 👁️ Auto Ken
+(tap/hold/ken+dodge, own key, range, cooldown), 🎯 Aimbot v2 (pixel FOV + angle fallback, prediction,
+smoothing, target part, camera lock), 💥 Kill Aura presets (Balanced / Redz Sphere / Void Aggressive /
+Legit / Rage). Plus every dropdown in the window now shows its **name** above its value.
 
 ---
 
@@ -79,10 +80,10 @@ behaviour instead of guessing.
 
 | # | Redz feature | Our state | Plan |
 | - | ------------ | --------- | ---- |
-| 1 | ⚡ **Fast Attack** (no-cooldown M1 loop) | ❌ | v3.12 — attack-rate multiplier + safer cooldown reset |
-| 2 | 👁️ **Auto Ken / Observation Haki** | ❌ | v3.12 — press Ken when a target is within range |
-| 3 | 🎯 **Aimbot variants** (camera lock, FOV, prediction) | 🟨 (Aim & Dodge + silent hit) | v3.12 — FOV/prediction sliders, camera-lock mode |
-| 4 | 💥 **Kill Aura presets** (range, hit-mode, ignore list) | 🟨 (sphere + silent hit) | v3.12 — preset dropdown matching Redz naming |
+| 1 | ⚡ **Fast Attack** (no-cooldown M1 loop) | ✅ v3.12 — rate 1–10, Redz/Void/Hybrid modes | done |
+| 2 | 👁️ **Auto Ken / Observation Haki** | ✅ v3.12 — tap/hold/ken+dodge, key+range+cooldown | done |
+| 3 | 🎯 **Aimbot variants** (camera lock, FOV, prediction) | ✅ v3.12 — pixel FOV, prediction, smoothing, camera lock | done |
+| 4 | 💥 **Kill Aura presets** (range, hit-mode, ignore list) | ✅ v3.12 — Balanced/Redz Sphere/Void Aggressive/Legit/Rage | done |
 | 5 | 📦 **Auto Store Fruit** (inventory fill / always) | 🟨 (Storage module picks items) | v3.14 — dedicated store-fruit loop |
 | 6 | 🗡️ **Auto Saber** quest chain | ❌ | v3.14 — needs the exact quest steps from you |
 | 7 | 🏃 **Auto Race Awakening / Race V2-V3** | ❌ | v3.14 — needs the ritual step list |
