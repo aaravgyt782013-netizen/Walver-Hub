@@ -31,6 +31,24 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.5.0 — ⛵ Boat / Sail
+
+- **New tab: ⛵ Boat** (own `Supervise` slot `"Boat"`, 0.1 s tick): spawn → helm → steer → arrival, all read
+  through `GetBoatState()`.
+- **⛵ Spawn Boat Now / 🕹️ Take The Helm** — fires the discovered spawn remote, then the boat's own prompt and
+  seat. **🛑 Stop Sailing** zeroes the throttle.
+- **🧭 Auto Sail** (default **OFF**): spawns when no boat exists, takes the helm, then steers toward the
+  nearest **detected island**, stopping inside 📏 Arrive Distance.
+- A boat has no heading remote — it is driven through its `VehicleSeat`; the tab writes
+  `ThrottleFloat`/`SteerFloat` (pcall'd, 0.1 s) with a proportional steer. That whole section carries a
+  🟥 **EXPERIMENTAL** badge because live seat handling is not mock-provable.
+- Gates: no spawn remote → `detector offline — retry (no spawn remote)`; no seat → `no seat to steer`; the
+  status paragraph always shows boat/seat/spawn-remote/heading.
+- Detector gained a **17th kind, `remotes`** (catch-all) with its own deny list (`chat`/`gift`/`code`/`group`/
+  `team`/`admin`/`command`/`report`/`kick`/`ban`) so a remote named `SpawnBoatRequest` resolves while a
+  `ChatCommandRelay` never does.
+- 7 new controls (253 total, 17 tabs). Suite `test29`: **16/16** (`Tests/v3.5.0-Boat.md`).
+
 ## What's new in v3.4.0 — 📦 Storage
 
 - **New tab: 📦 Storage** — deposits fruit from the backpack into the dock/storage the game exposes, read

@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.4.0)
+# Walver Hub — every GUI feature (v3.5.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **16 tabs**, **246 interactive controls** in the Third Sea (**245** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 70 section headers and 42 live info blocks.
-- What the running hub builds: 91 toggles · 62 buttons · 53 sliders · 21 dropdowns · 19 text boxes.
+- **17 tabs**, **253 interactive controls** in the Third Sea (**252** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 73 section headers and 44 live info blocks.
+- What the running hub builds: 92 toggles · 66 buttons · 54 sliders · 22 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -30,7 +30,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🍒 Sniper | 3 | 4 | 3 | 2 | 0 | 4 |
 | 🌋 Events | 2 | 2 | 2 | 1 | 0 | 3 |
 | 📦 Storage | 1 | 2 | 2 | 1 | 0 | 3 |
-| **Total** | **91** | **62** | **53** | **21** | **19** | **70** |
+| ⛵ Boat | 1 | 4 | 1 | 1 | 0 | 3 |
+| **Total** | **92** | **66** | **54** | **22** | **19** | **73** |
 
 ---
 
@@ -641,6 +642,31 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🔘 **📤 Store One Now** — One deposit, then re-reads the bag to verify it worked
 > *live info block*
 
+
+### ⚠️ Test status
+
+> *live info block*
+
+
+---
+
+## ⛵ Boat
+
+
+### ⛵ Boat & helm (Tools.Scan)
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Boat** — Re-reads the boat state and looks for the spawn remote again
+- 🔘 **⛵ Spawn Boat Now** — Fires the discovered spawn remote
+- 🔘 **🕹️ Take The Helm** — Walks to the boat and fires its prompt / sits you in the seat
+
+### 🧭 Auto sail
+
+- ☑️ **🧭 Auto Sail** — Spawn → helm → steer to the nearest island → stop on arrival *(off by default)*
+- 📋 **🧾 Spawn Payload** — The spawn remote is discovered; its arguments are not *(default "None")*
+- 🎚️ **📏 Arrive Distance** — Stop and dismount when the island is this close *(10–200, step 10; default 40)*
+- 🔘 **🛑 Stop Sailing** — Zeroes the throttle and steer
 
 ### ⚠️ Test status
 
