@@ -31,6 +31,17 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.4.1
+
+- **👁️ ESP rewritten and fixed.** Island ESP was a dead toggle: it only matched a **model** in `workspace` whose name was *identical* to a location name, and Blox Fruits keeps most islands under `Map` / as CFrame markers. It now looks in `workspace`, any Map/Island folder, and finally falls back to the game's own `_WorldOrigin.Locations` markers — so the toggle always draws something. Every category is nearest-first, distance-capped and hard-limited (90 objects), labels show distance (plus HP / bounty), and turning all ESP off now clears every leftover highlight.
+- **🍒 One driver instead of two.** Before, the collector and the farm loop fought over your character. Now, while a farm mode runs, the farmer treats a nearby fruit/chest as its top-priority target, and the standalone collector only works when nothing else is farming. New **📏 Auto Collect Range** (default 800) keeps pickups from dragging you across the map.
+- **⏸ Pause / Resume all automation** (Info → 🛡️ Protection). Freezes farm, event, collector and guard actions without re-executing the hub, and shows the paused state in the protection card.
+- **👥 Auto hop empty servers** (Misc): if the server stays at or below your player count for 45 s, the hub hops to a busier one.
+- **⭐ Rare fruit alert** (ESP tab): pings you when a Dragon / Kitsune / Leopard / Dough / Spirit class fruit spawns in the server.
+- **🎲 Smarter skills.** Skill keys now fire in random order, at most three per burst, with a small gap between them (a fixed same-frame Z/X/C/V/F burst every 5 s is the easiest pattern to flag and wastes cooldowns). **💀 Auto Respawn** now clicks the game's respawn button instead of waiting for the timer.
+- **Bug fixes found while doing this:** the fruit scan cache could look permanently empty for the first seconds of a session (a `tick()` near 0 compared against 0), and `FirePrompts`/`GoToModel` were defined *after* the farm loop that uses them, so collecting during a farm threw "attempt to call a nil value".
+- **Mock-tested, not live-tested.** ESP scanning, distance caps, clearing, all-on/off, pause, farm+collect priority, rare alerts, empty-server hops and every settings toggle were exercised in a mock Roblox harness. Game object names still need a live check.
+
 ## What's new in v2.4.0
 
 - **🎄 New Christmas tab** (right below ⚔️ Main). Full Update-31 route: fly to the North Pole, hold the present circle for the free fruit drops, break gift boxes, farm Elves for Candy, pick up Ornaments / Stockings, fight Krampus, optionally do the chimney deliveries, and optionally buy from the candy shops / roll the Winter Gacha. Every step is its own toggle, and candy-spending steps are **off by default**.

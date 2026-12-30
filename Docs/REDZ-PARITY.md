@@ -1,4 +1,4 @@
-# Walver Hub vs Redz Hub: feature parity (v2.4.0)
+# Walver Hub vs Redz Hub: feature parity (v2.4.1)
 
 This is an honest status list. ✅ = built and configurable. 🟡 = partly built or the names are a best guess that needs checking in game. ❌ = not built yet.
 
@@ -27,7 +27,8 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 | Movement | Tween system (through walls, speed, arc, modes, stop) | ✅ | Settings → Tween System |
 | Movement | Hover that does not drop, low-HP escape | ✅ | Safety → Low-HP Escape |
 | Stats | Auto Stats, Auto Haki, Buso, skills | ✅ | Main, Combat |
-| Fruit | Fruit collect, fruit ESP | ✅ | Fruit, ESP |
+| Fruit | Fruit collect, fruit ESP | ✅ (v2.4.1: range-capped, and the farmer collects during farms) | Fruit, ESP |
+| Fruit | Rare fruit alert (Dragon/Kitsune/Leopard class) | ✅ (v2.4.1) | ESP → ⭐ Rare Fruit Alert |
 | Fruit | Fruit store, fruit sniper alerts | ❌ | — |
 | Raids | Auto Raid, Auto Dungeon | ❌ | — |
 | Mastery | Fruit and sword mastery farm | ❌ (Auto Farm Nearest is the closest option) | — |
@@ -35,13 +36,25 @@ Nothing here has been run in a live Blox Fruits client by the author. Every remo
 | Ship | Auto Ship (ship raids) | ❌ | — |
 | Insurance | Item insurance: list items to protect. If one goes missing for ~9s, the hub grinds to get it back | ✅ (v2.3.0, not live-tested) | Safety → 🛡️ Item Insurance |
 | Teleport | Islands, NPCs, safe spots | ✅ | Teleport |
+| ESP | Player / Enemy / Fruit / Chest / Island / Sea Beast / NPC ESP | ✅ (v2.4.1: island ESP fixed, distance labels, 90-object cap, no stale highlights) | ESP |
+| Server | Auto hop when the server is empty | ✅ (v2.4.1, opt-in) | Misc → 👥 |
 | Safety | Anti-AFK, staff auto-leave, auto-rejoin, safe mode, random breaks | ✅ | Safety, Misc |
 | Safety | Smart Guard: anti-stuck re-planning, resume after death, lag guard | ✅ (v2.4.0, mock-tested) | Safety → 🧠 Smart Guard |
+| Safety | Master pause (stops every automation loop, keeps the UI) | ✅ (v2.4.1) | Info → ⏸ Pause / Resume |
+| Safety | Auto respawn clicks the game's respawn button | ✅ (v2.4.1) | Safety → 💀 Auto Respawn |
 | Safety | Humanized pacing on attacks **and** remote calls | ✅ (v2.4.0) | Safety → 🎲 Humanized Attacks |
 | UI | Themes, Info tab, Diagnostics report | ✅ | Settings, Info |
 
 ## How to read the ❌ rows
 Each one needs game-specific names (remotes, NPC names, raid chips, race items). Those are not checked in this codebase, so the hub doesn't guess them. Adding a feature without checking the names would make a toggle that does nothing, which is what caused the earlier stuck-toggle problems.
+
+## What v2.4.1 fixes and how it was checked
+- **Island ESP was dead code.** It scanned `workspace:GetChildren()` for a **Model** whose name equalled a `GetLocationNames()` entry (or contained "island") and required a `BasePart`. In Blox Fruits most islands live under `workspace.Map` / are `_WorldOrigin.Locations` CFrame markers, so it found nothing and the toggle did nothing. It now scans `workspace` plus Map/Island/location folders and, if no island model matches, falls back to the game's own location markers — the same list the Teleport tab uses — so the toggle always draws labels.
+- **ESP is bounded.** Categories are nearest-first, capped by 📏 ESP Render Distance (default 1500) and 90 objects total, so ESP cannot be the reason frames drop. Labels carry distance (and HP / bounty), and switching all ESP off clears every highlight instead of leaving stale glows.
+- **The collector and the farmer no longer fight.** While a farm mode is on, `FindTarget` returns a nearby fruit/chest as the top-priority target and `FarmStep` collects it; the standalone `CollectLoop` stands down (`AnyFarmActive()`), which is what caused jitter and missed targets before. 📏 Auto Collect Range keeps pickups local.
+- **Real bugs found by the rewrite:** the fruit cache compared `tick()` (which starts near 0) against `0`, so the first scans returned a permanently empty list; `FirePrompts` and `GoToModel` were declared *after* `FarmStep`, so collecting during a farm threw `attempt to call a nil value`.
+- **Smarter defaults:** random-order, staggered skill bursts (max 3 per burst), auto respawn that clicks the respawn button, empty-server hopping, rare fruit alerts and a one-button master pause.
+- **Testing:** mock harness only (no Roblox client here). Suites cover island ESP via markers **and** via a real island model, render-distance capping, clear-on-off, label text, all-ESP-on, farm+collect priority (in range and out of range), pause freeze/resume, rare fruit alert, empty-server hop, plus a sweep that toggles all 69 boolean and 28 numeric settings with zero loop errors.
 
 ## What v2.4.0 adds and how it was checked
 - **Christmas**: the island is found from the game's own `_WorldOrigin.Locations` list (no hardcoded coordinates), then the route picks the highest-value step that is currently available. Presents, boxes, Elves, Krampus, drops, chimneys and the shops all match by **name parts**, so a rename in a future update degrades to "not found yet" instead of breaking.
@@ -50,4 +63,4 @@ Each one needs game-specific names (remotes, NPC names, raid chips, race items).
 - **Testing**: all of the above plus every new toggle/button callback was run in a mock Roblox harness (route to the island, present prompt, gift box fight, shop/gacha prompts, chimney prompt, heart harpoon + delivery, spy interaction, death/resume, 800 s idle anti-stuck run, farm/event conflicts, turning a mode off mid-fight). Event object names still need a live check.
 
 ## Hub limits to know about
-- Roblox allows 200 top-level locals per script chunk. The main hub file is exactly at 200, so new features must go into the existing `Tools` table (`Tools.Christmas`, `Tools.Leviathan`, `Tools.Guard`), never new top-level locals.
+- Roblox allows 200 top-level locals per script chunk. The main hub file sits at 199, so new features must go into the existing tables (`Tools`, `Tools.ESP`, `Tools.Christmas`, `Tools.Leviathan`, `Tools.Guard`), never new top-level locals.
