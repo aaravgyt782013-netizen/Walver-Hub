@@ -31,6 +31,19 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v2.4.2
+
+- **🛡️ Teleports can't drown you any more.** The old teleport dropped you 5 studs above the location **marker** — in Blox Fruits that marker is inside the island mesh or out on the water, so you arrived inside geometry, fell into the sea and died (and the smooth version flew across open water the whole way). Now:
+  - a **downward raycast** from 400 studs up finds the real **top surface** and lands you on it (never inside or under the island),
+  - if there is no floor under the marker (floating islands), the hub finds the nearest island part and lands on **its** top,
+  - trips longer than **250 studs** hop to **240 studs above the destination** and descend vertically, so you never skim the ocean,
+  - a post-check lifts you back on top if you end up under the landing spot,
+  - **🌊 Water Guard** watches you every second and pulls you back to the last solid ground if you ever swim or fall under the map.
+  - All of it also applies to quest-NPC travel, fruit/chest pickups, the Christmas route and Leviathan (heart delivery, Frozen Dimension, Spy) — not just the Teleport tab. New controls: 🛡️ Safe Landing, 🌊 Water Guard, 🛫 Sky-Hop Height, 📏 Sky-Hop Distance.
+- **🎯 Grind anything by name.** The 🧟 Mob Name box now accepts **partial names** and searches `workspace.Enemies`, then the whole map for live Humanoid models — so event mobs and bosses that spawn outside the usual folder are farmable too.
+- **🎄 Christmas stays right under ⚔️ Main** and gains **🎁 Auto Collect All Gifts (one switch)**: one toggle turns on the Christmas route + free-fruit presents + gift boxes + drop pickups, and syncs the individual switches. Candy-spending options stay off.
+- **Mock-tested, not live-tested.** New suites cover: teleport onto a floating island whose marker is *below* the island (lands on the top surface), water-guard rescue from Y=-60, the actual Teleport-tab button click, the Christmas one-switch, and partial-name farming of a mob that lives in `Map`.
+
 ## What's new in v2.4.1
 
 - **👁️ ESP rewritten and fixed.** Island ESP was a dead toggle: it only matched a **model** in `workspace` whose name was *identical* to a location name, and Blox Fruits keeps most islands under `Map` / as CFrame markers. It now looks in `workspace`, any Map/Island folder, and finally falls back to the game's own `_WorldOrigin.Locations` markers — so the toggle always draws something. Every category is nearest-first, distance-capped and hard-limited (90 objects), labels show distance (plus HP / bounty), and turning all ESP off now clears every leftover highlight.
