@@ -31,6 +31,22 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.3.0 — 🌋 World Events
+
+- **New tab: 🌋 Events** — Kitsune / Full Moon / Meteor / Chalice / Mirage, detected from
+  `Tools.Scan.Get("events")` plus `GetLightingState()` for the moon window. Pure detection: the tab
+  fires **no remote**.
+- **Live list**: `● Key · name · distance`, nearest first, refreshed at 1 Hz, with a separate lighting
+  line (`clock · day/night · brightness · full moon (object)`).
+- **🔔 Alert On Event Spawn** — `WatchEvent` toasts + logs the moment a matching spawn appears, once per
+  instance (no duplicate toasts on the next refresh), respecting 🕯️ Event Filter and 📏 Alert Range.
+- **🏃 Walk To Events** (default OFF) with ⏱️ Travel Cooldown 5–60 s; `🏃 Go To Nearest Event` for one
+  walk. Lighting-only events are listed but never "walked to".
+- Detector offline ⇒ `detector offline — retry` in the list, no walk, `GoNearest` refuses **without
+  moving you**.
+- Own `Supervise` slot (`"Events"`), 1 s tick. 7 new controls (240 total, 15 tabs).
+- Suite `test26`: **19/19 detect → attempt → verify**, 0 remote fires (`Tests/v3.3.0-WorldEvents.md`).
+
 ## What's new in v3.2.2 — 🍒 Sniper buys from the dealer
 
 - **🛒 Auto Buy From Dealer** (default **OFF**, it spends) fires the **discovered** shop remote for the
