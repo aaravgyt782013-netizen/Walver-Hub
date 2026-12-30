@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.15.0"
+local VERSION = "v3.15.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -413,6 +413,9 @@ local Settings = {
 	LairRadius = 300,
 	LairHeight = 25,
 	LairCooldown = 20,
+	-- Performance (v3.15.1)
+	CombatScanInterval = 0.3,
+	PerfGuard = true,
 	-- Bring mobs v2 (v2.5)
 	BringOffset = 8,
 	BringMaxMobs = 10,
@@ -5476,30 +5479,50 @@ function Tools.FarmKit.Hop(preset)
 end
 
 --// ---- 🖥️ Black screen + effect purge -------------------------------------------
-function Tools.FarmKit.PurgeEffects()
+-- Effect purge without GetDescendants(): that call builds a 50k-entry array on a full Blox Fruits
+-- workspace, which is a freeze by itself. This walks a bounded queue and remembers where it stopped,
+-- so each pass is cheap and the whole tree is still covered over a handful of passes.
+Tools.FarmKit.Purge = { Queue = {}, Seen = 0, Disabled = 0 }
+
+Tools.FarmKit.PurgeClasses = {
+	ParticleEmitter = true, Beam = true, Trail = true, Smoke = true, Fire = true, Sparkles = true,
+}
+
+function Tools.FarmKit.PurgeEffects(budget)
 	if not Settings.PurgeEffects then
 		return false
 	end
-	local removed = 0
-	pcall(function()
-		for _, item in ipairs(workspace:GetDescendants()) do
-			if removed >= 2500 then
-				break
-			end
+	local pass = Tools.FarmKit.Purge
+	budget = budget or (Tools.Perf and Tools.Perf.Low and 400 or 1200)
+	if #pass.Queue == 0 then
+		pass.Queue = { workspace }
+	end
+	local visited = 0
+	local disabled = 0
+	while #pass.Queue > 0 and visited < budget do
+		local item = table.remove(pass.Queue)
+		visited = visited + 1
+		if item and item.Parent ~= nil then
 			local class = nil
 			pcall(function()
 				class = item.ClassName
 			end)
-			if class == "ParticleEmitter" or class == "Beam" or class == "Trail"
-				or class == "Smoke" or class == "Fire" or class == "Sparkles" then
+			if Tools.FarmKit.PurgeClasses[class] and item.Enabled ~= false then
 				pcall(function()
 					item.Enabled = false
 				end)
-				removed = removed + 1
+				disabled = disabled + 1
 			end
+			pcall(function()
+				for _, child in ipairs(item:GetChildren()) do
+					table.insert(pass.Queue, child)
+				end
+			end)
 		end
-	end)
-	return removed > 0
+	end
+	pass.Seen = (pass.Seen or 0) + visited
+	pass.Disabled = (pass.Disabled or 0) + disabled
+	return disabled > 0
 end
 
 function Tools.FarmKit.BlackScreen(on)
@@ -5742,12 +5765,32 @@ function Tools.Utility.BuyLoop()
 end
 
 --// ---- 🗡️ / 🏃 guided machines (Saber, Race) -------------------------------------
+Tools.Utility.IslandCache = Tools.Utility.IslandCache or { At = 0, List = {} }
+
+-- Island scans walk the workspace, so they are cached: the lair / saber / race machines would
+-- otherwise rescan the whole map every few seconds.
+function Tools.Utility.Islands()
+	local now = tick()
+	if now - (Tools.Utility.IslandCache.At or 0) < 20 and #(Tools.Utility.IslandCache.List or {}) > 0 then
+		return Tools.Utility.IslandCache.List
+	end
+	local list = {}
+	pcall(function()
+		list = Tools.ESP.ScanIslands()
+	end)
+	if #list > 0 then
+		Tools.Utility.IslandCache.List = list
+		Tools.Utility.IslandCache.At = now
+	end
+	return list
+end
+
 function Tools.Utility.FindIsland(name)
 	name = string.lower(tostring(name or ""))
 	if name == "" then
 		return nil
 	end
-	for _, island in ipairs(Tools.ESP.ScanIslands()) do
+	for _, island in ipairs(Tools.Utility.Islands()) do
 		if string.find(string.lower(tostring(island.Name or "")), name, 1, true) then
 			return island
 		end
@@ -5978,6 +6021,96 @@ function Tools.Utility.RaceDetected(target)
 	return found
 end
 
+--// ---- 🩺 Performance guard ---------------------------------------------------------
+-- One place that knows whether this client is coping. Loops ask `Tools.Perf.Low` and slow themselves
+-- down instead of queueing more work on a phone that is already behind.
+Tools.Perf = Tools.Perf or { Low = false, Frame = 0, Slow = 0, Checks = 0, Downgrades = 0 }
+
+function Tools.Perf.Loop()
+	local interval = 0.5
+	local last = tick()
+	while Alive() do
+		task.wait(interval)
+		if Settings.PerfGuard == false then
+			Tools.Perf.Low = false
+			Tools.Perf.Slow = 0
+			last = tick()
+		else
+			local now = tick()
+			local delta = now - last
+			last = now
+			Tools.Perf.Frame = delta
+			Tools.Perf.Checks = (Tools.Perf.Checks or 0) + 1
+			-- 3× the interval we asked for means the scheduler is starved
+			if delta > interval * 3 then
+				Tools.Perf.Slow = (Tools.Perf.Slow or 0) + 1
+			else
+				Tools.Perf.Slow = 0
+			end
+			-- A stall (one iteration taking >3x the interval after the client was fine) is the
+			-- signature of a real freeze. Recording it with the status text is what turns "it got
+			-- stuck" into something you can paste back to me.
+			if delta > interval * 6 then
+				Tools.Perf.Stalls = (Tools.Perf.Stalls or 0) + 1
+				Tools.Perf.LastStall = { frame = delta, at = os.date("%H:%M:%S"), status = tostring(HubStatus or "") }
+				Tools.Log.Add("WARN", string.format("Stall of %.2fs while: %s", delta, tostring(HubStatus or "?")))
+			end
+			local wasLow = Tools.Perf.Low
+			Tools.Perf.Low = (Tools.Perf.Slow or 0) >= 4
+			if Tools.Perf.Low then
+				Tools.Perf.LowSince = Tools.Perf.LowSince or tick()
+				local lowFor = tick() - Tools.Perf.LowSince
+				local shedCooldown = 60
+				if lowFor > 20 and tick() - (Tools.Perf.ShedAt or -999) > shedCooldown then
+					pcall(Tools.Perf.Shed)
+					Tools.Perf.LowSince = tick()
+				end
+			else
+				Tools.Perf.LowSince = nil
+			end
+			if Tools.Perf.Low and not wasLow then
+				Tools.Perf.Downgrades = (Tools.Perf.Downgrades or 0) + 1
+				Tools.FarmKit.Say("🩺 Performance",
+					"Frame time is high — combat scans, effect purge and the lair loop are slowing down.", 8)
+				Tools.Log.Add("WARN", string.format("Perf guard: frame %.2fs, downgrading", delta))
+			end
+		end
+	end
+end
+
+function Tools.Perf.Text()
+	return string.format("frame %.2fs · scans %d · purged %d · stalls %d · %s",
+		tonumber(Tools.Perf.Frame) or 0,
+		tonumber(Tools.Combat and Tools.Combat.Scan and Tools.Combat.Scan.Scans) or 0,
+		tonumber(Tools.FarmKit and Tools.FarmKit.Purge and Tools.FarmKit.Purge.Seen) or 0,
+		tonumber(Tools.Perf.Stalls) or 0,
+		Tools.Perf.Low and "THROTTLED" or "ok")
+end
+
+-- Which optional features the guard is allowed to switch off, cheapest-to-lose first.
+Tools.Perf.Sheddable = { "PurgeEffects", "Aimbot", "FastAttack", "LairAuto", "AutoSaber", "RaceRunning" }
+
+function Tools.Perf.Shed()
+	local off = {}
+	for _, key in ipairs(Tools.Perf.Sheddable) do
+		if Settings[key] == true then
+			Settings[key] = false
+			off[#off + 1] = key
+			local flag = Tools.FarmKit.Flags and Tools.FarmKit.Flags[key]
+			if flag then
+				Tools.FarmKit.SyncFlags({ [flag] = false })
+			end
+		end
+	end
+	Tools.Perf.ShedAt = tick()
+	if #off > 0 then
+		Tools.FarmKit.Say("🩺 Performance",
+			"Client was falling behind — switched off: " .. table.concat(off, ", ") .. ". Turn them back on when it recovers.", 10)
+		Tools.Log.Add("WARN", "Perf shed: " .. table.concat(off, ", "))
+	end
+	return off
+end
+
 --// ---- 🌊 Sea Lairs ---------------------------------------------------------------
 Tools.Lair = Tools.Lair or { State = "idle", ClearedAt = 0, Target = nil }
 
@@ -6018,6 +6151,24 @@ function Tools.Lair.Step()
 		return
 	end
 	Tools.Lair.Target = Settings.LairTarget
+	-- Only scan for mobs when we are plausibly at the lair: a full-tree search every tick is what
+	-- turns "auto lair" into a stutter on a phone.
+	local island = Tools.Utility.FindIsland(lair.island)
+	local hrp = GetRoot()
+	local nearLair = true
+	if island and hrp then
+		local islandPart = ModelPart(island)
+		if islandPart and (islandPart.Position - hrp.Position).Magnitude > 400 then
+			nearLair = false
+			Tools.Lair.State = "travelling to " .. tostring(lair.island)
+			pcall(function()
+				Tools.Safe.Go(islandPart.Position + Vector3.new(0, 20, 0), { noSkyHop = true, timeout = 20 })
+			end)
+		end
+	end
+	if not nearLair then
+		return
+	end
 	local mob, part = Tools.Lair.FindMob(lair)
 	if mob then
 		Tools.Lair.ClearedAt = 0
@@ -6059,7 +6210,7 @@ function Tools.Lair.Loop()
 		if Settings.LairAuto and not Settings.Paused then
 			SetStatus("🌊 Sea Lair: " .. tostring(Tools.Lair.State) .. " · " .. tostring(Settings.LairTarget))
 		end
-		task.wait(1.5)
+		task.wait(Tools.Perf and Tools.Perf.Low and 3 or 2)
 	end
 end
 
@@ -7403,7 +7554,18 @@ function Tools.Hit.WantedPlayer(plr)
 	return hum ~= nil and hum.Health > 0
 end
 
-function Tools.Hit.Enumerate(includePlayers)
+-- Cached enemy enumeration. Every combat loop asks this question ("who is around me?"), and the answer
+-- only changes a few times a second. Caching here is what keeps a phone from walking the workspace
+-- dozens of times per second.
+Tools.Hit.Cache = Tools.Hit.Cache or { At = 0, Key = nil, List = {} }
+
+function Tools.Hit.Enumerate(includePlayers, force)
+	local now = tick()
+	local key = includePlayers and "players" or "mobs"
+	local ttl = (Tools.Perf and Tools.Perf.Low) and 0.9 or 0.3
+	if not force and Tools.Hit.Cache.Key == key and (now - (Tools.Hit.Cache.At or 0)) < ttl then
+		return Tools.Hit.Cache.List or {}
+	end
 	local out = {}
 	local seen = {}
 	local function add(model, plr)
@@ -7445,6 +7607,9 @@ function Tools.Hit.Enumerate(includePlayers)
 			end
 		end
 	end
+	Tools.Hit.Cache.Key = key
+	Tools.Hit.Cache.At = now
+	Tools.Hit.Cache.List = out
 	return out
 end
 
@@ -7725,17 +7890,40 @@ function Tools.Combat.ApplyPreset(name)
 end
 
 -- Enemies inside `range`, nearest first, filtered exactly like the aura does.
+-- ONE scan serves every combat loop (aura, fast attack, ken, aimbot): the old code walked the whole
+-- workspace in each loop, and the aimbot alone did that 33 times a second, which is what made the
+-- client stutter on a phone. `Tools.Combat.Scan` refreshes at most every `ScanInterval` seconds.
+Tools.Combat.Scan = Tools.Combat.Scan or { At = 0, Raw = {}, Scans = 0 }
+
+function Tools.Combat.ScanInterval()
+	local base = Tools.Num(Settings.CombatScanInterval, 0.3)
+	if Tools.Perf and Tools.Perf.Low then
+		return math.max(base * 3, 0.9) -- slow client: scan far less often
+	end
+	return math.max(0.1, base)
+end
+
 function Tools.Combat.Targets(range)
+	local now = tick()
+	local interval = Tools.Combat.ScanInterval()
+	if now - (Tools.Combat.Scan.At or 0) >= interval then
+		Tools.Combat.Scan.At = now
+		Tools.Combat.Scan.Scans = (Tools.Combat.Scan.Scans or 0) + 1
+		Tools.Combat.Scan.Raw = Tools.Hit.Enumerate(Settings.AuraPlayers ~= false)
+	end
 	local out = {}
 	local hrp = GetRoot()
 	if not hrp then
 		return out
 	end
 	range = Tools.Num(range, Tools.Num(Settings.KillAuraRange, 80))
-	for _, entry in ipairs(Tools.Hit.Enumerate(Settings.AuraPlayers ~= false)) do
-		local distance = (entry.hrp.Position - hrp.Position).Magnitude
-		if distance <= range and Tools.Survival.Allowed(entry.model) then
-			table.insert(out, { model = entry.model, hrp = entry.hrp, distance = distance })
+	for _, entry in ipairs(Tools.Combat.Scan.Raw or {}) do
+		local root = entry.hrp
+		if root and root.Parent ~= nil then
+			local distance = (root.Position - hrp.Position).Magnitude
+			if distance <= range and Tools.Survival.Allowed(entry.model) then
+				table.insert(out, { model = entry.model, hrp = root, distance = distance })
+			end
 		end
 	end
 	table.sort(out, function(a, b)
@@ -7764,7 +7952,13 @@ end
 
 function Tools.Combat.Interval()
 	local rate = math.clamp(Tools.Num(Settings.FastAttackRate, 3), 1, 10)
-	return math.max(0.02, 0.45 / rate)
+	-- A hard floor: below ~0.07 s the client is only queuing packets, and on a phone that reads as a
+	-- freeze. 10× still lands ~14 swings a second, which is more than the game's own cooldown.
+	local interval = math.max(0.07, 0.45 / rate)
+	if Tools.Perf and Tools.Perf.Low then
+		interval = interval * 2
+	end
+	return interval
 end
 
 function Tools.Combat.FastAttackLoop()
@@ -7996,7 +8190,9 @@ function Tools.Combat.AimbotLoop()
 	while Alive() do
 		if Settings.Aimbot and not Settings.Paused and not OnBreak and not Escaping then
 			pcall(Tools.Combat.AimbotTick)
-			task.wait(0.03)
+			-- 33 camera writes a second is fine on a PC; on a client the guard has flagged as slow,
+			-- half of that still tracks a moving target smoothly.
+			task.wait(Tools.Perf and Tools.Perf.Low and 0.08 or 0.03)
 		else
 			Tools.Combat.Locked = nil
 			task.wait(0.2)
@@ -11965,6 +12161,19 @@ InfoTab:AddButton({
 
 InfoTab:AddSection("🩺 Diagnostics")
 local diagPara = InfoTab:AddParagraph("Health check", "Checking...")
+pcall(function()
+	local perfPara = InfoTab:AddParagraph("🩺 Performance", "measuring…")
+	task.spawn(function()
+		while Alive() do
+			pcall(function()
+				if perfPara and perfPara.SetTitle then
+					perfPara:SetTitle("🩺 Performance — " .. Tools.Perf.Text())
+				end
+			end)
+			task.wait(3)
+		end
+	end)
+end)
 InfoTab:AddButton({
 	Name = "📋 Copy Diagnostics Report",
 	Description = "Copies the health report. Paste it in Discord when a feature doesn't work.",
@@ -17095,6 +17304,7 @@ task.spawn(Supervise, "Auto buy", Tools.Utility.BuyLoop)
 task.spawn(Supervise, "Auto Saber", Tools.Utility.SaberLoop)
 task.spawn(Supervise, "Race machine", Tools.Utility.RaceLoop)
 task.spawn(Supervise, "Sea Lair", Tools.Lair.Loop)
+task.spawn(Supervise, "Perf guard", Tools.Perf.Loop)
 task.spawn(Supervise, "Staff watch", StaffWatchLoop)
 task.spawn(Supervise, "Session refresh", SessionRefreshLoop)
 task.spawn(Supervise, "FPS watch", FPSWatchLoop)
