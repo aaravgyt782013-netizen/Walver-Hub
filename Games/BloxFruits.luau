@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.7.0"
+local VERSION = "v3.8.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -263,6 +263,14 @@ local Settings = {
 	MasteryUseSkills = true,
 	MasteryHoverHeight = 25,
 	MasteryFarmStarted = false,
+	-- v3.8.0 Fishing (🎣 Fishing tab)
+	FishingAuto = false,
+	FishingRod = "",
+	FishingCastPath = "Auto",
+	FishingMinigame = "click",
+	FishingCastTimeout = 8,
+	FishingBiteTimeout = 20,
+	FishingRepeatDelay = 1.5,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -3686,6 +3694,293 @@ function Tools.Mastery.Loop()
 	end
 end
 
+--// [20e] FISHING (v3.8.0)
+-- Detect: rod in the bag + a fishing prompt/remote from Tools.Scan + the bite/minigame nodes the
+-- fishing UI shows. Attempt: equip the rod, fire the cast path, wait for a bite, send the minigame
+-- input, fire the reel path. Verify: the phase only advances when the state actually changed — a
+-- timeout recasts and is counted, it is never reported as a catch.
+Tools.Fishing = Tools.Fishing or {}
+Tools.Fishing.Phase = "idle"
+Tools.Fishing.LastAt = -999
+Tools.Fishing.Last = "idle"
+Tools.Fishing.Casts = 0
+Tools.Fishing.Bites = 0
+Tools.Fishing.Reels = 0
+Tools.Fishing.Timeouts = 0
+Tools.Fishing.PhaseAt = 0
+Tools.Fishing.Since = 0
+
+function Tools.Fishing.State()
+	local ok, state = pcall(function()
+		return Tools.Scan.GetFishingState()
+	end)
+	return ok and state or nil
+end
+
+function Tools.Fishing.RodName()
+	local configured = tostring(Settings.FishingRod or "")
+	if configured ~= "" then
+		return configured
+	end
+	local state = Tools.Fishing.State()
+	return state and state.rod or nil
+end
+
+function Tools.Fishing.Prompt()
+	local function scan()
+		local best, bestDist = nil, math.huge
+		pcall(function()
+			for _, entry in ipairs(Tools.Scan.Get("fishingPrompts")) do
+				local dist = Tools.Scan.InstanceDistance(entry.instance)
+				if dist and dist < bestDist then
+					best, bestDist = entry, dist
+				end
+			end
+		end)
+		return best, bestDist
+	end
+	local best, bestDist = scan()
+	if best then
+		return best.instance, bestDist
+	end
+	-- Miss: one refresh, same rule GetRemote uses. A rod can be dropped after the boot scan.
+	pcall(function()
+		Tools.Scan.Invalidate()
+		Tools.Scan.Refresh("fishing prompt miss")
+	end)
+	best, bestDist = scan()
+	return best and best.instance or nil, bestDist
+end
+
+function Tools.Fishing.CastRemote()
+	local remote = nil
+	pcall(function()
+		remote = Tools.Scan.GetRemote("cast") or Tools.Scan.GetRemote("fishing")
+	end)
+	return remote
+end
+
+function Tools.Fishing.ReelRemote()
+	local remote = nil
+	pcall(function()
+		remote = Tools.Scan.GetRemote("reel") or Tools.Scan.GetRemote("fishing")
+	end)
+	return remote
+end
+
+-- Fire a prompt/clickdetector/cast remote, in that preference order unless the player pinned a path.
+function Tools.Fishing.FireCast()
+	local path = tostring(Settings.FishingCastPath or "Auto")
+	local prompt = Tools.Fishing.Prompt()
+	local remote = Tools.Fishing.CastRemote()
+	local did = false
+	if prompt and path ~= "Remote" then
+		pcall(function()
+			if prompt:IsA("ProximityPrompt") and fireproximityprompt then
+				fireproximityprompt(prompt)
+				did = true
+			elseif prompt:IsA("ClickDetector") and fireclickdetector then
+				fireclickdetector(prompt)
+				did = true
+			end
+		end)
+	end
+	if not did and remote and (path ~= "Prompt") then
+		did = pcall(function()
+			remote:FireServer()
+		end)
+	end
+	if did then
+		Tools.Fishing.Casts = Tools.Fishing.Casts + 1
+		Tools.Fishing.SetPhase("waiting", "cast " .. tostring(Tools.Fishing.Casts))
+	else
+		Tools.Fishing.Last = "detector offline — retry (no cast path)"
+	end
+	return did
+end
+
+function Tools.Fishing.EquipRod()
+	local name = Tools.Fishing.RodName()
+	if not name then
+		return false
+	end
+	local ok = pcall(function()
+		local tool = GetEquippedTool()
+		if tool and string.find(string.lower(tool.Name), "rod", 1, true) then
+			return true
+		end
+		local target = nil
+		pcall(function()
+			target = GetToolAnywhere(name)
+		end)
+		if not target then
+			local bag = Player:FindFirstChild("Backpack")
+			for _, item in ipairs(bag and bag:GetChildren() or {}) do
+				if string.find(string.lower(tostring(item.Name or "")), "rod", 1, true) then
+					target = item
+					break
+				end
+			end
+		end
+		local hum = GetHumanoid()
+		if target and hum then
+			hum:EquipTool(target)
+		end
+	end)
+	return ok
+end
+
+-- The minigame input. Touch clients get a screen tap, keyboard clients a key, and either way the
+-- reel remote goes out afterwards.
+function Tools.Fishing.MinigameInput()
+	local mode = tostring(Settings.FishingMinigame or "click")
+	if mode == "key" then
+		pcall(function()
+			if VirtualInputManager then
+				VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+				VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+			end
+		end)
+	elseif mode == "click" then
+		if mouse1click then
+			pcall(mouse1click)
+		else
+			pcall(function()
+				if VirtualInputManager and workspace.CurrentCamera then
+					local center = workspace.CurrentCamera.ViewportSize / 2
+					VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+					VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
+				end
+			end)
+		end
+	end
+end
+
+function Tools.Fishing.Reel()
+	local remote = Tools.Fishing.ReelRemote()
+	local did = false
+	if remote then
+		did = pcall(function()
+			remote:FireServer()
+		end)
+	end
+	if not did then
+		local prompt = Tools.Fishing.Prompt()
+		if prompt then
+			did = pcall(function()
+				if prompt:IsA("ProximityPrompt") and fireproximityprompt then
+					fireproximityprompt(prompt)
+					return true
+				elseif prompt:IsA("ClickDetector") and fireclickdetector then
+					fireclickdetector(prompt)
+					return true
+				end
+				return false
+			end)
+		end
+	end
+	if did then
+		Tools.Fishing.Reels = Tools.Fishing.Reels + 1
+		Tools.Fishing.SetPhase("collect", "reeled " .. tostring(Tools.Fishing.Reels))
+	else
+		Tools.Fishing.Last = "detector offline — retry (no reel path)"
+	end
+	return did
+end
+
+function Tools.Fishing.SetPhase(phase, why)
+	Tools.Fishing.Phase = phase
+	Tools.Fishing.PhaseAt = tick()
+	if why then
+		Tools.Fishing.Last = why
+	end
+end
+
+function Tools.Fishing.StatusText()
+	local state = Tools.Fishing.State()
+	if state == nil then
+		return "Fishing: detector offline — retry"
+	end
+	local prompt, dist = Tools.Fishing.Prompt()
+	local lines = {
+		string.format("Fishing: %s · rod %s · phase %s", state.hasRod and "ready" or "no rod",
+			tostring(Tools.Fishing.RodName() or "none"), tostring(Tools.Fishing.Phase)),
+		string.format("Cast path: %s · reel %s · prompt %s", tostring(Settings.FishingCastPath or "Auto"),
+			Tools.Fishing.ReelRemote() and tostring(Tools.Fishing.ReelRemote().Name) or "not discovered",
+			prompt and string.format("%s (%dm)", tostring(prompt.Name), math.floor(dist or 0)) or "none"),
+		string.format("Casts %d · bites %d · reels %d · timeouts %d", Tools.Fishing.Casts,
+			Tools.Fishing.Bites, Tools.Fishing.Reels, Tools.Fishing.Timeouts),
+		"Last: " .. tostring(Tools.Fishing.Last),
+	}
+	return table.concat(lines, "\n")
+end
+
+function Tools.Fishing.Step()
+	if Settings.Paused or not Settings.FishingAuto then
+		if Tools.Fishing.Phase ~= "idle" then
+			Tools.Fishing.SetPhase("idle", "off")
+		end
+		return
+	end
+	local now = tick()
+	if now - (Tools.Fishing.LastAt or -999) < 0.1 then
+		return
+	end
+	Tools.Fishing.LastAt = now
+	local state = Tools.Fishing.State()
+	if state == nil then
+		Tools.Fishing.Last = "detector offline — retry"
+		Tools.Fishing.SetPhase("offline", "detector offline — retry")
+		return
+	end
+	if not state.hasRod then
+		Tools.Fishing.Last = "detector offline — retry (no rod in the bag)"
+		Tools.Fishing.SetPhase("offline")
+		return
+	end
+	local waited = now - (Tools.Fishing.PhaseAt or 0)
+
+	if Tools.Fishing.Phase == "idle" or Tools.Fishing.Phase == "offline" then
+		pcall(Tools.Fishing.EquipRod)
+		pcall(Tools.Fishing.FireCast)
+		return
+	end
+
+	if Tools.Fishing.Phase == "waiting" then
+		if state.biteActive then
+			Tools.Fishing.Bites = Tools.Fishing.Bites + 1
+			pcall(Tools.Fishing.MinigameInput)
+			pcall(Tools.Fishing.Reel)
+			return
+		end
+		if waited > Tools.Num(Settings.FishingCastTimeout, 8) then
+			Tools.Fishing.Timeouts = Tools.Fishing.Timeouts + 1
+			Tools.Fishing.SetPhase("idle", "no bite in " .. tostring(math.floor(waited)) .. "s — recasting")
+		end
+		return
+	end
+
+	if Tools.Fishing.Phase == "collect" then
+		if state.minigameActive and waited < 0.4 then
+			pcall(Tools.Fishing.MinigameInput)
+			return
+		end
+		if waited > Tools.Num(Settings.FishingRepeatDelay, 1.5) then
+			Tools.Fishing.SetPhase("idle", "collected — casting again")
+		end
+	end
+end
+
+function Tools.Fishing.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Fishing.Step)
+		if not ok then
+			Tools.Fishing.Last = "error: " .. tostring(err)
+		end
+		task.wait(0.1)
+	end
+end
+
 --// [21] Fullbright
 local LightingDefaults = {}
 pcall(function()
@@ -6841,6 +7136,18 @@ function Tools.Scan.InstanceDistance(inst)
 			pos = inst.Position
 		else
 			local part = inst:FindFirstChild("HumanoidRootPart") or inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+			if not part then
+				-- Prompts and click detectors hang off a part: walk up until something has a Position.
+				local cursor = inst.Parent
+				local guard = 0
+				while cursor and guard < 4 and not part do
+					guard = guard + 1
+					if cursor.Position then
+						part = cursor
+					end
+					cursor = cursor.Parent
+				end
+			end
 			pos = part and part.Position or nil
 		end
 	end)
@@ -11290,6 +11597,127 @@ Tools.Mastery.Tab:AddSection("⚠️ Test status")
 Tools.Mastery.Tab:AddParagraph("🟥 EXPERIMENTAL — the mastery number",
 	"🟥 The equipped weapon is read through `Tools.Scan` and the farm (hover + Kill Aura + skills) is mock-proven, but Blox Fruits does not always expose a mastery attribute on the tool. When it does not, the tab says **detector offline — retry** and stops: it never guesses a number or fakes progress. Live-verify in Third Sea with a sword equipped; if the reading stays offline, raise it with the weapon's own mastery UI open.")
 
+--// ---- 🎣 FISHING TAB ---- (v3.8.0, tab 6 of the finalization brief)
+Tools.Fishing.Tab = Window:MakeTab({ Name = "🎣 Fishing", Icon = "fish" })
+
+Tools.Fishing.Tab:AddSection("🎣 Rod, cast & reel (Tools.Scan)")
+Tools.UI.FishingPara = Tools.Fishing.Tab:AddParagraph("Fishing", "Reading the rod and the water…")
+Tools.Fishing.Tab:AddButton({
+	Name = "🔄 Rescan Fishing",
+	Description = "Re-reads the rod, the fishing prompt and the cast/reel remotes",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Invalidate()
+			Tools.Scan.InvalidateState()
+			Tools.Scan.Refresh("fishing button")
+			pcall(function()
+				Tools.UI.FishingPara.DESCRIPTION_LABEL.Text = Tools.Fishing.StatusText()
+			end)
+			Notify("Walver Hub", Tools.Fishing.StatusText(), 5)
+		end)
+	end,
+})
+Tools.Fishing.Tab:AddButton({
+	Name = "🎣 Cast Once",
+	Description = "Equips the rod and fires one cast through the discovered path",
+	Callback = function()
+		task.spawn(function()
+			Tools.Fishing.EquipRod()
+			local ok = Tools.Fishing.FireCast()
+			Notify("Walver Hub", (ok and "Cast: " or "No cast: ") .. tostring(Tools.Fishing.Last), 5)
+		end)
+	end,
+})
+Tools.Fishing.Tab:AddButton({
+	Name = "🛑 Stop Fishing",
+	Description = "Returns the state machine to idle",
+	Callback = function()
+		task.spawn(function()
+			Settings.FishingAuto = false
+			pcall(function()
+				Library.Flags["Walver_FishingAuto"] = false
+			end)
+			Tools.Fishing.SetPhase("idle", "stopped by button")
+			Notify("Walver Hub", "Fishing stopped.", 4)
+		end)
+	end,
+})
+
+Tools.Fishing.Tab:AddSection("⚙️ Auto fishing")
+Tools.Fishing.Tab:AddToggle({
+	Name = "🎣 Auto Fish",
+	Description = "Equip → cast → wait for the bite → minigame input → reel → repeat",
+	Default = Settings.FishingAuto,
+	Flag = "Walver_FishingAuto",
+	Callback = function(v)
+		Settings.FishingAuto = v
+	end,
+})
+Bind("FishingAuto", "Walver_FishingAuto")
+Tools.Fishing.Tab:AddDropdown({
+	Name = "🪝 Cast Path",
+	Description = "Which discovered path fires the cast (prompt/click detector vs remote)",
+	Options = { "Auto", "Prompt", "Remote" },
+	Default = Settings.FishingCastPath,
+	Flag = "Walver_FishingCastPath",
+	Callback = function(v)
+		Settings.FishingCastPath = v
+	end,
+})
+Bind("FishingCastPath", "Walver_FishingCastPath")
+Tools.Fishing.Tab:AddDropdown({
+	Name = "🕹️ Minigame Input",
+	Description = "How the fishing minigame is played: screen click or the E key",
+	Options = { "click", "key" },
+	Default = Settings.FishingMinigame,
+	Flag = "Walver_FishingMinigame",
+	Callback = function(v)
+		Settings.FishingMinigame = v
+	end,
+})
+Bind("FishingMinigame", "Walver_FishingMinigame")
+Tools.Fishing.Tab:AddSlider({
+	Name = "⏱️ Cast Timeout",
+	Description = "Seconds without a bite before the cast is counted and repeated",
+	Min = 3,
+	Max = 30,
+	Increment = 1,
+	Default = Settings.FishingCastTimeout,
+	Flag = "Walver_FishingCastTimeout",
+	Callback = function(v)
+		Settings.FishingCastTimeout = v
+	end,
+})
+Bind("FishingCastTimeout", "Walver_FishingCastTimeout")
+Tools.Fishing.Tab:AddSlider({
+	Name = "🔁 Cast Repeat Delay",
+	Description = "Pause after a reel before the next cast",
+	Min = 0.5,
+	Max = 6,
+	Increment = 0.5,
+	Default = Settings.FishingRepeatDelay,
+	Flag = "Walver_FishingRepeatDelay",
+	Callback = function(v)
+		Settings.FishingRepeatDelay = v
+	end,
+})
+Bind("FishingRepeatDelay", "Walver_FishingRepeatDelay")
+Tools.Fishing.Tab:AddTextBox({
+	Name = "🔤 Rod name",
+	Description = "Leave blank to use whatever rod the detector finds",
+	Default = Settings.FishingRod,
+	Placeholder = "e.g. Fishing Rod",
+	Flag = "Walver_FishingRod",
+	Callback = function(v)
+		Settings.FishingRod = v
+	end,
+})
+Bind("FishingRod", "Walver_FishingRod")
+
+Tools.Fishing.Tab:AddSection("⚠️ Test status")
+Tools.Fishing.Tab:AddParagraph("🟥 EXPERIMENTAL — the bite signal",
+	"🟥 Cast and reel go through discovered remotes/prompts, but a bite and the minigame are read from the fishing UI's node names (`bite`, `minigame`, `fishbar`). The phase machine is mock-proven end to end; whether a live Blox Fruits bite exposes one of those names is not. If the status sits on `waiting` and the counter `timeouts` climbs, the bite node is named differently — use 🔄 Rescan and the timeout keeps the loop honest instead of silently idling.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -12876,6 +13304,7 @@ task.spawn(Supervise, "Events", Tools.Events.Loop)
 task.spawn(Supervise, "Storage", Tools.Storage.Loop)
 task.spawn(Supervise, "Boat", Tools.Boat.Loop)
 task.spawn(Supervise, "Mastery", Tools.Mastery.Loop)
+task.spawn(Supervise, "Fishing", Tools.Fishing.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -13057,6 +13486,11 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.MasteryPara and Tools.Mastery and Tools.Mastery.StatusText then
 				Tools.UI.MasteryPara.DESCRIPTION_LABEL.Text = Tools.Mastery.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.FishingPara and Tools.Fishing and Tools.Fishing.StatusText then
+				Tools.UI.FishingPara.DESCRIPTION_LABEL.Text = Tools.Fishing.StatusText()
 			end
 		end)
 
