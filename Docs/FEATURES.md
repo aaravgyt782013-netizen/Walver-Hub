@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.0.0)
+# Walver Hub — every GUI feature (v3.1.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **13 tabs**, **219 interactive controls** in the Third Sea (**218** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 59 section headers and 26 live info blocks (**27** in First/Second — the 🍰 Cake Prince Progress block is the placeholder shown outside the Third Sea).
-- What the running hub builds: 85 toggles · 53 buttons · 45 sliders · 17 dropdowns · 19 text boxes.
+- **13 tabs**, **221 interactive controls** in the Third Sea (**220** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 60 section headers and 26 live info blocks (**27** in First/Second).
+- What the running hub builds: 85 toggles · 54 buttons · 46 sliders · 17 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -26,8 +26,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🛒 Shop | 0 | 2 | 0 | 1 | 0 | 2 |
 | 🔧 Misc | 3 | 3 | 1 | 0 | 0 | 2 |
 | 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
-| ⚙️ Settings | 6 | 11 | 6 | 5 | 8 | 8 |
-| **Total** | **85** | **53** | **45** | **17** | **19** | **59** |
+| ⚙️ Settings | 6 | 12 | 7 | 5 | 8 | 9 |
+| **Total** | **85** | **54** | **46** | **17** | **19** | **60** |
 
 ---
 
@@ -526,6 +526,13 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🔘 **📤 Export Config To Clipboard** — JSON (schema 2) copied to clipboard - paste it anywhere to back it up
 - 🔘 **📥 Import Config From Clipboard** — Accepts schema 3, 2 and 1 JSON and migrates old keys; re-execute to apply everything
 - 🔘 **♻️ Reset All Settings** — Restores every shipped default and clears profiles, keybinds and waypoints
+
+### 🔎 Feature detection (Tools.Scan)
+
+> *live info block*
+
+- 🎚️ **⏱️ Scan Interval (s)** — How often names are re-discovered. Lower = faster self-heal, more work *(15–300, step 5; default 60)*
+- 🔘 **🔄 Rescan Now** — Re-walks the game surface and refreshes every detector bucket
 
 ### ⌨️ Keybinds
 

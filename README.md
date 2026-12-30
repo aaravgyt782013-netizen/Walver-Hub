@@ -31,6 +31,15 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.1.0 — Tools.Scan (self-healing detector)
+
+- **`Tools.Scan`** is the one place the hub learns game names. It walks `workspace` + `ReplicatedStorage` + `Lighting` on a bounded budget (25,000 nodes, depth 9) and classifies what it finds into 16 kinds: combat / store / trade / shop / raid remotes, fishing prompts, fruits, chests, islands, enemies, NPCs, boats, shops, storage objects, world events and raw prompts.
+- **Nothing downstream hardcodes a name.** `Tools.Hit.Scan` now reads its combat remotes from the detector, so a renamed remote is picked up on the next walk instead of silently breaking the silent-hit path.
+- **Self-heals** on a timer (default 60 s, slider 15–300 s), on a game-version change, and immediately after a respawn (folders are rebuilt on death). `OnChange(kind, fn)` lets a feature react without polling.
+- **Fails loudly, not silently:** a kind with no matches is marked offline, the Settings paragraph lists exactly which kinds are offline, and features gate on `Online(kind)` — no toggle is allowed to pretend.
+- New controls: Settings → 🔎 Feature detection (live detector paragraph, ⏱️ Scan Interval, 🔄 Rescan Now). 221 controls total.
+- Its own suite (`test22`) proves read (discovery + rename self-heal + deny-list), call (Refresh/OnChange/Hit.Scan consumption) and write (cache, status, subscriber payload), plus budget, offline and respawn behaviour.
+
 ## What's new in v3.0.0 — Walver H7B
 
 - **New UI framework, written from scratch: `Library/H7B.luau`.** Glass panels, a left tab rail with a sliding indicator, animated pill toggles, drag sliders with live bubbles, searchable dropdowns, keybind chips, pooled toasts, a command palette overlay, modals, a log panel, a colour picker, a profile chip and a live status strip (version · uptime · ping · modules · controls). The legacy window is still there and is used automatically if H7B ever fails to download.

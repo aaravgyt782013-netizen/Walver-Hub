@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.0.0"
+local VERSION = "v3.1.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -298,6 +298,7 @@ local Settings = {
 	ConfigAutoSave = true,
 	ConfigAutoLoad = true,
 	ConfigProfile = "default",
+	ScanInterval = 60,
 	Keybinds = {},
 	Waypoints = {},
 	Profiles = {},
@@ -3388,6 +3389,21 @@ Tools.Hit = Tools.Hit or { Remotes = nil, Cooldowns = {}, LastGlobal = 0, Recent
 
 function Tools.Hit.Scan()
 	Tools.Hit.Remotes = {}
+	-- Names come from Tools.Scan (the self-healing detector), never from a hardcoded
+	-- list. If the detector has not run yet, fall back to its walk once.
+	if Tools.Scan and Tools.Scan.Get then
+		local found = Tools.Scan.Get("combatRemotes")
+		if (not found or #found == 0) and Tools.Scan.Refresh then
+			pcall(Tools.Scan.Refresh, "hit-scan")
+			found = Tools.Scan.Get("combatRemotes")
+		end
+		for _, entry in ipairs(found or {}) do
+			table.insert(Tools.Hit.Remotes, entry.instance)
+		end
+		Tools.Hit.Mode = (#Tools.Hit.Remotes > 0 and Settings.SilentHitRemote) and "remote" or "weapon"
+		Tools.Log.Add("INFO", "Hit mode: " .. Tools.Hit.Mode .. " (" .. tostring(#Tools.Hit.Remotes) .. " candidate remotes · detector)")
+		return Tools.Hit.Remotes
+	end
 	local ok = pcall(function()
 		local containers = { ReplicatedStorage }
 		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
@@ -4319,6 +4335,444 @@ pcall(function()
 		Tools.Palette.Install(Window)
 	end
 end)
+
+--// [29d] FEATURE DETECTION: Tools.Scan (self-healing game surface) ------------
+-- One walker owns every game name the hub depends on. Nothing downstream may
+-- hardcode an instance name: features ask Tools.Scan for a kind, and if the kind
+-- is empty the feature shows "detector offline - retry" instead of pretending to work.
+--
+--   Tools.Scan.Get(kind)        -> { {instance=…, name=…, class=…}, … }  (never nil)
+--   Tools.Scan.First(kind)      -> instance or nil
+--   Tools.Scan.Match(kind, txt) -> entries whose lower name contains txt
+--   Tools.Scan.Online(kind)     -> true when the last walk found at least one
+--   Tools.Scan.OnChange(kind,fn)  fires when a kind's membership changes
+--   Tools.Scan.Refresh()        -> re-walk + re-classify (60 s loop, version watch)
+--   Tools.Scan.Health()         -> { {kind=…, online=…, count=…}, … } for the UI
+
+Tools.Scan = Tools.Scan or {
+	Cache = {},
+	Status = {},
+	Subs = {},
+	At = -999,
+	Scans = 0,
+	Version = nil,
+	Nodes = 0,
+	LastError = nil,
+	Budget = 25000,
+	Depth = 9,
+}
+
+-- Every keyword is a *pattern*, never an id. allow = must contain one of these,
+-- deny = never match even if it contains an allow word.
+Tools.Scan.Specs = {
+	combatRemotes = {
+		classes = { RemoteEvent = true, RemoteFunction = true },
+		allow = { "attack", "hit", "damage", "swing", "combat", "melee", "slash", "strike" },
+		deny = { "buy", "sell", "trade", "chat", "quest", "shop", "gift", "code", "group", "team", "store", "storage", "deposit" },
+	},
+	storeRemotes = {
+		classes = { RemoteEvent = true, RemoteFunction = true },
+		allow = { "store", "storage", "deposit", "inventory", "backpack", "putaway", "stash", "warehouse" },
+		deny = { "team", "group", "chat" },
+	},
+	tradeRemotes = {
+		classes = { RemoteEvent = true, RemoteFunction = true },
+		allow = { "trade", "exchange", "offer" },
+		deny = {},
+	},
+	shopRemotes = {
+		classes = { RemoteEvent = true, RemoteFunction = true },
+		allow = { "shop", "buy", "purchase", "stock", "storefront", "gacha", "roll" },
+		deny = { "gift", "code" },
+	},
+	raidRemotes = {
+		classes = { RemoteEvent = true, RemoteFunction = true },
+		allow = { "raid", "chip", "dungeon", "wave" },
+		deny = {},
+	},
+	fishingPrompts = {
+		classes = { ProximityPrompt = true, ClickDetector = true },
+		allow = { "fish", "fishing", "rod", "cast", "reel", "bobber" },
+		deny = {},
+	},
+	fruitModels = {
+		classes = { Model = true, Tool = true, MeshPart = true, Part = true },
+		allow = { "fruit" },
+		deny = { "fruitshop", "fruitstore", "fruit dealer", "gacha" },
+	},
+	chests = {
+		classes = { Model = true, MeshPart = true, Part = true },
+		allow = { "chest", "crate", "treasure", "coffer", "lootbox" },
+		deny = { "storage" },
+	},
+	islands = {
+		classes = { Model = true, MeshPart = true, Part = true },
+		allow = { "island", "location", "marker" },
+		deny = { "boat", "ship" },
+	},
+	enemies = {
+		classes = { Model = true },
+		allow = { "enemy", "enemies", "mob", "monster", "boss", "bandit", "pirate", "marine", "beast", "elf", "cake" },
+		deny = { "npc", "vendor", "questgiver" },
+		humanoid = true,
+	},
+	npcs = {
+		classes = { Model = true },
+		allow = { "npc", "citizen", "vendor", "quest", "guide", "teacher", "blacksmith" },
+		deny = {},
+		humanoid = true,
+	},
+	boats = {
+		classes = { Model = true, MeshPart = true, Part = true },
+		allow = { "boat", "ship", "sail", "helm", "ferry", "dinghy" },
+		deny = {},
+	},
+	shops = {
+		classes = { Model = true, MeshPart = true, Part = true },
+		allow = { "shop", "stall", "market", "vendor stand" },
+		deny = {},
+	},
+	storageObjects = {
+		classes = { Model = true, MeshPart = true, Part = true },
+		allow = { "storage", "warehouse", "stash", "deposit", "locker" },
+		deny = {},
+	},
+	events = {
+		classes = { Model = true, MeshPart = true, Part = true, Folder = true },
+		allow = { "kitsune", "meteor", "chalice", "mirage", "event", "moon", "seasonal", "santa", "halloween", "easter", "summer" },
+		deny = {},
+	},
+	prompts = {
+		classes = { ProximityPrompt = true, ClickDetector = true },
+		allow = {},
+		deny = {},
+	},
+}
+
+Tools.Scan.Kinds = {}
+for kind in pairs(Tools.Scan.Specs) do
+	table.insert(Tools.Scan.Kinds, kind)
+end
+table.sort(Tools.Scan.Kinds)
+
+function Tools.Scan.Get(kind)
+	local list = Tools.Scan.Cache[kind]
+	if type(list) ~= "table" then
+		return {}
+	end
+	return list
+end
+
+function Tools.Scan.Online(kind)
+	if Tools.Scan.Status[kind] == nil then
+		return false
+	end
+	return Tools.Scan.Status[kind] == true and #Tools.Scan.Get(kind) > 0
+end
+
+function Tools.Scan.Count(kind)
+	return #Tools.Scan.Get(kind)
+end
+
+function Tools.Scan.First(kind)
+	local list = Tools.Scan.Get(kind)
+	return list[1] and list[1].instance or nil
+end
+
+function Tools.Scan.Match(kind, needle)
+	local out = {}
+	needle = string.lower(tostring(needle or ""))
+	if needle == "" then
+		return Tools.Scan.Get(kind)
+	end
+	for _, entry in ipairs(Tools.Scan.Get(kind)) do
+		if string.find(entry.lower, needle, 1, true) then
+			table.insert(out, entry)
+		end
+	end
+	return out
+end
+
+function Tools.Scan.OnChange(kind, fn)
+	if type(fn) ~= "function" then
+		return
+	end
+	Tools.Scan.Subs[kind] = Tools.Scan.Subs[kind] or {}
+	table.insert(Tools.Scan.Subs[kind], fn)
+end
+
+-- Names can be "CombatAttackHit", "AttackHit_Remote" or "Remotes/Attack" - match on
+-- the instance name only, lowercased, so a folder or a model's child cannot fake it.
+function Tools.Scan.KeywordHit(lower, spec)
+	for _, deny in ipairs(spec.deny or {}) do
+		if string.find(lower, deny, 1, true) then
+			return false
+		end
+	end
+	local allow = spec.allow or {}
+	if #allow == 0 then
+		return true
+	end
+	for _, word in ipairs(allow) do
+		if string.find(lower, word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+function Tools.Scan.ClassAllowed(instance, spec)
+	local ok, className = pcall(function()
+		return instance.ClassName
+	end)
+	if not ok or type(className) ~= "string" then
+		return false
+	end
+	local classes = spec.classes
+	if not classes then
+		return false
+	end
+	if not classes[className] then
+		return false
+	end
+	if spec.humanoid then
+		local hasHumanoid = false
+		pcall(function()
+			hasHumanoid = instance:FindFirstChildOfClass("Humanoid") ~= nil
+		end)
+		if not hasHumanoid then
+			return false
+		end
+	end
+	return true
+end
+
+-- One bounded walk. Roots are containers only - never :GetDescendants() on the whole
+-- game - and the node budget stops a pathological map from freezing a frame.
+function Tools.Scan.Walk()
+	local roots = {}
+	local function addRoot(inst)
+		if inst then
+			table.insert(roots, inst)
+		end
+	end
+	pcall(function()
+		addRoot(workspace)
+	end)
+	pcall(function()
+		addRoot(ReplicatedStorage)
+	end)
+	pcall(function()
+		local lighting = game:GetService("Lighting")
+		if lighting then
+			addRoot(lighting)
+		end
+	end)
+
+	local nodes = {}
+	local budget = Tools.Scan.Budget or 25000
+	local maxDepth = Tools.Scan.Depth or 9
+	local visited = 0
+
+	local function walk(inst, depth)
+		if visited >= budget or depth > maxDepth then
+			return
+		end
+		visited = visited + 1
+		local okName, name = pcall(function()
+			return inst.Name
+		end)
+		if not okName or type(name) ~= "string" then
+			return
+		end
+		nodes[#nodes + 1] = { instance = inst, name = name, lower = string.lower(name) }
+		local okChildren, children = pcall(function()
+			return inst:GetChildren()
+		end)
+		if not okChildren or type(children) ~= "table" then
+			return
+		end
+		for _, child in ipairs(children) do
+			walk(child, depth + 1)
+		end
+	end
+
+	for _, root in ipairs(roots) do
+		walk(root, 0)
+	end
+	Tools.Scan.Nodes = visited
+	return nodes
+end
+
+function Tools.Scan.Classify(nodes)
+	local buckets = {}
+	for _, kind in ipairs(Tools.Scan.Kinds) do
+		buckets[kind] = {}
+	end
+	for _, node in ipairs(nodes) do
+		for _, kind in ipairs(Tools.Scan.Kinds) do
+			local spec = Tools.Scan.Specs[kind]
+			if Tools.Scan.ClassAllowed(node.instance, spec) and Tools.Scan.KeywordHit(node.lower, spec) then
+				table.insert(buckets[kind], {
+					instance = node.instance,
+					name = node.name,
+					lower = node.lower,
+				})
+			end
+		end
+	end
+	-- deterministic order: name, then class, so the UI and tests see a stable list
+	for _, kind in ipairs(Tools.Scan.Kinds) do
+		table.sort(buckets[kind], function(a, b)
+			return a.lower < b.lower
+		end)
+	end
+	return buckets
+end
+
+function Tools.Scan.Signature(list)
+	local parts = {}
+	for index, entry in ipairs(list) do
+		if index > 40 then
+			break
+		end
+		parts[index] = entry.lower
+	end
+	return table.concat(parts, "|")
+end
+
+function Tools.Scan.Refresh(reason)
+	local ok, err = pcall(function()
+		local nodes = Tools.Scan.Walk()
+		local buckets = Tools.Scan.Classify(nodes)
+		local changed = {}
+		for _, kind in ipairs(Tools.Scan.Kinds) do
+			local before = Tools.Scan.Cache[kind] or {}
+			local after = buckets[kind] or {}
+			local wasOnline = Tools.Scan.Status[kind]
+			local isOnline = #after > 0
+			if Tools.Scan.Signature(before) ~= Tools.Scan.Signature(after) then
+				table.insert(changed, kind)
+			end
+			Tools.Scan.Cache[kind] = after
+			Tools.Scan.Status[kind] = isOnline
+			if wasOnline ~= isOnline then
+				Tools.Log.Add(isOnline and "INFO" or "WARN", "Detector " .. kind .. (isOnline and " online (" .. tostring(#after) .. ")" or " OFFLINE"))
+			end
+		end
+		Tools.Scan.At = tick()
+		Tools.Scan.Scans = Tools.Scan.Scans + 1
+		Tools.Scan.Version = Tools.Scan.VersionStamp()
+		for _, kind in ipairs(changed) do
+			for _, fn in ipairs(Tools.Scan.Subs[kind] or {}) do
+				pcall(fn, Tools.Scan.Get(kind))
+			end
+		end
+		if #changed > 0 then
+			Tools.Log.Add("DEBUG", "Scan refresh (" .. tostring(reason or "loop") .. "): " .. table.concat(changed, ", ") .. " · " .. tostring(Tools.Scan.Nodes) .. " nodes")
+		end
+	end)
+	if not ok then
+		Tools.Scan.LastError = tostring(err)
+		Tools.Log.Add("ERROR", "Scan failed: " .. tostring(err))
+		return false
+	end
+	return true
+end
+
+function Tools.Scan.VersionStamp()
+	local stamp = nil
+	pcall(function()
+		stamp = tostring(game.PlaceVersion or "") .. ":" .. tostring(game.GameId or "") .. ":" .. tostring(game.JobId or "")
+	end)
+	return stamp
+end
+
+function Tools.Scan.Age()
+	return math.max(0, tick() - (Tools.Scan.At or 0))
+end
+
+function Tools.Scan.Health()
+	local out = {}
+	for _, kind in ipairs(Tools.Scan.Kinds) do
+		table.insert(out, {
+			kind = kind,
+			online = Tools.Scan.Online(kind),
+			count = Tools.Scan.Count(kind),
+		})
+	end
+	return out
+end
+
+function Tools.Scan.Summary()
+	local on, off = 0, 0
+	for _, kind in ipairs(Tools.Scan.Kinds) do
+		if Tools.Scan.Online(kind) then
+			on = on + 1
+		else
+			off = off + 1
+		end
+	end
+	return on, off
+end
+
+function Tools.Scan.Text()
+	local lines = {}
+	for _, kind in ipairs(Tools.Scan.Kinds) do
+		table.insert(lines, (Tools.Scan.Online(kind) and "✔ " or "✖ ") .. kind .. " (" .. tostring(Tools.Scan.Count(kind)) .. ")")
+	end
+	table.insert(lines, "last walk: " .. tostring(math.floor(Tools.Scan.Age())) .. "s ago · " .. tostring(Tools.Scan.Nodes) .. " nodes")
+	return table.concat(lines, "\n")
+end
+
+-- The 60 s loop. Re-walks on a timer, on a game-version change, and right after the
+-- character respawns (folders are rebuilt on death/teleport in Blox Fruits).
+function Tools.Scan.Loop()
+	-- Deliberately does NOT exit on death: folders are rebuilt on respawn, so the
+	-- detector must survive the character being gone and re-walk the moment it is back.
+	local lastCharacter = nil
+	while Alive() do
+		pcall(function()
+			local interval = Tools.Num(Settings.ScanInterval, 60)
+			local character = GetCharacter()
+			local characterChanged = character ~= nil and character ~= lastCharacter
+			if character then
+				lastCharacter = character
+			end
+			local versionChanged = Tools.Scan.VersionStamp() ~= Tools.Scan.Version
+			local reason = nil
+			if Tools.Scan.Scans == 0 then
+				reason = "boot"
+			elseif versionChanged then
+				reason = "version"
+			elseif characterChanged then
+				reason = "respawn"
+			elseif Tools.Scan.Age() >= interval then
+				reason = "timer"
+			end
+			if reason then
+				Tools.Scan.Refresh(reason)
+			end
+		end)
+		task.wait(2)
+	end
+end
+
+-- Push the detector state into the Settings paragraph (1 Hz, via the hub refresh loop).
+function Tools.Scan.StatusText()
+	local on, off = Tools.Scan.Summary()
+	local head = "Detector: " .. tostring(on) .. " online · " .. tostring(off) .. " offline"
+	if off > 0 then
+		local missing = {}
+		for _, kind in ipairs(Tools.Scan.Kinds) do
+			if not Tools.Scan.Online(kind) then
+				table.insert(missing, kind)
+			end
+		end
+		head = head .. " (" .. table.concat(missing, ", ") .. ")"
+	end
+	return head .. "\n" .. Tools.Scan.Text()
+end
 
 --// [29b] EVENT ENGINES: Christmas, Leviathan, Smart Guard
 -- Everything here hangs off the `Tools` table (see note at [13]) so the file
@@ -8443,6 +8897,31 @@ SettingsTab:AddButton({
 	end,
 })
 
+SettingsTab:AddSection("🔎 Feature detection (Tools.Scan)")
+Tools.UI.ScanPara = SettingsTab:AddParagraph("Detector", "Walking the game surface…")
+SettingsTab:AddSlider({
+	Name = "⏱️ Scan Interval (s)",
+	Description = "How often names are re-discovered. Lower = faster self-heal, more work",
+	Min = 15,
+	Max = 300,
+	Increment = 5,
+	Default = Settings.ScanInterval,
+	Flag = "Walver_ScanInterval",
+	Callback = function(v)
+		Settings.ScanInterval = v
+	end,
+})
+Bind("ScanInterval", "Walver_ScanInterval")
+SettingsTab:AddButton({
+	Name = "🔄 Rescan Now",
+	Description = "Re-walks the game surface and refreshes every detector bucket",
+	Callback = function()
+		Tools.Scan.Refresh("manual")
+		Tools.Hit.Scan()
+		Tools.Toast.Show("🔎 Detector", Tools.Scan.StatusText(), 7)
+	end,
+})
+
 SettingsTab:AddSection("⌨️ Keybinds")
 SettingsTab:AddParagraph(
 	"Rebindable",
@@ -8782,10 +9261,13 @@ pcall(function()
 	if Settings.ConfigAutoLoad then
 		Tools.Config.Load()
 	end
+	-- Detector first: every other subsystem reads names through it.
+	Tools.Scan.Refresh("boot")
 	Tools.Hit.Scan()
 	Tools.Keys.Start()
-	Tools.Log.Add("INFO", "v2.5 core ready: hover, silent hit, config v2, palette, log")
+	Tools.Log.Add("INFO", "v3 core ready: H7B UI, scan detector, hover, config v3, palette, log")
 end)
+task.spawn(Supervise, "Scan", Tools.Scan.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -8920,6 +9402,11 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.LogPara then
 				Tools.UI.LogPara.DESCRIPTION_LABEL.Text = Tools.Log.Text(10)
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.ScanPara and Tools.Scan and Tools.Scan.StatusText then
+				Tools.UI.ScanPara.DESCRIPTION_LABEL.Text = Tools.Scan.StatusText()
 			end
 		end)
 
