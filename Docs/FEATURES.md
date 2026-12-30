@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.2.2)
+# Walver Hub — every GUI feature (v3.3.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **14 tabs**, **233 interactive controls** in the Third Sea (**232** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 64 section headers and 35 live info blocks.
-- What the running hub builds: 88 toggles · 58 buttons · 49 sliders · 19 dropdowns · 19 text boxes.
+- **15 tabs**, **240 interactive controls** in the Third Sea (**239** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 67 section headers and 39 live info blocks.
+- What the running hub builds: 90 toggles · 60 buttons · 51 sliders · 20 dropdowns · 19 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -28,7 +28,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | 🛡️ Safety | 14 | 2 | 6 | 1 | 5 | 8 |
 | ⚙️ Settings | 6 | 12 | 7 | 5 | 8 | 9 |
 | 🍒 Sniper | 3 | 4 | 3 | 2 | 0 | 4 |
-| **Total** | **88** | **58** | **49** | **19** | **19** | **64** |
+| 🌋 Events | 2 | 2 | 2 | 1 | 0 | 3 |
+| **Total** | **90** | **60** | **51** | **20** | **19** | **67** |
 
 ---
 
@@ -582,6 +583,35 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🔘 **🛒 Buy Best Stock Now** — One purchase attempt, then re-reads the stock to verify it worked
 > *live info block*
 
+> *live info block*
+
+
+### ⚠️ Test status
+
+> *live info block*
+
+
+---
+
+## 🌋 Events
+
+
+### 🌋 Live events (Tools.Scan)
+
+> *live info block*
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Events** — Forces a detector walk and re-reads the lighting state
+- 🔘 **🏃 Go To Nearest Event** — Walks to the closest detected event model (lighting-only events cannot be walked to)
+
+### 🔔 Alerts & travel
+
+- ☑️ **🔔 Alert On Event Spawn** — Toast + log the moment a Kitsune / Meteor / Chalice / Mirage spawn is discovered *(on by default)*
+- 📋 **🕯️ Event Filter** — Which events the list and alerts care about *(default "All")*
+- 🎚️ **📏 Alert Range** — Ignore events further away than this *(100–5000, step 100; default 1500)*
+- ☑️ **🏃 Walk To Events** — Keeps walking to the nearest event while one is in range *(off by default)*
+- 🎚️ **⏱️ Travel Cooldown (s)** — Minimum gap between two automatic walks *(5–60, step 5; default 10)*
 > *live info block*
 
 

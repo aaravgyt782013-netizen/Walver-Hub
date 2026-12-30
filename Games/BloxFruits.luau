@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.2.2"
+local VERSION = "v3.3.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -243,6 +243,11 @@ local Settings = {
 	SnipeBuy = false,
 	SnipeBuyPayload = "Name",
 	SnipeBuyCooldown = 5,
+	EventAlerts = true,
+	EventFilter = "All",
+	EventRange = 1500,
+	EventTravel = false,
+	EventTravelCooldown = 10,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -2640,6 +2645,242 @@ local function ESPLoop()
 			end
 			task.wait(2)
 		end
+	end
+end
+
+--// [19c] WORLD EVENTS (v3.3.0)
+-- Pure detection: Tools.Scan's `events` kind + Tools.Scan.GetLightingState() for moon windows, and
+-- Tools.Scan.WatchEvent() for spawn alerts. No remote is fired anywhere in this tab.
+Tools.Events = Tools.Events or {}
+Tools.Events.Alerts = 0
+Tools.Events.Last = "idle"
+Tools.Events.LastAlertAt = -999
+Tools.Events.Started = false
+Tools.Events.Keys = { "Kitsune", "Full Moon", "Meteor", "Chalice", "Mirage" }
+Tools.Events.Words = {
+	["Kitsune"] = { "kitsune", "shrine" },
+	["Full Moon"] = { "moon" },
+	["Meteor"] = { "meteor" },
+	["Chalice"] = { "chalice" },
+	["Mirage"] = { "mirage" },
+}
+
+function Tools.Events.KeyOf(name)
+	local lower = string.lower(tostring(name or ""))
+	for _, key in ipairs(Tools.Events.Keys) do
+		for _, word in ipairs(Tools.Events.Words[key] or {}) do
+			if string.find(lower, word, 1, true) then
+				return key
+			end
+		end
+	end
+	return nil
+end
+
+function Tools.Events.Filter()
+	local want = tostring(Settings.EventFilter or "All")
+	if want == "All" or want == "" then
+		return nil
+	end
+	return want
+end
+
+function Tools.Events.DetectorUp()
+	if not (Tools.Scan and Tools.Scan.Online) then
+		return false
+	end
+	return Tools.Scan.Online("events")
+end
+
+-- Everything the tab considers "a live event": detected event models/folders plus the moon window
+-- the lighting state implies. Distance is only meaningful for world models.
+function Tools.Events.Live()
+	local out = {}
+	local hrp = GetRoot()
+	local range = Tools.Num(Settings.EventRange, 1500)
+	local want = Tools.Events.Filter()
+	if Tools.Scan and Tools.Scan.Get then
+		for _, entry in ipairs(Tools.Scan.Get("events")) do
+			local inst = entry.instance
+			local key = Tools.Events.KeyOf(entry.name)
+			if inst and key and (want == nil or want == key) then
+				local part = nil
+				pcall(function()
+					part = ModelPart(inst)
+				end)
+				local dist = nil
+				if part and hrp then
+					dist = (part.Position - hrp.Position).Magnitude
+				end
+				if want ~= nil or dist == nil or dist <= range then
+					table.insert(out, { Name = entry.name, Key = key, Instance = inst, Dist = dist })
+				end
+			end
+		end
+	end
+	local lit = nil
+	pcall(function()
+		lit = Tools.Scan.GetLightingState()
+	end)
+	if type(lit) == "table" and lit.FullMoon and (want == nil or want == "Full Moon") then
+		table.insert(out, {
+			Name = "Full Moon" .. (lit.MoonObject and (" (" .. tostring(lit.MoonObject) .. ")") or ""),
+			Key = "Full Moon",
+			Instance = nil,
+			Dist = nil,
+			Lighting = true,
+		})
+	end
+	table.sort(out, function(a, b)
+		if (a.Dist == nil) ~= (b.Dist == nil) then
+			return a.Dist ~= nil
+		end
+		if a.Dist and b.Dist then
+			return a.Dist < b.Dist
+		end
+		return a.Name < b.Name
+	end)
+	return out
+end
+
+function Tools.Events.ListText()
+	if not Tools.Events.DetectorUp() then
+		local lit = nil
+		pcall(function()
+			lit = Tools.Scan.GetLightingState()
+		end)
+		if type(lit) == "table" and lit.FullMoon then
+			return "detector offline — retry (no event models discovered)\nLighting: Full Moon detected · clock " .. tostring(lit.ClockTime or "?")
+		end
+		return "detector offline — retry (no event models discovered yet; 🔄 Rescan Events)"
+	end
+	local live = Tools.Events.Live()
+	if #live == 0 then
+		return "No event in range " .. tostring(math.floor(Tools.Num(Settings.EventRange, 1500))) .. "m · filter " .. tostring(Settings.EventFilter or "All")
+	end
+	local lines = {}
+	for i, item in ipairs(live) do
+		if i > 6 then
+			table.insert(lines, "… " .. tostring(#live - 6) .. " more")
+			break
+		end
+		local where = item.Dist and (tostring(math.floor(item.Dist)) .. "m") or "lighting"
+		table.insert(lines, string.format("● %s · %s · %s", item.Key, item.Name, where))
+	end
+	return table.concat(lines, "\n")
+end
+
+function Tools.Events.LightText()
+	local lit = nil
+	pcall(function()
+		lit = Tools.Scan.GetLightingState()
+	end)
+	if type(lit) ~= "table" then
+		return "Lighting: unreadable (detector offline — retry)"
+	end
+	return string.format("Lighting: clock %s · %s · brightness %s · %s", tostring(lit.ClockTime or "?"), lit.Night and "night" or "day", tostring(lit.Brightness or "?"), lit.FullMoon and ("full moon (" .. tostring(lit.MoonObject or "?") .. ")") or "no moon object")
+end
+
+function Tools.Events.StatusText()
+	local live = Tools.Events.Live()
+	return string.format("Events: %d live · filter %s · alerts %d · detector %s\nLast: %s", #live, tostring(Settings.EventFilter or "All"), Tools.Events.Alerts, Tools.Events.DetectorUp() and "online" or "offline", tostring(Tools.Events.Last))
+end
+
+-- Called by WatchEvent. Only fires when alerts are on, the key matches the filter and it is in range.
+function Tools.Events.Alert(inst, key)
+	if not Settings.EventAlerts then
+		return
+	end
+	local want = Tools.Events.Filter()
+	if want ~= nil and want ~= key then
+		return
+	end
+	local name = "?"
+	pcall(function()
+		name = tostring(inst.Name)
+	end)
+	local dist = nil
+	pcall(function()
+		local part = ModelPart(inst)
+		local hrp = GetRoot()
+		if part and hrp then
+			dist = (part.Position - hrp.Position).Magnitude
+		end
+	end)
+	if dist and dist > Tools.Num(Settings.EventRange, 1500) then
+		return
+	end
+	Tools.Events.Alerts = Tools.Events.Alerts + 1
+	Tools.Events.LastAlertAt = tick()
+	Tools.Events.Last = "alert: " .. key .. " — " .. name
+	Notify("🌋 World Event", key .. ": " .. name .. (dist and string.format(" (%.0fm)", dist) or ""), 6)
+	Tools.Log.Add("INFO", "Event detected: " .. key .. " · " .. name)
+end
+
+-- Subscribe once (WatchEvent replays anything already discovered, then reports new spawns).
+function Tools.Events.Begin()
+	if Tools.Events.Started then
+		return
+	end
+	Tools.Events.Started = true
+	for _, key in ipairs(Tools.Events.Keys) do
+		for _, word in ipairs(Tools.Events.Words[key] or {}) do
+			pcall(function()
+				Tools.Scan.WatchEvent(word, function(inst)
+					Tools.Events.Alert(inst, key)
+				end)
+			end)
+		end
+	end
+end
+
+-- Walk to the nearest detected event model. Lighting-only "events" cannot be walked to.
+function Tools.Events.GoNearest()
+	local best, bestDist = nil, math.huge
+	for _, item in ipairs(Tools.Events.Live()) do
+		if item.Instance and item.Dist and item.Dist < bestDist then
+			best, bestDist = item.Instance, item.Dist
+		end
+	end
+	if not best then
+		Tools.Events.Last = "nothing walkable in range"
+		return false
+	end
+	local reached = false
+	pcall(function()
+		reached = GoToModel(best)
+	end)
+	if reached then
+		Tools.Events.Last = string.format("went to %s (%.0fm)", tostring(best.Name), bestDist)
+		SetStatus("🌋 Events: " .. tostring(best.Name))
+	end
+	return reached
+end
+
+function Tools.Events.Step()
+	if Settings.Paused then
+		return
+	end
+	Tools.Events.Begin()
+	if not Tools.Events.DetectorUp() then
+		Tools.Events.Last = "detector offline — retry"
+		if Tools.Scan.Age and Tools.Scan.Age() > 10 then
+			Tools.Scan.Refresh("events")
+		end
+		return
+	end
+	if Settings.EventTravel and tick() - (Tools.Events.LastAlertAt or -999) > Tools.Num(Settings.EventTravelCooldown, 10) then
+		pcall(Tools.Events.GoNearest)
+	end
+end
+
+function Tools.Events.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Events.Step)
+		if not ok then
+			Tools.Events.Last = "error: " .. tostring(err)
+		end
+		task.wait(1)
 	end
 end
 
@@ -8770,6 +9011,104 @@ Tools.Sniper.Tab:AddParagraph("🟥 EXPERIMENTAL — purchase payload", "🟥 Th
 Tools.Sniper.Tab:AddSection("⚠️ Test status")
 Tools.Sniper.Tab:AddParagraph("🟢 read / call / write (mock)", "🟢 mock-tested: the spawn list, tier filter, cooldown, prompt firing and stock parsing are covered by the recorded suite in `Tests/v3.2.0-Sniper.md` (read → call → write, plus the detector-offline path). Live behaviour — whether a real spawn answers the prompt — is unverified: no Roblox client in the build environment.")
 
+--// ---- 🌋 WORLD EVENTS TAB ----
+Tools.Events.Tab = Window:MakeTab({ Name = "🌋 Events", Icon = "globe" })
+
+Tools.Events.Tab:AddSection("🌋 Live events (Tools.Scan)")
+Tools.UI.EventList = Tools.Events.Tab:AddParagraph("Events in the world", "Walking the game surface…")
+Tools.UI.LightPara = Tools.Events.Tab:AddParagraph("Lighting", "Lighting: reading…")
+Tools.Events.Tab:AddButton({
+	Name = "🔄 Rescan Events",
+	Description = "Forces a detector walk and re-reads the lighting state",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Refresh("events button")
+			pcall(function()
+				Tools.UI.EventList.DESCRIPTION_LABEL.Text = Tools.Events.ListText()
+				Tools.UI.LightPara.DESCRIPTION_LABEL.Text = Tools.Events.LightText()
+			end)
+			Notify("Walver Hub", string.format("Events: %d live.", #Tools.Events.Live()), 4)
+		end)
+	end,
+})
+Tools.Events.Tab:AddButton({
+	Name = "🏃 Go To Nearest Event",
+	Description = "Walks to the closest detected event model (lighting-only events cannot be walked to)",
+	Callback = function()
+		task.spawn(function()
+			if not Tools.Events.DetectorUp() then
+				Notify("Walver Hub", "detector offline — retry", 5)
+				return
+			end
+			local ok = Tools.Events.GoNearest()
+			Notify("Walver Hub", (ok and "Went to: " or "Not moved: ") .. tostring(Tools.Events.Last), 5)
+		end)
+	end,
+})
+
+Tools.Events.Tab:AddSection("🔔 Alerts & travel")
+Tools.Events.Tab:AddToggle({
+	Name = "🔔 Alert On Event Spawn",
+	Description = "Toast + log the moment a Kitsune / Meteor / Chalice / Mirage spawn is discovered",
+	Default = Settings.EventAlerts,
+	Flag = "Walver_EventAlerts",
+	Callback = function(v)
+		Settings.EventAlerts = v
+	end,
+})
+Bind("EventAlerts", "Walver_EventAlerts")
+Tools.Events.Tab:AddDropdown({
+	Name = "🕯️ Event Filter",
+	Description = "Which events the list and alerts care about",
+	Options = { "All", "Kitsune", "Full Moon", "Meteor", "Chalice", "Mirage" },
+	Default = Settings.EventFilter,
+	Flag = "Walver_EventFilter",
+	Callback = function(v)
+		Settings.EventFilter = v
+	end,
+})
+Bind("EventFilter", "Walver_EventFilter")
+Tools.Events.Tab:AddSlider({
+	Name = "📏 Alert Range",
+	Description = "Ignore events further away than this",
+	Min = 100,
+	Max = 5000,
+	Increment = 100,
+	Default = Settings.EventRange,
+	Flag = "Walver_EventRange",
+	Callback = function(v)
+		Settings.EventRange = v
+	end,
+})
+Bind("EventRange", "Walver_EventRange")
+Tools.Events.Tab:AddToggle({
+	Name = "🏃 Walk To Events",
+	Description = "Keeps walking to the nearest event while one is in range",
+	Default = Settings.EventTravel,
+	Flag = "Walver_EventTravel",
+	Callback = function(v)
+		Settings.EventTravel = v
+	end,
+})
+Bind("EventTravel", "Walver_EventTravel")
+Tools.Events.Tab:AddSlider({
+	Name = "⏱️ Travel Cooldown (s)",
+	Description = "Minimum gap between two automatic walks",
+	Min = 5,
+	Max = 60,
+	Increment = 5,
+	Default = Settings.EventTravelCooldown,
+	Flag = "Walver_EventTravelCooldown",
+	Callback = function(v)
+		Settings.EventTravelCooldown = v
+	end,
+})
+Bind("EventTravelCooldown", "Walver_EventTravelCooldown")
+Tools.UI.EventStatus = Tools.Events.Tab:AddParagraph("Status", "Events: idle")
+
+Tools.Events.Tab:AddSection("⚠️ Test status")
+Tools.Events.Tab:AddParagraph("🟢 detect → attempt → verify (mock)", "🟢 mock-tested: event models classified from `Tools.Scan`, filter/range applied, spawn alerts fired through `WatchEvent`, walk-to-property and the offline gate. Lighting: the moon branch is read through `GetLightingState()`; the mock's services are plain tables, so it is proven with an injected `Lighting` child (`Tests/v3.3.0-WorldEvents.md`). Nothing here fires a remote.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -10187,6 +10526,7 @@ pcall(function()
 end)
 task.spawn(Supervise, "Scan", Tools.Scan.Loop)
 task.spawn(Supervise, "Sniper", Tools.Sniper.Loop)
+task.spawn(Supervise, "Events", Tools.Events.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -10341,6 +10681,13 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.BuyPara and Tools.Sniper and Tools.Sniper.BuyText then
 				Tools.UI.BuyPara.DESCRIPTION_LABEL.Text = Tools.Sniper.BuyText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.EventList and Tools.Events and Tools.Events.ListText then
+				Tools.UI.EventList.DESCRIPTION_LABEL.Text = Tools.Events.ListText()
+				Tools.UI.LightPara.DESCRIPTION_LABEL.Text = Tools.Events.LightText()
+				Tools.UI.EventStatus.DESCRIPTION_LABEL.Text = Tools.Events.StatusText()
 			end
 		end)
 
