@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.8.0"
+local VERSION = "v3.9.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -271,6 +271,13 @@ local Settings = {
 	FishingCastTimeout = 8,
 	FishingBiteTimeout = 20,
 	FishingRepeatDelay = 1.5,
+	-- v3.9.0 Trading (🤝 Trading tab)
+	TradingAuto = false,
+	TradingDecline = false,
+	TradingValueMode = "off",
+	TradingPayload = "None",
+	TradingTarget = "",
+	TradingExtraWhitelist = "",
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -3981,6 +3988,268 @@ function Tools.Fishing.Loop()
 	end
 end
 
+--// [20f] TRADING (v3.9.0)
+-- Detect: the trade GUI (sender + both offer panels) through Tools.Scan.GetTradeState. Attempt: accept or
+-- decline through a discovered trade remote. Verify: a decision is only recorded after the fire went
+-- through, and the same sender is not acted on twice inside 10 s. Defaults are OFF — a trade moves real
+-- items, so nothing happens until the player asks for it.
+Tools.Trading = Tools.Trading or {}
+Tools.Trading.Last = "idle"
+Tools.Trading.LastAt = -999
+Tools.Trading.Handled = {}
+Tools.Trading.History = {}
+Tools.Trading.Accepts = 0
+Tools.Trading.Declines = 0
+Tools.Trading.Ignored = 0
+
+function Tools.Trading.State()
+	local ok, state = pcall(function()
+		return Tools.Scan.GetTradeState()
+	end)
+	return ok and state or nil
+end
+
+function Tools.Trading.Names()
+	local set = Tools.White.Split(Settings.WhiteNames)
+	for name in pairs(Tools.White.Split(Settings.TradingExtraWhitelist)) do
+		set[name] = true
+	end
+	return set
+end
+
+function Tools.Trading.Whitelisted(sender)
+	if not sender then
+		return false
+	end
+	return Tools.Trading.Names()[string.lower(tostring(sender))] == true
+end
+
+-- Deal weight: rarity rank + 1 per item, so two rares can outweigh a legendary; unknown names count 1.
+function Tools.Trading.Value(items)
+	local total = 0
+	for _, name in ipairs(items or {}) do
+		local _, rank = Tools.Scan.RarityOf(name)
+		total = total + (tonumber(rank) or 0) + 1
+	end
+	return total
+end
+
+-- A generic "trade" remote must never be used for accept/decline when its name says it SENDS a request:
+-- firing SendTrade in place of AcceptTrade would spam invites instead of accepting a deal.
+-- Words that make a remote the WRONG tool for a decision. Accepting through DeclineTrade (or vice
+-- versa) is worse than doing nothing, so a name that carries any of them is rejected outright.
+Tools.Trading.Blocked = {
+	accept = { "send", "offer", "request", "invite", "decline", "cancel", "reject", "deny" },
+	decline = { "send", "offer", "request", "invite", "accept" },
+}
+
+function Tools.Trading.IsSender(remote)
+	return Tools.Trading.IsBlocked(remote, "accept")
+end
+
+function Tools.Trading.IsBlocked(remote, kind)
+	if not remote then
+		return true
+	end
+	local name = string.lower(tostring(remote.Name or ""))
+	for _, word in ipairs(Tools.Trading.Blocked[kind] or Tools.Trading.Blocked.accept) do
+		if string.find(name, word, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+function Tools.Trading.Remote(kind)
+	local remote = nil
+	pcall(function()
+		if kind == "accept" or kind == "decline" then
+			local pattern = (kind == "accept") and "accept" or "decline"
+			local candidate = Tools.Scan.GetRemote(pattern .. "trade") or Tools.Scan.GetRemote(pattern)
+			if not Tools.Trading.IsBlocked(candidate, kind) then
+				remote = candidate
+			else
+				local generic = Tools.Scan.GetRemote("trade")
+				remote = (not Tools.Trading.IsBlocked(generic, kind)) and generic or nil
+			end
+		else
+			remote = Tools.Scan.GetRemote("sendtrade") or Tools.Scan.GetRemote("trade") or Tools.Scan.GetRemote("offer")
+		end
+	end)
+	return remote
+end
+
+function Tools.Trading.Fire(kind, target)
+	local remote = Tools.Trading.Remote(kind)
+	if not remote then
+		Tools.Trading.Last = "detector offline — retry (no " .. tostring(kind) .. " remote)"
+		return false
+	end
+	local payload = tostring(Settings.TradingPayload or "None")
+	local ok = pcall(function()
+		local args = {}
+		if payload == "Name" and target then
+			args = { tostring(target) }
+		end
+		if string.find(string.lower(payload), "invoke", 1, true) then
+			remote:InvokeServer(table.unpack(args))
+		else
+			remote:FireServer(table.unpack(args))
+		end
+	end)
+	if not ok then
+		Tools.Trading.Last = tostring(kind) .. " error (payload shape?)"
+		return false
+	end
+	return true
+end
+
+function Tools.Trading.Record(entry)
+	table.insert(Tools.Trading.History, 1, entry)
+	while #Tools.Trading.History > 6 do
+		table.remove(Tools.Trading.History)
+	end
+end
+
+function Tools.Trading.Accept(sender)
+	if Tools.Trading.Fire("accept", sender) then
+		Tools.Trading.Accepts = Tools.Trading.Accepts + 1
+		Tools.Trading.Last = "accepted " .. tostring(sender or "?")
+		Tools.Trading.Record(string.format("%s — accepted", tostring(sender or "?")))
+		return true
+	end
+	return false
+end
+
+function Tools.Trading.Decline(sender, why)
+	if Tools.Trading.Fire("decline", sender) then
+		Tools.Trading.Declines = Tools.Trading.Declines + 1
+		Tools.Trading.Last = "declined " .. tostring(sender or "?") .. (why and (" (" .. tostring(why) .. ")") or "")
+		Tools.Trading.Record(string.format("%s — declined%s", tostring(sender or "?"), why and (" (" .. tostring(why) .. ")") or ""))
+		return true
+	end
+	return false
+end
+
+-- Decide without firing: "accept" | "decline" | "wait", plus a human reason.
+function Tools.Trading.Decide(state)
+	if state == nil then
+		return "wait", "detector offline — retry"
+	end
+	if not state.incomingRequest then
+		return "wait", "no request"
+	end
+	if not Settings.TradingAuto then
+		return "wait", "auto is off — request left for you"
+	end
+	local sender = state.sender
+	if not Tools.Trading.Whitelisted(sender) then
+		if Settings.TradingDecline then
+			return "decline", "not whitelisted: " .. tostring(sender or "unknown")
+		end
+		return "wait", "not whitelisted: " .. tostring(sender or "unknown") .. " (decline is off)"
+	end
+	local mine = Tools.Trading.Value(state.offered)
+	local theirs = Tools.Trading.Value(state.requested)
+	local mode = tostring(Settings.TradingValueMode or "off")
+	if mode ~= "off" and #state.requested > 0 then
+		if mode == "equal" and theirs > mine then
+			return "decline", string.format("value %d < %d", mine, theirs)
+		end
+		if mode == "profit" and mine > 0 and theirs >= mine then
+			return "decline", string.format("no profit (%d vs %d)", mine, theirs)
+		end
+	end
+	return "accept", string.format("whitelisted%s", (#state.requested > 0 and string.format(" · value %d vs %d", mine, theirs) or ""))
+end
+
+function Tools.Trading.Step()
+	if Settings.Paused then
+		return
+	end
+	local now = tick()
+	if now - (Tools.Trading.LastAt or -999) < 0.5 then
+		return
+	end
+	Tools.Trading.LastAt = now
+	local state = Tools.Trading.State()
+	local decision, reason = Tools.Trading.Decide(state)
+	if decision == "wait" then
+		if state and state.incomingRequest and reason ~= "no request" then
+			Tools.Trading.Last = reason
+		end
+		return
+	end
+	local key = string.lower(tostring(state.sender or "?"))
+	local lastAt = Tools.Trading.Handled[key]
+	if lastAt and now - lastAt < 10 then
+		return
+	end
+	local fired = false
+	if decision == "accept" then
+		fired = Tools.Trading.Accept(state.sender)
+	elseif decision == "decline" then
+		fired = Tools.Trading.Decline(state.sender, reason)
+	end
+	if fired then
+		Tools.Trading.Handled[key] = now
+	end
+end
+
+-- Outgoing request: unverifiable client-side (the server decides whether the other player receives it).
+function Tools.Trading.Request(target)
+	local who = tostring(target or Settings.TradingTarget or "")
+	if who == "" then
+		Tools.Trading.Last = "no target player set"
+		return false
+	end
+	if Tools.Trading.Fire("send", who) then
+		Tools.Trading.Last = "request sent to " .. who .. " (unverifiable client-side)"
+		Tools.Trading.Record(who .. " — request sent")
+		return true
+	end
+	return false
+end
+
+function Tools.Trading.StatusText()
+	local state = Tools.Trading.State()
+	if state == nil then
+		return "Trading: detector offline — retry"
+	end
+	local count = 0
+	for _ in pairs(Tools.Trading.Names()) do
+		count = count + 1
+	end
+	local accept = Tools.Trading.Remote("accept")
+	local decline = Tools.Trading.Remote("decline")
+	local lines = {
+		string.format("Trading: %s · sender %s · auto %s · decline %s", state.incomingRequest and "request open" or "no request",
+			tostring(state.sender or "-"), Settings.TradingAuto and "ON" or "off", Settings.TradingDecline and "ON" or "off"),
+		string.format("Whitelisted: %d · value %s · accept %s · decline %s", count, tostring(Settings.TradingValueMode or "off"),
+			accept and tostring(accept.Name) or "not discovered", decline and tostring(decline.Name) or "not discovered"),
+		string.format("Offered: %d · requested: %d · accept %d · decline %d", #state.offered, #state.requested,
+			Tools.Trading.Accepts, Tools.Trading.Declines),
+		"Last: " .. tostring(Tools.Trading.Last),
+	}
+	for index, entry in ipairs(Tools.Trading.History) do
+		if index > 3 then
+			break
+		end
+		lines[#lines + 1] = "  · " .. tostring(entry)
+	end
+	return table.concat(lines, "\n")
+end
+
+function Tools.Trading.Loop()
+	while Alive() do
+		local ok, err = pcall(Tools.Trading.Step)
+		if not ok then
+			Tools.Trading.Last = "error: " .. tostring(err)
+		end
+		task.wait(0.25)
+	end
+end
+
 --// [21] Fullbright
 local LightingDefaults = {}
 pcall(function()
@@ -7463,6 +7732,55 @@ function Tools.Scan.GetTradeState()
 					end
 				end
 				walk(gui, 0)
+			end)
+			-- The two offer panels: item names only, bounded, so the trading tab can weigh a deal instead of
+			-- guessing. A panel is found by its name (offer/give/have vs want/request/receive).
+			pcall(function()
+				local function collect(container, bucket, budget)
+					local count = 0
+					local function visit(node, depth)
+						if count >= budget or depth > 4 then
+							return
+						end
+						for _, child in ipairs(node:GetChildren()) do
+							if child:IsA("TextLabel") then
+								local text = nil
+								pcall(function()
+									text = tostring(child.Text or "")
+								end)
+								if text and #text > 0 and #text <= 40 then
+									local l = string.lower(text)
+									if not (string.find(l, "accept", 1, true) or string.find(l, "decline", 1, true)
+										or string.find(l, "trade", 1, true) or string.find(l, "value", 1, true)) then
+										bucket[#bucket + 1] = text
+										count = count + 1
+									end
+								end
+							elseif child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("Folder") then
+								visit(child, depth + 1)
+							end
+						end
+					end
+					visit(container, 0)
+				end
+				local function panels(node, depth)
+					if depth > 3 then
+						return
+					end
+					for _, child in ipairs(node:GetChildren()) do
+						local l = string.lower(tostring(child.Name or ""))
+						if string.find(l, "offer", 1, true) or string.find(l, "give", 1, true)
+							or string.find(l, "have", 1, true) or string.find(l, "mytrade", 1, true) then
+							collect(child, state.offered, 8)
+						elseif string.find(l, "want", 1, true) or string.find(l, "request", 1, true)
+							or string.find(l, "receive", 1, true) or string.find(l, "theirtrade", 1, true) then
+							collect(child, state.requested, 8)
+						elseif not child:IsA("TextLabel") then
+							panels(child, depth + 1)
+						end
+					end
+				end
+				panels(gui, 0)
 			end)
 		end
 		return state
@@ -11718,6 +12036,131 @@ Tools.Fishing.Tab:AddSection("⚠️ Test status")
 Tools.Fishing.Tab:AddParagraph("🟥 EXPERIMENTAL — the bite signal",
 	"🟥 Cast and reel go through discovered remotes/prompts, but a bite and the minigame are read from the fishing UI's node names (`bite`, `minigame`, `fishbar`). The phase machine is mock-proven end to end; whether a live Blox Fruits bite exposes one of those names is not. If the status sits on `waiting` and the counter `timeouts` climbs, the bite node is named differently — use 🔄 Rescan and the timeout keeps the loop honest instead of silently idling.")
 
+--// ---- 🤝 TRADING TAB ---- (v3.9.0, tab 7 of the finalization brief)
+Tools.Trading.Tab = Window:MakeTab({ Name = "🤝 Trading", Icon = "handshake" })
+
+Tools.Trading.Tab:AddSection("🤝 Requests & security (Tools.Scan)")
+Tools.UI.TradingPara = Tools.Trading.Tab:AddParagraph("Trading", "Reading the trade window…")
+Tools.Trading.Tab:AddButton({
+	Name = "🔄 Rescan Trading",
+	Description = "Re-reads the trade window and the accept/decline/send remotes",
+	Callback = function()
+		task.spawn(function()
+			Tools.Scan.Invalidate()
+			Tools.Scan.InvalidateState()
+			Tools.Scan.Refresh("trading button")
+			pcall(function()
+				Tools.UI.TradingPara.DESCRIPTION_LABEL.Text = Tools.Trading.StatusText()
+			end)
+			Notify("Walver Hub", Tools.Trading.StatusText(), 5)
+		end)
+	end,
+})
+Tools.Trading.Tab:AddButton({
+	Name = "✅ Accept Now",
+	Description = "Fires the accept remote for the request on screen (no whitelist check)",
+	Callback = function()
+		task.spawn(function()
+			local state = Tools.Trading.State()
+			local ok = Tools.Trading.Accept(state and state.sender or nil)
+			Notify("Walver Hub", (ok and "Accepted: " or "No accept: ") .. tostring(Tools.Trading.Last), 5)
+		end)
+	end,
+})
+Tools.Trading.Tab:AddButton({
+	Name = "⛔ Decline Now",
+	Description = "Fires the decline remote for the request on screen",
+	Callback = function()
+		task.spawn(function()
+			local state = Tools.Trading.State()
+			local ok = Tools.Trading.Decline(state and state.sender or nil, "manual")
+			Notify("Walver Hub", (ok and "Declined: " or "No decline: ") .. tostring(Tools.Trading.Last), 5)
+		end)
+	end,
+})
+
+Tools.Trading.Tab:AddSection("⚙️ Auto trade decisions")
+Tools.Trading.Tab:AddToggle({
+	Name = "🤝 Auto Accept (whitelisted)",
+	Description = "Accepts requests from whitelisted names only. Default OFF: trades move real items",
+	Default = Settings.TradingAuto,
+	Flag = "Walver_TradingAuto",
+	Callback = function(v)
+		Settings.TradingAuto = v
+	end,
+})
+Bind("TradingAuto", "Walver_TradingAuto")
+Tools.Trading.Tab:AddToggle({
+	Name = "⛔ Auto Decline (strangers)",
+	Description = "Declines requests from names that are not whitelisted",
+	Default = Settings.TradingDecline,
+	Flag = "Walver_TradingDecline",
+	Callback = function(v)
+		Settings.TradingDecline = v
+	end,
+})
+Bind("TradingDecline", "Walver_TradingDecline")
+Tools.Trading.Tab:AddDropdown({
+	Name = "⚖️ Value Guard",
+	Description = "off = whitelist only · equal = refuse a worse deal · profit = only take an upgrade",
+	Options = { "off", "equal", "profit" },
+	Default = Settings.TradingValueMode,
+	Flag = "Walver_TradingValueMode",
+	Callback = function(v)
+		Settings.TradingValueMode = v
+	end,
+})
+Bind("TradingValueMode", "Walver_TradingValueMode")
+Tools.Trading.Tab:AddDropdown({
+	Name = "🧾 Trade Payload",
+	Description = "The accept/decline remote is discovered; its argument shape is not",
+	Options = { "None", "Name", "Invoke None" },
+	Default = Settings.TradingPayload,
+	Flag = "Walver_TradingPayload",
+	Callback = function(v)
+		Settings.TradingPayload = v
+	end,
+})
+Bind("TradingPayload", "Walver_TradingPayload")
+
+Tools.Trading.Tab:AddSection("📨 Send a request")
+Tools.Trading.Tab:AddTextBox({
+	Name = "🎯 Target player",
+	Description = "Username for the outgoing trade request",
+	Default = Settings.TradingTarget,
+	Placeholder = "e.g. SomePlayer",
+	Flag = "Walver_TradingTarget",
+	Callback = function(v)
+		Settings.TradingTarget = v
+	end,
+})
+Bind("TradingTarget", "Walver_TradingTarget")
+Tools.Trading.Tab:AddButton({
+	Name = "📨 Send Trade Request",
+	Description = "Fires the discovered send-trade remote with the target name",
+	Callback = function()
+		task.spawn(function()
+			local ok = Tools.Trading.Request()
+			Notify("Walver Hub", (ok and "Sent: " or "Not sent: ") .. tostring(Tools.Trading.Last), 5)
+		end)
+	end,
+})
+Tools.Trading.Tab:AddTextBox({
+	Name = "➕ Extra whitelist",
+	Description = "Comma separated names that may trade with you beyond 🤝 Whitelisted Names",
+	Default = Settings.TradingExtraWhitelist,
+	Placeholder = "Friend1, Friend2",
+	Flag = "Walver_TradingExtraWhitelist",
+	Callback = function(v)
+		Settings.TradingExtraWhitelist = v
+	end,
+})
+Bind("TradingExtraWhitelist", "Walver_TradingExtraWhitelist")
+
+Tools.Trading.Tab:AddSection("⚠️ Test status")
+Tools.Trading.Tab:AddParagraph("🟥 EXPERIMENTAL — offer values",
+	"🟥 The trade window, the sender and the accept/decline/send remotes are discovered, and the decision order (whitelist → value guard → fire) is mock-proven. The **value** side reads item names from the two offer panels by their node names (`offer`/`give`/`have` vs `want`/`request`/`receive`); if a live trade UI names them differently the guard sees 0 items and falls back to whitelist-only. Verify in Third Sea with a friend: open a trade and watch the `Offered:`/`requested:` counts in this paragraph.")
+
 --// ---- 🗺️ TELEPORT TAB ----
 local TeleportTab = Window:MakeTab({ Name = "🗺️ Teleport", Icon = "map" })
 
@@ -13305,6 +13748,7 @@ task.spawn(Supervise, "Storage", Tools.Storage.Loop)
 task.spawn(Supervise, "Boat", Tools.Boat.Loop)
 task.spawn(Supervise, "Mastery", Tools.Mastery.Loop)
 task.spawn(Supervise, "Fishing", Tools.Fishing.Loop)
+task.spawn(Supervise, "Trading", Tools.Trading.Loop)
 task.spawn(Supervise, "Hover", Tools.Hover.Loop)
 task.spawn(Supervise, "Bring", Tools.Bring.Loop)
 task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
@@ -13491,6 +13935,11 @@ task.spawn(function()
 		pcall(function()
 			if Tools.UI and Tools.UI.FishingPara and Tools.Fishing and Tools.Fishing.StatusText then
 				Tools.UI.FishingPara.DESCRIPTION_LABEL.Text = Tools.Fishing.StatusText()
+			end
+		end)
+		pcall(function()
+			if Tools.UI and Tools.UI.TradingPara and Tools.Trading and Tools.Trading.StatusText then
+				Tools.UI.TradingPara.DESCRIPTION_LABEL.Text = Tools.Trading.StatusText()
 			end
 		end)
 
