@@ -1,10 +1,10 @@
---// ============================================================================
+--//
 --//  WALVER HUB  |  BLOX FRUITS  |  v2.4
 --//  Standalone hub for Delta / any executor with HttpGet + loadstring.
 --//  Loaded by main.luau, which passes: (fetcher, Settings)
 --//  The loader auto-updates: it always fetches the latest version through
 --//  the website (https://walver-hub.vercel.app) with GitHub as fallback.
---// ----------------------------------------------------------------------------
+--//
 --//  Tabs: ⭐ Info | ⚔️ Main | 🎄 Christmas | 💥 Combat | 💀 Boss | 🏃 Player
 --//        👁️ ESP | 🍒 Fruit | 🗺️ Teleport | 🛒 Shop | 🔧 Misc | 🛡️ Safety
 --//        ⚙️ Settings
@@ -14,13 +14,13 @@
 --//        (anti-stuck, death resume, lag throttle, humanized remote pacing).
 --//  v2.2: no more frozen toggles (every loop yields), config restore fixed,
 --//        Safe Mode + random breaks, stuck-target protection, new themes.
---// ============================================================================
+--//
 
---// [1] Bootstrap ----------------------------------------------------------------
+--// [1] Bootstrap
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v2.4.2"
+local VERSION = "v2.5.0"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -69,7 +69,7 @@ local function LoadLua(path)
 	return nil
 end
 
---// [2] Services ----------------------------------------------------------------
+--// [2] Services
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -96,7 +96,7 @@ local function GetExecutorName()
 	return "Unknown"
 end
 
---// [3] Session (re-executing stops the old loops) ------------------------------
+--// [3] Session (re-executing stops the old loops)
 local Gen = (getgenv or getrenv or getfenv)()
 local Session = (Gen.WalverHubSession or 0) + 1
 Gen.WalverHubSession = Session
@@ -105,7 +105,7 @@ local function Alive()
 	return Gen.WalverHubSession == Session
 end
 
---// [4] Live status + info state ------------------------------------------------
+--// [4] Live status + info state
 local StartTick = tick()
 
 local HubStatus = "🌙 Starting up..."
@@ -175,7 +175,7 @@ task.spawn(function()
 	end
 end)
 
---// [5] Settings ----------------------------------------------------------------
+--// [5] Settings
 local Settings = {
 	-- Farming
 	AutoFarmLevel = false,
@@ -263,6 +263,50 @@ local Settings = {
 	WaterGuard = true,
 	SkyHopHeight = 240,
 	SkyHopDistance = 250,
+	-- Hover engine + silent hit (v2.5)
+	AutoHover = false,
+	HoverHeight = 30,
+	HoverStyle = "velocity lock",
+	AntiFallStrength = 80,
+	CeilingHandling = "clamp",
+	SmoothXZ = true,
+	AuraTeleportToTarget = false,
+	AuraPerEnemyCooldown = 0.35,
+	AuraHitsPerSecond = 20,
+	AuraTick = 0.15,
+	AuraPlayers = true,
+	AuraIgnoreTeam = true,
+	SilentHitRemote = false,
+	-- Auto aim / dodge (v2.5)
+	AimEnabled = false,
+	AimLead = 1,
+	AimMissChance = 0,
+	DodgeEnabled = false,
+	DodgeDistance = 25,
+	DodgeCooldown = 1.5,
+	-- Bring mobs v2 (v2.5)
+	BringOffset = 8,
+	BringMaxMobs = 10,
+	BringThrottle = 0.1,
+	BringYOffset = 2,
+	BringIgnoreBosses = true,
+	-- Whitelist (v2.5)
+	WhiteNames = "",
+	WhiteIds = "",
+	WhiteFriends = true,
+	-- Config v2 / log / palette / keys (v2.5)
+	ConfigAutoSave = true,
+	ConfigAutoLoad = true,
+	ConfigProfile = "default",
+	Keybinds = {},
+	Waypoints = {},
+	Profiles = {},
+	ToastsOn = true,
+	LogRetention = 200,
+	LogVerbosity = "INFO",
+	PaletteOpen = false,
+	PaletteQuery = "",
+	WaypointName = "home",
 	-- Boss extras
 	CakeProgress = false,
 	-- Anti-ban / stability (v2.2)
@@ -318,7 +362,7 @@ local Settings = {
 	PingLimit = 600,
 }
 
---// [6] Game data ---------------------------------------------------------------
+--// [6] Game data
 local QuestsData = LoadLua("Utils/BloxFruits/GameModules/Quests.lua") or {}
 local GuideData = LoadLua("Utils/BloxFruits/GameModules/GuideModule.lua") or {}
 
@@ -360,7 +404,7 @@ table.sort(QuestList, function(a, b)
 	return a.LevelReq < b.LevelReq
 end)
 
---// [5.5] Sea detection (only shows what works in the current sea) --------------
+--// [5.5] Sea detection (only shows what works in the current sea)
 local SEA_PLACE_IDS = {
 	[2753915549] = 1, -- Blox Fruits — First Sea
 	[4442272183] = 2, -- Second Sea
@@ -428,7 +472,7 @@ local CakeMobSet = {
 	["Cookie Crafter"] = true,
 }
 
---// [7] Core helpers ------------------------------------------------------------
+--// [7] Core helpers
 local function GetCharacter()
 	return Player.Character
 end
@@ -589,7 +633,7 @@ local function GetWeaponOptions()
 	return opts
 end
 
---// [8] Map helpers -------------------------------------------------------------
+--// [8] Map helpers
 local function GetLocationNames()
 	local worldOrigin = workspace:FindFirstChild("_WorldOrigin")
 	local locations = worldOrigin and worldOrigin:FindFirstChild("Locations")
@@ -617,7 +661,7 @@ local function GetLocationPos(name)
 	return part and part.Position or nil
 end
 
---// [9] Remotes -----------------------------------------------------------------
+--// [9] Remotes
 -- Remote calls are paced (human-like gap between calls) and time-boxed, so a
 -- server that never answers can't freeze the farm loop.
 local lastInvokeAt = 0
@@ -657,7 +701,7 @@ local function InvokeCommF(...)
 	return result
 end
 
---// [10] NPCs -------------------------------------------------------------------
+--// [10] NPCs
 local npcCache = {}
 local npcCacheTime = 0
 
@@ -720,7 +764,7 @@ local function GetNPCList()
 	return list
 end
 
---// [11] Movement: smooth tween -------------------------------------------------
+--// [11] Movement: smooth tween
 -- Hover anchor. Movement and combat code call SetAnchor(cf) and the character is
 -- held at that CFrame every frame while the lease is fresh (1 second). Without
 -- this, gravity dropped the character between attack steps and after tweens.
@@ -764,7 +808,7 @@ end
 local Escaping = false
 local EscapeOrigin = nil
 
---// Tween engine --------------------------------------------------------------
+--// Tween engine
 -- One engine for every move: NPCs, enemies, islands, fruit, chests and teleports.
 --   Smooth  : fly a straight path at Settings.TweenSpeed (optional arc over walls).
 --   Instant : one CFrame jump (only when Safe Mode is off).
@@ -898,18 +942,8 @@ local function StopTween()
 	SetStatus("⏹ Movement stopped")
 end
 
---// [11b] Safe travel (v2.4.2) ---------------------------------------------------
+--// [11b] Safe travel (v2.4.2)
 -- Why this exists: the old teleport put you exactly 5 studs above a location
--- MARKER. In Blox Fruits that marker is often inside the island mesh or out on
--- the water next to it, so you arrived inside geometry, fell into the sea and
--- drowned - the smooth "teleport" then flew you across open water at low
--- altitude, which is fatal. Everything below fixes that:
---   * Landing() raycasts down from high above the marker and lands you on the
---     TOP surface you can actually stand on (never inside / below the island).
---   * Go() hops to the sky above the landing spot first, then descends
---     vertically, so a long trip never crosses water at sea level.
---   * Track() watches you every second and pulls you back out if you do end up
---     swimming or below the world.
 Tools.Safe = Tools.Safe or {}
 Tools.Safe.LastGround = nil
 Tools.Safe.WetSince = nil
@@ -1014,13 +1048,18 @@ function Tools.Safe.NearbyLand(pos)
 	return best
 end
 
-function Tools.Safe.Landing(pos)
+function Tools.Safe.Landing(pos, opts)
 	if not Settings.SafeLanding then
 		return pos + Vector3.new(0, 5, 0)
 	end
 	local ground = Tools.Safe.Ground(pos)
 	if ground then
 		return ground
+	end
+	-- Waypoints: the player physically stood on the saved spot, so never trade it
+	-- for "some other island's floor" - just arrive slightly above it.
+	if opts and opts.exact then
+		return pos + Vector3.new(0, 5, 0)
 	end
 	local land = Tools.Safe.NearbyLand(pos)
 	if land then
@@ -1053,7 +1092,7 @@ function Tools.Safe.Go(pos, opts)
 	if not pos then
 		return false
 	end
-	local target = Tools.Safe.Landing(pos)
+	local target = Tools.Safe.Landing(pos, opts)
 	local hrp = GetRoot()
 	if not hrp then
 		return false
@@ -1131,7 +1170,7 @@ local function MoveNear(pos)
 	return Tools.Safe.Go(pos, { timeout = 40 })
 end
 
---// [12] Quest logic ------------------------------------------------------------
+--// [12] Quest logic
 local currentQuestKey = nil
 local questKillCount = 0
 local questKillKey = nil
@@ -1182,7 +1221,7 @@ local function StartQuest(quest)
 	return true
 end
 
---// [13] Enemies / bosses / sea beasts / players --------------------------------
+--// [13] Enemies / bosses / sea beasts / players
 local function GetEnemiesFolder()
 	return workspace:FindFirstChild("Enemies")
 end
@@ -1489,28 +1528,75 @@ local function GetSpawnPos(enemyName)
 end
 
 local function BringMobsNear(targetModel)
-	if not Settings.BringMobs or not targetModel then
+	if not Settings.BringMobs then
 		return
 	end
 	local folder = GetEnemiesFolder()
-	local targetRoot = EnemyRoot(targetModel)
-	if not folder or not targetRoot then
+	local hrp = GetRoot()
+	if not folder or not hrp then
 		return
 	end
-	local index = 0
+	local distance = Tools.Num(Settings.BringDistance, 200)
+	local offset = Tools.Num(Settings.BringOffset, 8)
+	local yOffset = Tools.Num(Settings.BringYOffset, 2)
+	local maxMobs = Tools.Num(Settings.BringMaxMobs, 10)
+	local moved = 0
+	local function isBoss(model)
+		local ok, boss = pcall(function()
+			return model:GetAttribute("Boss") == true
+		end)
+		if ok and boss then
+			return true
+		end
+		return string.find(string.lower(model.Name), "boss", 1, true) ~= nil
+	end
+	-- Void Hub mechanic: put the mob in FRONT of the player, once per tick,
+	-- throttled, random X/Z so they never stack on one stud.
 	for _, model in ipairs(folder:GetChildren()) do
-		if model ~= targetModel and model.Name == targetModel.Name and Usable(model) then
+		if moved >= maxMobs then
+			break
+		end
+		if model ~= targetModel and Usable(model) then
 			local root = EnemyRoot(model)
-			if root and (root.Position - targetRoot.Position).Magnitude <= Settings.BringDistance then
-				index = index + 1
-				local offset = Vector3.new((index % 3 - 1) * 4, 0, (math.floor(index / 3) % 3 - 1) * 4)
-				root.CFrame = CFrame.new(targetRoot.Position + offset)
+			local skip = root == nil or (Settings.BringIgnoreBosses and isBoss(model))
+			if not skip then
+				local dist = (root.Position - hrp.Position).Magnitude
+				if dist > 6 and dist <= distance then
+					local ok = pcall(function()
+						if root.Anchored then
+							return
+						end
+						local look = hrp.CFrame.LookVector or Vector3.new(0, 0, -1)
+						root.CFrame = CFrame.new(hrp.Position + look * offset
+							+ Vector3.new(math.random(-2, 2), yOffset, math.random(-2, 2)))
+					end)
+					if ok then
+						moved = moved + 1
+					end
+				end
 			end
+		end
+	end
+	if moved > 0 then
+		Tools.Hit.LastBring = tick()
+	end
+end
+
+-- Continuous bring loop (Void Hub style): throttled, max N per pass.
+Tools.Bring = Tools.Bring or {}
+function Tools.Bring.Loop()
+	while Alive() do
+		if Settings.BringMobs and not Settings.Paused
+			and (Settings.AutoFarmLevel or Settings.AutoFarmNearest or Settings.KillAura or Settings.AutoKillMob) then
+			pcall(BringMobsNear, nil)
+			task.wait(math.max(0.05, Tools.Num(Settings.BringThrottle, 0.1)))
+		else
+			task.wait(0.4)
 		end
 	end
 end
 
---// [14] Combat -----------------------------------------------------------------
+--// [14] Combat
 local skillReadyAt = {}
 
 local function SendKey(keyName)
@@ -1611,7 +1697,7 @@ local function GetAttackDelay()
 	return base
 end
 
---// [15] Farm loop --------------------------------------------------------------
+--// [15] Farm loop
 local lastEquipTry = 0
 
 -- kind: "kill" | "boss" | "elite" | "seabeast" | "quest" | "nearest"
@@ -1954,49 +2040,65 @@ local function FarmLoop()
 	end
 end
 
---// [16] Kill Aura loop ---------------------------------------------------------
+--// [16] Kill Aura loop
 local function KillAuraLoop()
+	local hoverOn = false
 	while Alive() do
-		if Settings.KillAura and not OnBreak and not Escaping and not Settings.Paused then
-			local ok = pcall(function()
+		local active = Settings.KillAura and not OnBreak and not Escaping and not Settings.Paused
+		if not active then
+			if hoverOn then
+				Tools.Hover.Disable()
+				hoverOn = false
+			end
+			task.wait(0.25)
+		else
+			-- RedzHub/Void style: hover above, then a SPHERE scan that does not
+			-- filter Y, so mobs below the player are still inside the aura.
+			if Settings.AutoHover and not hoverOn then
+				hoverOn = Tools.Hover.Enable(Settings.HoverHeight)
+			end
+			pcall(function()
 				local hrp = GetRoot()
-				local folder = GetEnemiesFolder()
-				if not hrp or not folder then
+				if not hrp then
 					return
 				end
-				local index = 0
-				for _, model in ipairs(folder:GetChildren()) do
-					if TargetAlive(model) then
-						local root = EnemyRoot(model)
-						if root and (root.Position - hrp.Position).Magnitude <= Settings.KillAuraRange then
-							index = index + 1
-							local angle = (index * 2.4) % (math.pi * 2)
-							-- Pull horizontally only. Copying our Y onto the enemy made the hover
-							-- feedback loop climb every frame (player lifts enemy, enemy lifts player).
-							root.CFrame = CFrame.new(hrp.Position.X + math.cos(angle) * 6, root.Position.Y, hrp.Position.Z + math.sin(angle) * 6)
+				local range = Tools.Num(Settings.KillAuraRange, 120)
+				local targets = Tools.Hit.Enumerate(Settings.AuraPlayers ~= false)
+				local now = tick()
+				local hits = 0
+				local lastModel = nil
+				for _, entry in ipairs(targets) do
+					local distance = (entry.hrp.Position - hrp.Position).Magnitude
+					if distance <= range and Tools.Hit.CanFire(entry.model, now) then
+						if Settings.AuraTeleportToTarget then
+							Tools.Safe.Go(entry.hrp.Position + Vector3.new(0, Tools.Num(Settings.FarmHeight, 15), 0), { noSkyHop = true, timeout = 6 })
+						end
+						Tools.Aim.AimAt(entry.hrp)
+						if Tools.Hit.Fire(entry.model, hrp) then
+							hits = hits + 1
+							lastModel = entry.model
 						end
 					end
 				end
-				if index > 0 then
-					SetStatus("💥 Kill Aura: " .. tostring(index) .. " enemies")
-					if tick() - lastEquipTry > 2 then
-						lastEquipTry = tick()
-						EquipSelected()
-					end
-					if Settings.AutoClick then
+				if hits > 0 then
+					SetStatus("💥 Kill Aura: " .. tostring(hits) .. " hits (" .. tostring(range) .. " studs)")
+					-- In remote mode the hit already went out; a second local click would
+					-- only add animation packets, which silent hit exists to avoid.
+					if Settings.AutoClick and Tools.Hit.Mode ~= "remote" then
 						AttackOnce(hrp.Position)
 					end
 					UseSkills()
+					if lastModel then
+						BringMobsNear(lastModel)
+					end
 				end
 			end)
-			task.wait(GetAttackDelay())
-		else
-			task.wait(0.25)
+			task.wait(math.max(0.05, Tools.Num(Settings.AuraTick, 0.15)))
 		end
 	end
 end
 
---// [17] Player hunter (bounty farm) loop ---------------------------------------
+--// [17] Player hunter (bounty farm) loop
 local function PlayerHunterLoop()
 	while Alive() do
 		if Settings.AutoFarmPlayers and not OnBreak and not Escaping and not Settings.Paused then
@@ -2029,7 +2131,7 @@ local function PlayerHunterLoop()
 	end
 end
 
---// [18] Fruits & chests --------------------------------------------------------
+--// [18] Fruits & chests
 
 local function IsFruitModel(model)
 	if not model or not model:IsA("Model") then
@@ -2112,17 +2214,8 @@ local function CollectLoop()
 	end
 end
 
---// [19] ESP --------------------------------------------------------------------
+--// [19] ESP
 -- One highlight + one billboard per object, pooled in ESPObjects.
---   * Island ESP now really finds islands: it matches real island models by the
---     game's own location names, and if no model matches it falls back to the
---     `_WorldOrigin.Locations` markers the teleport tab already uses - so the
---     toggle always shows something instead of silently doing nothing.
---   * Every category is distance-capped, nearest-first and hard-limited, so ESP
---     can never be the reason the frame rate drops.
---   * Labels carry distance (and HP / bounty), so you can choose a target.
---   * Turning every ESP off clears the leftovers instead of leaving stale
---     highlights stuck on screen.
 local ESPObjects = {} -- object -> { Highlight, Billboard, Text }
 local ESPLimit = 90
 
@@ -2538,7 +2631,7 @@ local function ESPLoop()
 	end
 end
 
---// [20] Player mods ------------------------------------------------------------
+--// [20] Player mods
 local lastWalkSpeed = nil
 local lastJumpPower = nil
 
@@ -2715,7 +2808,7 @@ pcall(function()
 	end)
 end)
 
---// [21] Fullbright -------------------------------------------------------------
+--// [21] Fullbright
 local LightingDefaults = {}
 pcall(function()
 	LightingDefaults.FogEnd = Lighting.FogEnd
@@ -2743,7 +2836,7 @@ local function ApplyFullbright(on)
 	end)
 end
 
---// [22] FPS Boost / Low Graphics (no-lag performance) ---------------------------
+--// [22] FPS Boost / Low Graphics (no-lag performance)
 local boostApplied = false
 local effectConn = nil
 
@@ -2811,7 +2904,7 @@ local function BoostLoop()
 	end
 end
 
---// [23] Auto Buso Haki ---------------------------------------------------------
+--// [23] Auto Buso Haki
 local function AutoBusoLoop()
 	while Alive() do
 		if Settings.AutoBuso then
@@ -2828,7 +2921,7 @@ local function AutoBusoLoop()
 	end
 end
 
---// [24] Character respawn -------------------------------------------------------
+--// [24] Character respawn
 local currentFlyChar = nil
 Player.CharacterAdded:Connect(function(char)
 	if not Alive() then
@@ -2848,7 +2941,7 @@ Player.CharacterAdded:Connect(function(char)
 	end)
 end)
 
---// [25] Auto stats --------------------------------------------------------------
+--// [25] Auto stats
 local function AutoStatsLoop()
 	while Alive() do
 		if Settings.AutoAddPoints then
@@ -2860,7 +2953,7 @@ local function AutoStatsLoop()
 	end
 end
 
---// [26] Server / team / shop / codes -------------------------------------------
+--// [26] Server / team / shop / codes
 local function JoinTeam(teamName)
 	InvokeCommF("SetTeam", teamName)
 end
@@ -2997,7 +3090,7 @@ local function RedeemAllCodes()
 	return count
 end
 
---// [27] Banner / logo assets ---------------------------------------------------
+--// [27] Banner / logo assets
 local function LoadImageAsset(url, filename)
 	local ok, asset = pcall(function()
 		if not writefile or not getcustomasset then
@@ -3016,7 +3109,7 @@ local function LoadImageAsset(url, filename)
 	return nil
 end
 
---// [27b] UI effects (v2.2.4) ---------------------------------------------------
+--// [27b] UI effects (v2.2.4)
 -- BEGIN UI effects
 local UIFX = {}
 
@@ -3071,7 +3164,7 @@ function UIFX.ApplyFloating()
 end
 -- END UI effects
 
---// [28] UI bootstrap -----------------------------------------------------------
+--// [28] UI bootstrap
 local Library = LoadLua("Library/main.luau")
 if not Library or not Library.MakeWindow then
 	warn("[Walver Hub] UI Library failed to load. Check your internet / executor HttpGet.")
@@ -3135,6 +3228,8 @@ pcall(function()
 	Window:NewMinimizer(Enum.KeyCode.RightControl)
 end)
 UIFX.ApplyWindow(Window)
+-- Palette is installed further down, once Tools.Palette exists (see the
+-- startup block: it must wrap Window:MakeTab BEFORE the tabs are created).
 
 -- Config bindings: sync saved flags back into Settings after the UI is built.
 local Bindings = {}
@@ -3142,19 +3237,960 @@ local function Bind(setting, flag, apply)
 	table.insert(Bindings, { setting = setting, flag = flag, apply = apply })
 end
 
---// [29b] EVENT ENGINES: Christmas, Leviathan, Smart Guard ----------------------
+--// [29c] v2.5 CORE: hover, silent hit, filters, config v2, keys, palette, log
+-- Everything here hangs off `Tools` (the file sits at 199 of Roblox's 200
+-- top-level locals). Rules: one scheduler, one hit path, one log, every remote
+-- call pcall'd and rate-limited, every new control player-configurable.
+
+--// ---- [29c.1] Log ring buffer
+Tools.Log = Tools.Log or { Buffer = {}, Level = 3 }
+Tools.Log.Levels = { DEBUG = 1, INFO = 2, WARN = 3, ERROR = 4 }
+
+function Tools.Log.Add(level, message)
+	level = tostring(level or "INFO")
+	local cap = Tools.Num(Settings.LogRetention, 200)
+	local buf = Tools.Log.Buffer
+	table.insert(buf, { at = os.date("%H:%M:%S"), level = level, text = tostring(message) })
+	while #buf > cap do
+		table.remove(buf, 1)
+	end
+	local want = Tools.Log.Levels[tostring(Settings.LogVerbosity or "INFO")] or 2
+	if (Tools.Log.Levels[level] or 2) >= want then
+		print("[Walver " .. level .. "] " .. tostring(message))
+	end
+end
+
+function Tools.Log.Text(limit)
+	local buf = Tools.Log.Buffer
+	local out = {}
+	local startAt = math.max(1, #buf - (limit or 12) + 1)
+	for index = startAt, #buf do
+		local entry = buf[index]
+		table.insert(out, entry.at .. " " .. entry.level .. " " .. entry.text)
+	end
+	if #out == 0 then
+		return "No log lines yet."
+	end
+	return table.concat(out, "\n")
+end
+
+function Tools.Log.Copy()
+	local ok = pcall(function()
+		setclipboard(Tools.Log.Text(math.max(20, Tools.Num(Settings.LogRetention, 200))))
+	end)
+	if ok then
+		Tools.Toast.Show("📜 Log", "Copied the log to your clipboard.", 4)
+	else
+		Tools.Toast.Show("📜 Log", "Clipboard not supported by this executor.", 5)
+	end
+end
+
+--// ---- [29c.2] Toast queue
+Tools.Toast = Tools.Toast or { Queue = {} }
+
+function Tools.Toast.Show(title, content, duration)
+	duration = Tools.Num(duration, 5)
+	Tools.Log.Add("INFO", tostring(title) .. " | " .. tostring(content))
+	if not Settings.ToastsOn then
+		return
+	end
+	if not Window then
+		return
+	end
+	pcall(function()
+		Window:Notify({ Title = tostring(title), Content = tostring(content), Duration = duration })
+	end)
+end
+
+--// ---- [29c.3] Whitelist
+Tools.White = Tools.White or {}
+
+function Tools.White.Split(text)
+	local out = {}
+	for piece in string.gmatch(tostring(text or ""), "[^,]+") do
+		local item = string.lower((string.gsub(piece, "^%s*(.-)%s*$", "%1")))
+		if item ~= "" then
+			out[item] = true
+		end
+	end
+	return out
+end
+
+function Tools.White.Check(plr)
+	if not plr then
+		return false
+	end
+	if plr == Player then
+		return true
+	end
+	local names = Tools.White.Split(Settings.WhiteNames)
+	if names[string.lower(plr.Name)] then
+		return true
+	end
+	local ids = Tools.White.Split(Settings.WhiteIds)
+	if ids[tostring(plr.UserId)] then
+		return true
+	end
+	if Settings.WhiteFriends and plr ~= Player then
+		local ok, isFriend = pcall(function()
+			return Player:IsFriendsWith(plr.UserId)
+		end)
+		if ok and isFriend then
+			return true
+		end
+	end
+	return false
+end
+
+--// ---- [29c.4] Silent hit
+-- Reference hubs fire the game's own damage remote. Blox Fruits validates swings
+-- server-side, so a generic remote often does not exist: we scan once, cache it,
+-- and fall back to activating the equipped weapon (the path that actually works).
+Tools.Hit = Tools.Hit or { Remotes = nil, Cooldowns = {}, LastGlobal = 0, Recent = {}, Mode = "weapon" }
+
+function Tools.Hit.Scan()
+	Tools.Hit.Remotes = {}
+	local ok = pcall(function()
+		local containers = { ReplicatedStorage }
+		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local commFolder = ReplicatedStorage:FindFirstChild("Comm")
+		if remotesFolder then
+			table.insert(containers, remotesFolder)
+		end
+		if commFolder then
+			table.insert(containers, commFolder)
+		end
+		local good = { "attack", "hit", "damage", "swing", "combat", "melee" }
+		local bad = { "buy", "sell", "trade", "chat", "quest", "shop", "gift", "code", "group", "team" }
+		for _, container in ipairs(containers) do
+			for _, child in ipairs(container:GetDescendants()) do
+				if child:IsA("RemoteEvent") or child:IsA("RemoteFunction") then
+					local lower = string.lower(child.Name)
+					local blocked = false
+					for _, keyword in ipairs(bad) do
+						if string.find(lower, keyword, 1, true) then
+							blocked = true
+							break
+						end
+					end
+					if not blocked then
+						for _, keyword in ipairs(good) do
+							if string.find(lower, keyword, 1, true) then
+								table.insert(Tools.Hit.Remotes, child)
+								break
+							end
+						end
+					end
+				end
+			end
+		end
+	end)
+	-- Remote hits are OPT-IN: Blox Fruits renames/renumbers combat remotes between
+	-- updates, so firing a guessed remote by default could either do nothing or hit
+	-- something unintended. Default stays on the weapon path (equip + activate).
+	Tools.Hit.Mode = (#(Tools.Hit.Remotes or {}) > 0 and Settings.SilentHitRemote) and "remote" or "weapon"
+	Tools.Log.Add("INFO", "Hit mode: " .. Tools.Hit.Mode .. " (" .. tostring(#(Tools.Hit.Remotes or {})) .. " candidate remotes)")
+	return Tools.Hit.Remotes
+end
+
+function Tools.Hit.CanFire(model, now)
+	local cooldown = Tools.Num(Settings.AuraPerEnemyCooldown, 0.35)
+	local last = Tools.Hit.Cooldowns[model]
+	return (last == nil) or (now - last) >= cooldown
+end
+
+function Tools.Hit.Fire(model, hrp)
+	local now = tick()
+	-- Global hits-per-second cap.
+	local cap = math.max(1, Tools.Num(Settings.AuraHitsPerSecond, 20))
+	local kept = {}
+	for _, at in ipairs(Tools.Hit.Recent) do
+		if now - at < 1 then
+			table.insert(kept, at)
+		end
+	end
+	Tools.Hit.Recent = kept
+	if #kept >= cap then
+		return false
+	end
+	Tools.Hit.Cooldowns[model] = now
+	table.insert(Tools.Hit.Recent, now)
+
+	local fired = false
+	if Tools.Hit.Mode == "remote" and Tools.Hit.Remotes and #Tools.Hit.Remotes > 0 then
+		for _, remote in ipairs(Tools.Hit.Remotes) do
+			local ok = pcall(function()
+				if remote:IsA("RemoteFunction") then
+					remote:InvokeServer(model)
+				else
+					remote:FireServer(model)
+				end
+			end)
+			if ok then
+				fired = true
+				break
+			end
+		end
+	end
+	if not fired and hrp then
+		-- Weapon path: equip + activate (same call the farm uses).
+		if tick() - (Tools.Hit.LastEquip or 0) > 2 then
+			Tools.Hit.LastEquip = tick()
+			pcall(EquipSelected)
+		end
+		pcall(function()
+			AttackOnce(hrp.Position)
+		end)
+		fired = true
+	end
+	return fired
+end
+
+--// ---- [29c.5] Target enumeration + filters
+function Tools.Hit.WantedPlayer(plr)
+	if not plr or plr == Player or not plr.Character then
+		return false
+	end
+	if Settings.DontAttackFriends and Tools.White.Check(plr) then
+		return false
+	end
+	if Settings.AuraIgnoreTeam and plr.Team and Player.Team and plr.Team == Player.Team then
+		return false
+	end
+	local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+	return hum ~= nil and hum.Health > 0
+end
+
+function Tools.Hit.Enumerate(includePlayers)
+	local out = {}
+	local seen = {}
+	local function add(model, plr)
+		if not model or seen[model] then
+			return
+		end
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+		if not hum or hum.Health <= 0 or not root then
+			return
+		end
+		if plr == Player or (plr and Tools.White.Check(plr)) then
+			return
+		end
+		seen[model] = true
+		table.insert(out, { model = model, hrp = root, hum = hum, player = plr })
+	end
+	local folder = GetEnemiesFolder()
+	if folder then
+		for _, model in ipairs(folder:GetChildren()) do
+			add(model, nil)
+		end
+	end
+	-- Mobs/bosses that live outside workspace.Enemies (event mobs).
+	local scanned = 0
+	for _, child in ipairs(workspace:GetChildren()) do
+		scanned = scanned + 1
+		if scanned > 400 then
+			break
+		end
+		if child:IsA("Model") and child:FindFirstChildOfClass("Humanoid") then
+			add(child, nil)
+		end
+	end
+	if includePlayers then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if Tools.Hit.WantedPlayer(plr) then
+				add(plr.Character, plr)
+			end
+		end
+	end
+	return out
+end
+
+--// ---- [29c.6] Hover controller
+-- One owner of the player's Y. velocity lock (smooth), cframe lock (rigid) or
+-- platform (invisible anchored part under you).
+Tools.Hover = Tools.Hover or { On = false, BV = nil, BF = nil, Platform = nil, Height = 30 }
+
+function Tools.Hover.GroundY(pos)
+	local ground = Tools.Safe.Ground(pos, 300)
+	if ground then
+		return ground.Y - 4
+	end
+	return pos.Y
+end
+
+function Tools.Hover.HeightFor(feature)
+	if feature == "boss" then
+		return Tools.Num(Settings.BossHeight, Settings.HoverHeight)
+	elseif feature == "seabeast" then
+		return Tools.Num(Settings.SeaBeastHeight, Settings.HoverHeight)
+	elseif feature == "leviathan" then
+		return Tools.Num(Settings.LeviathanHeight, Settings.HoverHeight)
+	elseif feature == "hunter" then
+		return Tools.Num(Settings.HunterHeight, Settings.HoverHeight)
+	elseif feature == "farm" then
+		return Tools.Num(Settings.FarmHeight, Settings.HoverHeight)
+	end
+	return Tools.Num(Settings.HoverHeight, 30)
+end
+
+function Tools.Hover.Enable(height)
+	local hrp = GetRoot()
+	if not hrp then
+		return false
+	end
+	Tools.Hover.Height = Tools.Num(height, Tools.Hover.HeightFor())
+	if not Tools.Hover.On then
+		Tools.Hover.On = true
+		if Settings.HoverStyle == "velocity lock" then
+			pcall(function()
+				local bv = Instance.new("BodyVelocity")
+				bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+				bv.Velocity = Vector3.new(0, 0, 0)
+				bv.Parent = hrp
+				Tools.Hover.BV = bv
+				local bf = Instance.new("BodyForce")
+				local mass = 1
+				pcall(function()
+					mass = hrp:GetMass()
+				end)
+				bf.Force = Vector3.new(0, (Tools.Num(workspace.Gravity, 196.2) + 9.8) * mass, 0)
+				bf.Parent = hrp
+				Tools.Hover.BF = bf
+			end)
+		elseif Settings.HoverStyle == "platform" then
+			pcall(function()
+				local part = Instance.new("Part")
+				part.Size = Vector3.new(6, 1, 6)
+				part.Transparency = 1
+				part.CanCollide = true
+				part.Anchored = true
+				part.Name = "WalverHoverPad"
+				part.Parent = workspace
+				Tools.Hover.Platform = part
+			end)
+		end
+	end
+	return true
+end
+
+function Tools.Hover.Disable()
+	Tools.Hover.On = false
+	for _, body in ipairs({ Tools.Hover.BV, Tools.Hover.BF }) do
+		if body then
+			pcall(function()
+				body:Destroy()
+			end)
+		end
+	end
+	Tools.Hover.BV, Tools.Hover.BF = nil, nil
+	if Tools.Hover.Platform then
+		pcall(function()
+			Tools.Hover.Platform:Destroy()
+		end)
+		Tools.Hover.Platform = nil
+	end
+end
+
+function Tools.Hover.CeilingBlocked(hrp)
+	local blocked = false
+	pcall(function()
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { hrp.Parent }
+		blocked = workspace:Raycast(hrp.Position, Vector3.new(0, 4, 0), params) ~= nil
+	end)
+	return blocked
+end
+
+function Tools.Hover.Update()
+	if not Tools.Hover.On then
+		return
+	end
+	local hrp = GetRoot()
+	local hum = GetHumanoid()
+	if not hrp or not hum or hum.Health <= 0 then
+		Tools.Hover.Disable()
+		return
+	end
+	local groundY = Tools.Hover.GroundY(hrp.Position)
+	local targetY = groundY + Tools.Hover.Height
+	local style = Settings.HoverStyle
+	if style == "cframe lock" then
+		if math.abs(hrp.Position.Y - targetY) > 0.5 then
+			if Tools.Hover.CeilingBlocked(hrp) and Settings.CeilingHandling == "clamp" then
+				targetY = hrp.Position.Y
+			end
+			hrp.CFrame = CFrame.new(hrp.Position.X, targetY, hrp.Position.Z)
+		end
+	elseif style == "platform" and Tools.Hover.Platform then
+		Tools.Hover.Platform.CFrame = CFrame.new(hrp.Position.X, groundY + Tools.Hover.Height - 3, hrp.Position.Z)
+	elseif Tools.Hover.BV then
+		local delta = targetY - hrp.Position.Y
+		-- Anti-fall: knocked below the target? snap instead of waiting to fall.
+		local strength = Tools.Num(Settings.AntiFallStrength, 80) / 100
+		if delta > 8 then
+			hrp.CFrame = CFrame.new(hrp.Position.X, targetY, hrp.Position.Z)
+		else
+			-- Smooth XZ: bleed horizontal drift instead of gliding off the spot
+			-- (knockback, conveyor platforms, teammates bumping you).
+			local keep = 0
+			if Settings.SmoothXZ then
+				keep = 0.55
+				pcall(function()
+					local velocity = hrp.AssemblyLinearVelocity
+					if velocity then
+						Tools.Hover.BV.Velocity = Vector3.new(velocity.X * keep, delta * (4 + 8 * strength), velocity.Z * keep)
+						return
+					end
+				end)
+			end
+			Tools.Hover.BV.Velocity = Vector3.new(0, delta * (4 + 8 * strength), 0)
+		end
+	end
+end
+
+function Tools.Hover.Loop()
+	while Alive() do
+		if Tools.Hover.On and not Settings.Paused then
+			pcall(Tools.Hover.Update)
+		end
+		RunService.Heartbeat:Wait()
+	end
+end
+
+--// ---- [29c.7] Auto aim + auto dodge
+Tools.Aim = Tools.Aim or {}
+Tools.Dodge = Tools.Dodge or { Last = 0 }
+
+function Tools.Aim.AimAt(targetRoot)
+	if not Settings.AimEnabled or not targetRoot then
+		return
+	end
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		local origin = cam.CFrame.Position
+		local lead = Tools.Num(Settings.AimLead, 1)
+		local velocity = targetRoot.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+		local aimPoint = targetRoot.Position + velocity * (lead * 0.15)
+		if math.random() * 100 < Tools.Num(Settings.AimMissChance, 0) then
+			aimPoint = aimPoint + Vector3.new(math.random(-4, 4), math.random(-2, 2), math.random(-4, 4))
+		end
+		cam.CFrame = CFrame.lookAt(origin, aimPoint)
+	end)
+end
+
+function Tools.Dodge.Try(healthNow)
+	if not Settings.DodgeEnabled or tick() - Tools.Dodge.Last < Tools.Num(Settings.DodgeCooldown, 1.5) then
+		return
+	end
+	local hrp = GetRoot()
+	if not hrp then
+		return
+	end
+	Tools.Dodge.Last = tick()
+	local distance = Tools.Num(Settings.DodgeDistance, 25)
+	local angle = math.random() * math.pi * 2
+	-- exact = true: a dodge stays within `distance` studs of a spot the player is
+	-- already standing safely on. Searching for "some other floor" would fling the
+	-- character across the map, which is the opposite of what a dodge is for.
+	Tools.Safe.Go(hrp.Position + Vector3.new(math.cos(angle) * distance, 0, math.sin(angle) * distance), {
+		noSkyHop = true,
+		exact = true,
+		timeout = 3,
+	})
+	Tools.Log.Add("DEBUG", "Dodge triggered")
+end
+
+function Tools.Dodge.Loop()
+	local lastHealth = nil
+	while Alive() do
+		local hum = GetHumanoid()
+		if hum then
+			if lastHealth and hum.Health < lastHealth and not Settings.Paused then
+				pcall(Tools.Dodge.Try, hum.Health)
+			end
+			lastHealth = hum.Health
+		end
+		task.wait(0.2)
+	end
+end
+
+--// ---- [29c.8] Waypoints
+Tools.Waypoints = Tools.Waypoints or {}
+
+function Tools.Waypoints.Get()
+	return Settings.Waypoints or {}
+end
+
+function Tools.Waypoints.Save(name)
+	local hrp = GetRoot()
+	name = tostring(name or "")
+	name = string.gsub(name, "^%s*(.-)%s*$", "%1")
+	if not hrp or name == "" then
+		Tools.Toast.Show("📍 Waypoints", "Stand somewhere and type a name first.", 4)
+		return false
+	end
+	Settings.Waypoints = Settings.Waypoints or {}
+	Settings.Waypoints[name] = { x = math.floor(hrp.Position.X), y = math.floor(hrp.Position.Y), z = math.floor(hrp.Position.Z) }
+	Settings.WaypointName = name
+	Tools.Waypoints.Refresh()
+	Tools.Toast.Show("📍 Waypoints", "Saved '" .. name .. "'.", 4)
+	return true
+end
+
+function Tools.Waypoints.Teleport(name)
+	local point = Tools.Waypoints.Get()[name]
+	if not point then
+		Tools.Toast.Show("📍 Waypoints", "No waypoint called '" .. tostring(name) .. "'.", 4)
+		return false
+	end
+	return Tools.Safe.Go(Vector3.new(point.x, point.y, point.z), { exact = true })
+end
+
+function Tools.Waypoints.Delete(name)
+	local list = Tools.Waypoints.Get()
+	if list[name] then
+		list[name] = nil
+		Tools.Waypoints.Refresh()
+		Tools.Toast.Show("📍 Waypoints", "Deleted '" .. tostring(name) .. "'.", 3)
+		return true
+	end
+	return false
+end
+
+function Tools.Waypoints.Names()
+	local out = {}
+	for name in pairs(Tools.Waypoints.Get()) do
+		table.insert(out, name)
+	end
+	table.sort(out)
+	if #out == 0 then
+		return { "None" }
+	end
+	return out
+end
+
+-- Keep the dropdown in Teleport → 📍 Waypoints in sync with the saved list.
+function Tools.Waypoints.Refresh()
+	local pick = Tools.UI and Tools.UI.WaypointPick
+	if not pick then
+		return
+	end
+	local names = Tools.Waypoints.Names()
+	pcall(function()
+		pick:SetEnabled(names)
+		if Settings.WaypointName == nil or not Tools.Waypoints.Get()[Settings.WaypointName] then
+			Settings.WaypointName = names[1]
+		end
+	end)
+end
+
+--// ---- [29c.9] Config v2
+Tools.Config = Tools.Config or { Dir = "WalverHub", File = "config_v2.json", Last = "", Loaded = false }
+
+function Tools.Config.Serialize()
+	local payload = {
+		schema = 2,
+		version = VERSION,
+		profile = Settings.ConfigProfile or "default",
+		savedAt = os.time and os.time() or 0,
+		settings = {},
+		profiles = Settings.Profiles or {},
+	}
+	for key, value in pairs(Settings) do
+		if key ~= "Profiles" and key ~= "Keybinds" and key ~= "Waypoints" then
+			payload.settings[key] = value
+		end
+	end
+	payload.keybinds = Settings.Keybinds or {}
+	payload.waypoints = Settings.Waypoints or {}
+	local ok, encoded = pcall(function()
+		return HttpService:JSONEncode(payload)
+	end)
+	if not ok then
+		return nil
+	end
+	return encoded
+end
+
+function Tools.Config.Path()
+	return Tools.Config.Dir .. "/" .. Tools.Config.File
+end
+
+function Tools.Config.Save(silent)
+	local encoded = Tools.Config.Serialize()
+	if not encoded then
+		return false
+	end
+	local ok = pcall(function()
+		if not isfolder(Tools.Config.Dir) then
+			makefolder(Tools.Config.Dir)
+		end
+		writefile(Tools.Config.Path(), encoded)
+	end)
+	if ok then
+		Tools.Config.Last = encoded
+		if not silent then
+			Tools.Toast.Show("🗂️ Config", "Saved to " .. Tools.Config.Path(), 4)
+		end
+	else
+		if not silent then
+			Tools.Toast.Show("🗂️ Config", "This executor cannot write files - use Export to clipboard.", 6)
+		end
+	end
+	return ok
+end
+
+-- v1 -> v2 migration: old names that were renamed, plus type clamps.
+Tools.Config.Aliases = {
+	RenderDistance = "ESP_MaxDistance",
+	MaxRenderDistance = "ESP_MaxDistance",
+	CollectDistance = "CollectRange",
+	AuraRange = "KillAuraRange",
+	HoverHeightFarm = "FarmHeight",
+}
+
+function Tools.Config.Apply(payload)
+	if type(payload) ~= "table" then
+		return false
+	end
+	local applied = 0
+	local function merge(source)
+		for key, value in pairs(source or {}) do
+			local target = key
+			if Settings[target] == nil and Tools.Config.Aliases[key] then
+				target = Tools.Config.Aliases[key]
+			end
+			if Settings[target] ~= nil and type(Settings[target]) == type(value) then
+				Settings[target] = value
+				applied = applied + 1
+			end
+		end
+	end
+	merge(payload.settings)
+	merge(payload)
+	if type(payload.keybinds) == "table" then
+		Settings.Keybinds = payload.keybinds
+	end
+	if type(payload.waypoints) == "table" then
+		Settings.Waypoints = payload.waypoints
+	end
+	if type(payload.profiles) == "table" then
+		Settings.Profiles = payload.profiles
+	end
+	if type(payload.profile) == "string" then
+		Settings.ConfigProfile = payload.profile
+	end
+	Tools.Log.Add("INFO", "Config applied: " .. tostring(applied) .. " values (schema " .. tostring(payload.schema or 1) .. ")")
+	return true
+end
+
+function Tools.Config.Load()
+	local raw = nil
+	pcall(function()
+		if isfile(Tools.Config.Path()) then
+			raw = readfile(Tools.Config.Path())
+		end
+	end)
+	if not raw then
+		-- v1 fallback: the old settings file the library used to write.
+		pcall(function()
+			if isfile("WalverHub/LibrarySettings.json") then
+				raw = readfile("WalverHub/LibrarySettings.json")
+			end
+		end)
+	end
+	if not raw or raw == "" then
+		return false
+	end
+	local ok, payload = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	if not ok or type(payload) ~= "table" then
+		return false
+	end
+	Tools.Config.Loaded = Tools.Config.Apply(payload)
+	return Tools.Config.Loaded
+end
+
+function Tools.Config.Export()
+	local encoded = Tools.Config.Serialize()
+	if not encoded then
+		return
+	end
+	local ok = pcall(function()
+		setclipboard(encoded)
+	end)
+	Tools.Toast.Show("🗂️ Config", ok and "Config copied to clipboard (" .. tostring(#encoded) .. " bytes)." or "Clipboard unavailable.", 6)
+end
+
+function Tools.Config.Import()
+	local raw = nil
+	pcall(function()
+		raw = getclipboard and getclipboard() or nil
+	end)
+	if not raw or raw == "" then
+		Tools.Toast.Show("🗂️ Config", "Clipboard is empty - copy a config first.", 5)
+		return false
+	end
+	local ok, payload = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	if not ok then
+		Tools.Toast.Show("🗂️ Config", "That clipboard text is not valid config JSON.", 6)
+		return false
+	end
+	local applied = Tools.Config.Apply(payload)
+	if applied then
+		Tools.Config.Save(true)
+		Tools.Toast.Show("🗂️ Config", "Imported. Re-execute (or rejoin) to apply everything cleanly.", 7)
+	end
+	return applied
+end
+
+function Tools.Config.SaveProfile(name)
+	name = tostring(name or Settings.ConfigProfile or "default")
+	Settings.Profiles = Settings.Profiles or {}
+	local snapshot = {}
+	for key, value in pairs(Settings) do
+		if key ~= "Profiles" then
+			snapshot[key] = value
+		end
+	end
+	Settings.Profiles[name] = snapshot
+	Settings.ConfigProfile = name
+	Tools.Config.Save(true)
+	Tools.Toast.Show("🗂️ Config", "Profile '" .. name .. "' saved.", 4)
+end
+
+function Tools.Config.LoadProfile(name)
+	local snapshot = (Settings.Profiles or {})[name]
+	if not snapshot then
+		Tools.Toast.Show("🗂️ Config", "No profile called '" .. tostring(name) .. "'.", 4)
+		return false
+	end
+	Tools.Config.Apply({ settings = snapshot })
+	Settings.ConfigProfile = name
+	Tools.Toast.Show("🗂️ Config", "Loaded profile '" .. name .. "'. Re-execute to apply everything.", 6)
+	return true
+end
+
+function Tools.Config.DeleteProfile(name)
+	if (Settings.Profiles or {})[name] then
+		Settings.Profiles[name] = nil
+		Tools.Toast.Show("🗂️ Config", "Deleted profile '" .. tostring(name) .. "'.", 4)
+	end
+end
+
+function Tools.Config.ProfileNames()
+	local out = {}
+	for name in pairs(Settings.Profiles or {}) do
+		table.insert(out, name)
+	end
+	table.sort(out)
+	if #out == 0 then
+		return { "default" }
+	end
+	return out
+end
+
+-- Auto-save on change: cheap hash of the serialized payload every few seconds.
+function Tools.Config.Loop()
+	while Alive() do
+		if Settings.ConfigAutoSave then
+			local encoded = Tools.Config.Serialize()
+			if encoded and encoded ~= Tools.Config.Last then
+				Tools.Config.Save(true)
+			end
+		end
+		task.wait(5)
+	end
+end
+
+--// ---- [29c.10] Keybinds
+Tools.Keys = Tools.Keys or { Actions = {
+	{ id = "Pause", label = "Pause / Resume all automation", dflt = "P" },
+	{ id = "KillAura", label = "Kill Aura", dflt = "K" },
+	{ id = "Fly", label = "Fly", dflt = "F" },
+	{ id = "ESP", label = "Master ESP (all categories)", dflt = "E" },
+	{ id = "Palette", label = "Command palette", dflt = "RightControl" },
+	{ id = "Hover", label = "Hover engine", dflt = "H" },
+} }
+
+function Tools.Keys.Bound(action)
+	local binds = Settings.Keybinds or {}
+	return binds[action] or nil
+end
+
+function Tools.Keys.Set(action, keyName)
+	Settings.Keybinds = Settings.Keybinds or {}
+	Settings.Keybinds[action] = tostring(keyName)
+	Tools.Toast.Show("⌨️ Keybinds", tostring(action) .. " is now " .. tostring(keyName) .. ".", 4)
+end
+
+function Tools.Keys.Reset()
+	Settings.Keybinds = {}
+	Tools.Toast.Show("⌨️ Keybinds", "Keybinds reset to defaults.", 4)
+end
+
+function Tools.Keys.Run(action)
+	if action == "Pause" then
+		Settings.Paused = not Settings.Paused
+		if Settings.Paused then
+			pcall(StopTween)
+		end
+		Tools.Toast.Show("⏸ Pause", Settings.Paused and "All automation paused." or "Automation resumed.", 4)
+	elseif action == "KillAura" then
+		Settings.KillAura = not Settings.KillAura
+		Tools.Toast.Show("💥 Kill Aura", Settings.KillAura and "ON" or "OFF", 3)
+	elseif action == "Fly" then
+		Settings.Fly = not Settings.Fly
+		Tools.Toast.Show("🕊️ Fly", Settings.Fly and "ON" or "OFF", 3)
+	elseif action == "ESP" then
+		local on = not (Settings.PlayerESP or Settings.EnemyESP or Settings.FruitESP or Settings.ChestESP
+			or Settings.IslandESP or Settings.SeaBeastESP or Settings.NPCEsp)
+		Settings.PlayerESP, Settings.EnemyESP, Settings.FruitESP = on, on, on
+		Settings.ChestESP, Settings.IslandESP, Settings.SeaBeastESP, Settings.NPCEsp = on, on, on, on
+		Tools.Toast.Show("👁️ ESP", on and "All categories ON" or "All categories OFF", 3)
+	elseif action == "Hover" then
+		Settings.AutoHover = not Settings.AutoHover
+		if not Settings.AutoHover then
+			Tools.Hover.Disable()
+		end
+		Tools.Toast.Show("🛰️ Hover", Settings.AutoHover and "ON" or "OFF", 3)
+	elseif action == "Palette" then
+		Tools.Palette.Toggle()
+	end
+end
+
+function Tools.Keys.Start()
+	pcall(function()
+		UserInputService.InputBegan:Connect(function(input, processed)
+			if processed then
+				return
+			end
+			local pressed = input.KeyCode
+			if not pressed then
+				return
+			end
+			-- Normalise once: executors expose KeyCode as an EnumItem, a string
+			-- ("Enum.KeyCode.P") or a bare name. Compare full names, never substrings,
+			-- so "P" can never fire for "LeftShift" and one press fires one action.
+			local pressedName = string.upper(tostring(pressed))
+			pressedName = string.gsub(pressedName, "^ENUM%.KEYCODE%.", "")
+			pressedName = string.gsub(pressedName, "^KEYCODE%.", "")
+			for _, action in ipairs(Tools.Keys.Actions) do
+				local bound = Tools.Keys.Bound(action.id)
+				local keyName = string.upper(tostring(bound or action.dflt or ""))
+				if keyName ~= "" and pressedName == keyName then
+					pcall(Tools.Keys.Run, action.id)
+				end
+			end
+		end)
+	end)
+end
+
+--// ---- [29c.11] Command palette
+Tools.Palette = Tools.Palette or { Items = {}, Enabled = false }
+
+function Tools.Palette.Install(win)
+	if not win or Tools.Palette.Installed then
+		return
+	end
+	local origMakeTab = win.MakeTab
+	if type(origMakeTab) ~= "function" then
+		return
+	end
+	win.MakeTab = function(self, config)
+		local tab = origMakeTab(self, config)
+		local title = (config and config.Name) or "?"
+		if type(tab) ~= "table" then
+			return tab
+		end
+		local function wrap(method, kind)
+			local original = tab[method]
+			if type(original) ~= "function" then
+				return
+			end
+			tab[method] = function(_, options, ...)
+				local element = original(tab, options, ...)
+				if kind ~= "Section" and kind ~= "Paragraph" and type(options) == "table" and options.Name then
+					table.insert(Tools.Palette.Items, {
+						tab = title,
+						kind = kind,
+						name = options.Name,
+						callback = options.Callback,
+						value = options.Default,
+					})
+				end
+				return element
+			end
+		end
+		wrap("AddToggle", "Toggle")
+		wrap("AddButton", "Button")
+		wrap("AddSlider", "Slider")
+		wrap("AddDropdown", "Dropdown")
+		wrap("AddTextBox", "TextBox")
+		return tab
+	end
+	Tools.Palette.Installed = true
+	Tools.Log.Add("INFO", "Command palette installed")
+end
+
+function Tools.Palette.Find(query)
+	query = string.lower(tostring(query or ""))
+	local out = {}
+	if query == "" then
+		return out
+	end
+	for _, item in ipairs(Tools.Palette.Items) do
+		if string.find(string.lower(item.name), query, 1, true) then
+			table.insert(out, item)
+		end
+	end
+	return out
+end
+
+function Tools.Palette.Run(query)
+	local matches = Tools.Palette.Find(query)
+	if #matches == 0 then
+		Tools.Toast.Show("🔎 Palette", "No control matches '" .. tostring(query) .. "'.", 4)
+		return false
+	end
+	local item = matches[1]
+	if type(item.callback) ~= "function" then
+		Tools.Toast.Show("🔎 Palette", item.name .. " (" .. item.tab .. ") has no direct action - open that tab.", 5)
+		return false
+	end
+	pcall(function()
+		if item.kind == "Toggle" then
+			local nextValue = not (item.value == true)
+			item.value = nextValue
+			item.callback(nextValue)
+		else
+			item.callback()
+		end
+	end)
+	Tools.Toast.Show("🔎 Palette", item.name .. " (" .. item.tab .. ")", 4)
+	return true
+end
+
+function Tools.Palette.Toggle()
+	Settings.PaletteOpen = not Settings.PaletteOpen
+	Tools.Toast.Show("🔎 Palette", "Type a control name in Settings → 🔎 Command Palette, then Run.", 5)
+end
+
+-- Install here: this block runs after the window exists but BEFORE any tab is
+-- created, which is the only window where the wrappers can see every control.
+pcall(function()
+	if Tools.Palette and Tools.Palette.Install then
+		Tools.Palette.Install(Window)
+	end
+end)
+
+--// [29b] EVENT ENGINES: Christmas, Leviathan, Smart Guard
 -- Everything here hangs off the `Tools` table (see note at [13]) so the file
--- stays inside Roblox's 200 top-level local limit.
---
--- Design rules for this whole section:
---   * NEVER assume an exact object name. Every lookup takes a list of name
---     parts, so a rename in a game update degrades into "not found yet"
---     instead of a broken feature.
---   * Every scan is bounded (depth + node budget + distance) and nobody calls
---     :GetDescendants() on the whole game, so the hub never becomes the lag.
---   * Every remotely risky action is pcall'd and every loop yields.
---   * Everything reports to the same status line / Notify / Diag.Errors the
---     rest of the hub uses, so one health check shows the whole story.
 
 Tools.Christmas = Tools.Christmas or {}
 Tools.Leviathan = Tools.Leviathan or {}
@@ -3163,7 +4199,7 @@ Tools.Hooks = Tools.Hooks or {}
 Tools.NoticeAt = Tools.NoticeAt or {}
 Tools.Cooldowns = Tools.Cooldowns or {}
 
---// ---- shared utilities -------------------------------------------------------
+--// ---- shared utilities
 -- One notice per key per `seconds`: a failed lookup can never spam the screen.
 function Tools.Notice(key, text, seconds, duration)
 	local now = tick()
@@ -3476,7 +4512,7 @@ function Tools.FarmConflict(tag)
 	return false
 end
 
---// ---- CHRISTMAS EVENT (Update 31) -------------------------------------------
+--// ---- CHRISTMAS EVENT (Update 31)
 -- North Pole exists in every sea during the event:
 --   First Sea  : beside Frozen Village
 --   Second Sea : near Cursed Ship
@@ -3879,7 +4915,7 @@ function Tools.Christmas.Loop()
 	end
 end
 
---// ---- LEVIATHAN HUNT (Third Sea) --------------------------------------------
+--// ---- LEVIATHAN HUNT (Third Sea)
 -- Requirement chain the hub follows:
 --   Sea Danger Level 6 -> group of 5+ -> Spy bribe (fragments) or a Frozen
 --   Dimension sea event -> Frozen Watcher summons it -> break tails/segments
@@ -4176,7 +5212,7 @@ function Tools.Leviathan.Loop()
 	end
 end
 
---// ---- SMART GUARD (anti-stuck / death resume / lag throttle) -----------------
+--// ---- SMART GUARD (anti-stuck / death resume / lag throttle)
 Tools.Guard.Throttled = false
 Tools.Guard.DeadSince = nil
 Tools.Guard.LastPos = nil
@@ -4325,7 +5361,7 @@ function Tools.Guard.Loop()
 	end
 end
 
---// [29] Safety & watchdog loops -------------------------------------------------
+--// [29] Safety & watchdog loops
 local function ParseList(text)
 	local out = {}
 	for _, item in string.gmatch(tostring(text or ""), "[^,%s]+") do
@@ -4391,7 +5427,7 @@ local function SessionRefreshLoop()
 	end
 end
 
---// [30c] Item insurance (v2.3.0) ----------------------------------------------
+--// [30c] Item insurance (v2.3.0)
 -- You list items to insure. If a listed item is missing from your backpack and
 -- your character for 3 checks in a row (about 9s), the hub recovers it with the
 -- method you pick. Items are matched by name part, case-insensitive.
@@ -4763,6 +5799,50 @@ InfoTab:AddButton({
 	end,
 })
 
+InfoTab:AddSection("📜 Log & Toasts")
+Tools.UI = Tools.UI or {}
+Tools.UI.LogPara = InfoTab:AddParagraph("Recent log", "Waiting for events...")
+InfoTab:AddButton({
+	Name = "📋 Copy Log",
+	Description = "Copies the ring buffer (last N lines) to your clipboard",
+	Callback = function()
+		Tools.Log.Copy()
+	end,
+})
+InfoTab:AddSlider({
+	Name = "📜 Log Retention",
+	Description = "How many log lines to keep in memory",
+	Min = 50,
+	Max = 1000,
+	Increment = 50,
+	Default = Settings.LogRetention,
+	Flag = "Walver_LogRetention",
+	Callback = function(v)
+		Settings.LogRetention = v
+	end,
+})
+Bind("LogRetention", "Walver_LogRetention")
+InfoTab:AddDropdown({
+	Name = "🔊 Log Verbosity",
+	Options = { "DEBUG", "INFO", "WARN", "ERROR" },
+	Default = Settings.LogVerbosity,
+	Flag = "Walver_LogVerbosity",
+	Callback = function(v)
+		Settings.LogVerbosity = v
+	end,
+})
+Bind("LogVerbosity", "Walver_LogVerbosity")
+InfoTab:AddToggle({
+	Name = "💬 Toast Notifications",
+	Description = "Show the popup notifications (everything is always written to the log)",
+	Default = Settings.ToastsOn,
+	Flag = "Walver_ToastsOn",
+	Callback = function(v)
+		Settings.ToastsOn = v
+	end,
+})
+Bind("ToastsOn", "Walver_ToastsOn")
+
 --// ---- ⚔️ MAIN TAB ----
 local MainTab = Window:MakeTab({ Name = "⚔️ Main", Icon = "sword" })
 
@@ -4926,7 +6006,71 @@ MainTab:AddButton({
 })
 
 
---// ---- 🎄 CHRISTMAS TAB (sits right below ⚔️ Main) ---------------------------
+MainTab:AddSection("🧲 Bring Mobs (Void style)")
+MainTab:AddSlider({
+	Name = "🧲 Bring Offset",
+	Description = "How far IN FRONT of you the mobs are placed",
+	Min = 5,
+	Max = 30,
+	Increment = 1,
+	Default = Settings.BringOffset,
+	Flag = "Walver_BringOffset",
+	Callback = function(v)
+		Settings.BringOffset = v
+	end,
+})
+Bind("BringOffset", "Walver_BringOffset")
+MainTab:AddSlider({
+	Name = "👥 Max Mobs Per Pass",
+	Description = "Never move more than this many mobs per gather tick",
+	Min = 1,
+	Max = 50,
+	Increment = 1,
+	Default = Settings.BringMaxMobs,
+	Flag = "Walver_BringMaxMobs",
+	Callback = function(v)
+		Settings.BringMaxMobs = v
+	end,
+})
+Bind("BringMaxMobs", "Walver_BringMaxMobs")
+MainTab:AddSlider({
+	Name = "⏱️ Bring Throttle",
+	Description = "Seconds between gather passes",
+	Min = 0.05,
+	Max = 0.5,
+	Increment = 0.05,
+	Default = Settings.BringThrottle,
+	Flag = "Walver_BringThrottle",
+	Callback = function(v)
+		Settings.BringThrottle = v
+	end,
+})
+Bind("BringThrottle", "Walver_BringThrottle")
+MainTab:AddSlider({
+	Name = "⬆️ Bring Y Offset",
+	Description = "Vertical offset where mobs are placed in front of you",
+	Min = 0,
+	Max = 20,
+	Increment = 1,
+	Default = Settings.BringYOffset,
+	Flag = "Walver_BringYOffset",
+	Callback = function(v)
+		Settings.BringYOffset = v
+	end,
+})
+Bind("BringYOffset", "Walver_BringYOffset")
+MainTab:AddToggle({
+	Name = "👹 Ignore Bosses When Bringing",
+	Description = "Bosses/anchored mobs are never teleported (Void Hub guard)",
+	Default = Settings.BringIgnoreBosses,
+	Flag = "Walver_BringIgnoreBosses",
+	Callback = function(v)
+		Settings.BringIgnoreBosses = v
+	end,
+})
+Bind("BringIgnoreBosses", "Walver_BringIgnoreBosses")
+
+--// ---- 🎄 CHRISTMAS TAB (sits right below ⚔️ Main)
 -- Stored on Tools, not a new local: the chunk is exactly at Roblox's 200 local
 -- limit, so every added feature has to reuse a table instead of a name.
 Tools.Christmas.Tab = Window:MakeTab({ Name = "🎄 Christmas", Icon = "gift" })
@@ -5270,6 +6414,237 @@ CombatTab:AddToggle({
 	end,
 })
 Bind("AutoBuso", "Walver_AutoBuso")
+
+CombatTab:AddSection("🛰️ Hover Engine (RedzHub hover-and-kill)")
+CombatTab:AddToggle({
+	Name = "🛰️ Auto Hover",
+	Description = "Keeps you floating at the hover height while Kill Aura / farm runs - attacks land straight down",
+	Default = Settings.AutoHover,
+	Flag = "Walver_AutoHover",
+	Callback = function(v)
+		Settings.AutoHover = v
+		if not v then
+			Tools.Hover.Disable()
+		end
+	end,
+})
+Bind("AutoHover", "Walver_AutoHover")
+CombatTab:AddDropdown({
+	Name = "🛰️ Hover Style",
+	Options = { "velocity lock", "cframe lock", "platform" },
+	Default = Settings.HoverStyle,
+	Flag = "Walver_HoverStyle",
+	Callback = function(v)
+		Settings.HoverStyle = v
+		if Tools.Hover.On then
+			Tools.Hover.Disable()
+			Tools.Hover.Enable(Settings.HoverHeight)
+		end
+	end,
+})
+Bind("HoverStyle", "Walver_HoverStyle")
+CombatTab:AddSlider({
+	Name = "🛰️ Hover Height",
+	Description = "Global hover height above the ground",
+	Min = 0,
+	Max = 100,
+	Increment = 1,
+	Default = Settings.HoverHeight,
+	Flag = "Walver_HoverHeight",
+	Callback = function(v)
+		Settings.HoverHeight = v
+		Tools.Hover.Height = v
+	end,
+})
+Bind("HoverHeight", "Walver_HoverHeight")
+CombatTab:AddSlider({
+	Name = "🧲 Anti-Fall Strength",
+	Description = "How hard the hover corrects when you get knocked down",
+	Min = 0,
+	Max = 100,
+	Increment = 5,
+	Default = Settings.AntiFallStrength,
+	Flag = "Walver_AntiFallStrength",
+	Callback = function(v)
+		Settings.AntiFallStrength = v
+	end,
+})
+Bind("AntiFallStrength", "Walver_AntiFallStrength")
+CombatTab:AddDropdown({
+	Name = "🚧 Ceiling Handling",
+	Options = { "clamp", "teleport above", "ignore" },
+	Default = Settings.CeilingHandling,
+	Flag = "Walver_CeilingHandling",
+	Callback = function(v)
+		Settings.CeilingHandling = v
+	end,
+})
+Bind("CeilingHandling", "Walver_CeilingHandling")
+CombatTab:AddToggle({
+	Name = "↔️ Smooth XZ Follow",
+	Description = "Bleeds horizontal drift while hovering so knockback and moving platforms can't slide you off the spot",
+	Default = Settings.SmoothXZ,
+	Flag = "Walver_SmoothXZ",
+	Callback = function(v)
+		Settings.SmoothXZ = v
+	end,
+})
+Bind("SmoothXZ", "Walver_SmoothXZ")
+
+CombatTab:AddSection("💥 Kill Aura v2 (sphere + silent hit)")
+CombatTab:AddToggle({
+	Name = "🎯 Teleport To Target",
+	Description = "RedzHub look: float directly above each target before hitting it",
+	Default = Settings.AuraTeleportToTarget,
+	Flag = "Walver_AuraTeleportToTarget",
+	Callback = function(v)
+		Settings.AuraTeleportToTarget = v
+	end,
+})
+Bind("AuraTeleportToTarget", "Walver_AuraTeleportToTarget")
+CombatTab:AddSlider({
+	Name = "⏱️ Per-Enemy Hit Cooldown",
+	Description = "Seconds before the same enemy can be hit again",
+	Min = 0.2,
+	Max = 2,
+	Increment = 0.05,
+	Default = Settings.AuraPerEnemyCooldown,
+	Flag = "Walver_AuraPerEnemyCooldown",
+	Callback = function(v)
+		Settings.AuraPerEnemyCooldown = v
+	end,
+})
+Bind("AuraPerEnemyCooldown", "Walver_AuraPerEnemyCooldown")
+CombatTab:AddSlider({
+	Name = "🚀 Hits Per Second Cap",
+	Description = "Global cap so the aura never becomes a packet cannon",
+	Min = 5,
+	Max = 50,
+	Increment = 1,
+	Default = Settings.AuraHitsPerSecond,
+	Flag = "Walver_AuraHitsPerSecond",
+	Callback = function(v)
+		Settings.AuraHitsPerSecond = v
+	end,
+})
+Bind("AuraHitsPerSecond", "Walver_AuraHitsPerSecond")
+CombatTab:AddSlider({
+	Name = "🔁 Aura Tick",
+	Description = "Seconds between aura scans",
+	Min = 0.05,
+	Max = 0.5,
+	Increment = 0.05,
+	Default = Settings.AuraTick,
+	Flag = "Walver_AuraTick",
+	Callback = function(v)
+		Settings.AuraTick = v
+	end,
+})
+Bind("AuraTick", "Walver_AuraTick")
+CombatTab:AddToggle({
+	Name = "👤 Aura Hits Players",
+	Description = "Include other players in the aura sphere (whitelist/friends still respected)",
+	Default = Settings.AuraPlayers,
+	Flag = "Walver_AuraPlayers",
+	Callback = function(v)
+		Settings.AuraPlayers = v
+	end,
+})
+Bind("AuraPlayers", "Walver_AuraPlayers")
+CombatTab:AddToggle({
+	Name = "🛡️ Ignore Same Team",
+	Description = "Never hit players on your own team even when Aura Hits Players is on",
+	Default = Settings.AuraIgnoreTeam,
+	Flag = "Walver_AuraIgnoreTeam",
+	Callback = function(v)
+		Settings.AuraIgnoreTeam = v
+	end,
+})
+Bind("AuraIgnoreTeam", "Walver_AuraIgnoreTeam")
+CombatTab:AddToggle({
+	Name = "⚡ Hit Through Combat Remotes",
+	Description = "Opt in to silent remote hits. Only enable if your executor's remote list matches this game version - otherwise leaves damage to the equipped weapon",
+	Default = Settings.SilentHitRemote,
+	Flag = "Walver_SilentHitRemote",
+	Callback = function(v)
+		Settings.SilentHitRemote = v
+		Tools.Hit.Scan()
+		Tools.Toast.Show("⚡ Silent Hit", "Hit mode: " .. tostring(Tools.Hit.Mode), 4)
+	end,
+})
+Bind("SilentHitRemote", "Walver_SilentHitRemote")
+
+CombatTab:AddSection("🎯 Aim & Dodge")
+CombatTab:AddToggle({
+	Name = "🎯 Auto Aim",
+	Description = "Aims the camera at the target with velocity lead",
+	Default = Settings.AimEnabled,
+	Flag = "Walver_AimEnabled",
+	Callback = function(v)
+		Settings.AimEnabled = v
+	end,
+})
+Bind("AimEnabled", "Walver_AimEnabled")
+CombatTab:AddSlider({
+	Name = "🎯 Aim Lead",
+	Description = "How far ahead of the target's velocity to aim",
+	Min = 0,
+	Max = 2,
+	Increment = 0.1,
+	Default = Settings.AimLead,
+	Flag = "Walver_AimLead",
+	Callback = function(v)
+		Settings.AimLead = v
+	end,
+})
+Bind("AimLead", "Walver_AimLead")
+CombatTab:AddSlider({
+	Name = "🎲 Aim Miss Chance %",
+	Description = "Deliberately miss this often so aim does not look robotic",
+	Min = 0,
+	Max = 30,
+	Increment = 1,
+	Default = Settings.AimMissChance,
+	Flag = "Walver_AimMissChance",
+	Callback = function(v)
+		Settings.AimMissChance = v
+	end,
+})
+Bind("AimMissChance", "Walver_AimMissChance")
+CombatTab:AddToggle({
+	Name = "💨 Auto Dodge",
+	Description = "When you take damage, dash sideways to break the combo",
+	Default = Settings.DodgeEnabled,
+	Flag = "Walver_DodgeEnabled",
+	Callback = function(v)
+		Settings.DodgeEnabled = v
+	end,
+})
+Bind("DodgeEnabled", "Walver_DodgeEnabled")
+CombatTab:AddSlider({
+	Name = "💨 Dodge Distance",
+	Min = 5,
+	Max = 60,
+	Increment = 5,
+	Default = Settings.DodgeDistance,
+	Flag = "Walver_DodgeDistance",
+	Callback = function(v)
+		Settings.DodgeDistance = v
+	end,
+})
+Bind("DodgeDistance", "Walver_DodgeDistance")
+CombatTab:AddSlider({
+	Name = "⏱️ Dodge Cooldown",
+	Min = 0.5,
+	Max = 5,
+	Increment = 0.5,
+	Default = Settings.DodgeCooldown,
+	Flag = "Walver_DodgeCooldown",
+	Callback = function(v)
+		Settings.DodgeCooldown = v
+	end,
+})
+Bind("DodgeCooldown", "Walver_DodgeCooldown")
 
 --// ---- 💀 BOSS TAB ----
 local BossTab = Window:MakeTab({ Name = "💀 Boss", Icon = "skull" })
@@ -6111,6 +7486,48 @@ TeleportTab:AddButton({
 	end,
 })
 
+TeleportTab:AddSection("📍 Waypoints")
+TeleportTab:AddTextBox({
+	Name = "📍 Waypoint Name",
+	Description = "Type a name, stand where you want it, then Save",
+	Placeholder = "home",
+	Default = Settings.WaypointName,
+	Flag = "Walver_WaypointName",
+	Callback = function(v)
+		Settings.WaypointName = v
+	end,
+})
+Bind("WaypointName", "Walver_WaypointName")
+Tools.UI.WaypointPick = TeleportTab:AddDropdown({
+	Name = "📍 Saved Waypoints",
+	Options = Tools.Waypoints.Names(),
+	Default = Tools.Waypoints.Names()[1],
+	Flag = "Walver_WaypointPick",
+	Callback = function(v)
+		Settings.WaypointName = v
+	end,
+})
+Bind("WaypointPick", "Walver_WaypointPick")
+TeleportTab:AddButton({
+	Name = "💾 Save Waypoint Here",
+	Description = "Stores your current position under the name above",
+	Callback = function()
+		Tools.Waypoints.Save(Settings.WaypointName)
+	end,
+})
+TeleportTab:AddButton({
+	Name = "📍 Teleport To Waypoint",
+	Callback = function()
+		Tools.Waypoints.Teleport(Settings.WaypointName)
+	end,
+})
+TeleportTab:AddButton({
+	Name = "🗑️ Delete Waypoint",
+	Callback = function()
+		Tools.Waypoints.Delete(Settings.WaypointName)
+	end,
+})
+
 --// ---- 🛒 SHOP TAB ----
 local ShopTab = Window:MakeTab({ Name = "🛒 Shop", Icon = "shoppingcart" })
 
@@ -6535,6 +7952,44 @@ Bind("PingLimit", "Walver_PingLimit")
 
 SafetyTab:AddParagraph("🛡️ Reminder", "No script is 100% undetectable. Play smart: use humanized attacks, moderate speeds, an alt account, and these safety toggles.")
 
+SafetyTab:AddSection("🤝 Whitelist & Friends")
+SafetyTab:AddParagraph(
+	"Who is protected",
+	"Everyone in this list is never attacked by Kill Aura, Bounty Hunter or the aura filters, and is skipped by Bring Mobs. Friends are included when the friends toggle is on."
+)
+SafetyTab:AddTextBox({
+	Name = "🤝 Whitelisted Names",
+	Description = "Comma separated player names",
+	Placeholder = "friend1, friend2",
+	Default = Settings.WhiteNames,
+	Flag = "Walver_WhiteNames",
+	Callback = function(v)
+		Settings.WhiteNames = v
+	end,
+})
+Bind("WhiteNames", "Walver_WhiteNames")
+SafetyTab:AddTextBox({
+	Name = "🆔 Whitelisted User IDs",
+	Description = "Comma separated numeric IDs (works even after a rename)",
+	Placeholder = "1234567, 7654321",
+	Default = Settings.WhiteIds,
+	Flag = "Walver_WhiteIds",
+	Callback = function(v)
+		Settings.WhiteIds = v
+	end,
+})
+Bind("WhiteIds", "Walver_WhiteIds")
+SafetyTab:AddToggle({
+	Name = "🤝 Whitelist Roblox Friends",
+	Description = "Anyone on your friends list is protected automatically",
+	Default = Settings.WhiteFriends,
+	Flag = "Walver_WhiteFriends",
+	Callback = function(v)
+		Settings.WhiteFriends = v
+	end,
+})
+Bind("WhiteFriends", "Walver_WhiteFriends")
+
 --// ---- ⚙️ SETTINGS TAB ----
 local SettingsTab = Window:MakeTab({ Name = "⚙️ Settings", Icon = "settings" })
 
@@ -6731,7 +8186,149 @@ SettingsTab:AddButton({
 })
 SettingsTab:AddParagraph("ℹ️ About", "Walver Hub " .. VERSION .. " — Blox Fruits. Auto Farm, Kill Aura, Boss/Elite/Sea Beast, Bounty Hunter, 7x ESP, Fruits, Teleport, Shop, FPS Boost. Your settings save automatically and reload next execute. RightControl hides/shows the UI; the floating logo button also toggles it. Use at your own risk — exploits can get your account banned.")
 
---// [30] Config sync (saved flags -> Settings) -----------------------------------
+
+
+--// ---- v2.5 CONFIG / KEYBINDS / PALETTE (Settings tab)
+SettingsTab:AddSection("🗂️ Config v2 (profiles + clipboard)")
+SettingsTab:AddParagraph(
+	"Schema v2",
+	"Everything is saved to WalverHub/config_v2.json: auto-save on change, auto-load on join, named profiles, JSON export/import through the clipboard. Old v1 files are read and migrated (RenderDistance -> ESP_MaxDistance, CollectDistance -> CollectRange, AuraRange -> KillAuraRange, HoverHeightFarm -> FarmHeight)."
+)
+SettingsTab:AddToggle({
+	Name = "💾 Auto-Save Config",
+	Description = "Writes config_v2.json whenever something changes (5s check)",
+	Default = Settings.ConfigAutoSave,
+	Flag = "Walver_ConfigAutoSave",
+	Callback = function(v)
+		Settings.ConfigAutoSave = v
+	end,
+})
+Bind("ConfigAutoSave", "Walver_ConfigAutoSave")
+SettingsTab:AddToggle({
+	Name = "🔁 Auto-Load Config On Join",
+	Description = "Reads config_v2.json (or the v1 file) at startup",
+	Default = Settings.ConfigAutoLoad,
+	Flag = "Walver_ConfigAutoLoad",
+	Callback = function(v)
+		Settings.ConfigAutoLoad = v
+	end,
+})
+Bind("ConfigAutoLoad", "Walver_ConfigAutoLoad")
+SettingsTab:AddTextBox({
+	Name = "📛 Profile Name",
+	Description = "Name used by Save / Load / Delete below",
+	Placeholder = "default",
+	Default = Settings.ConfigProfile,
+	Flag = "Walver_ConfigProfile",
+	Callback = function(v)
+		Settings.ConfigProfile = v
+	end,
+})
+Bind("ConfigProfile", "Walver_ConfigProfile")
+SettingsTab:AddButton({
+	Name = "💾 Save Profile",
+	Description = "Snapshots every setting under the profile name",
+	Callback = function()
+		Tools.Config.SaveProfile(Settings.ConfigProfile)
+	end,
+})
+SettingsTab:AddButton({
+	Name = "📂 Load Profile",
+	Callback = function()
+		Tools.Config.LoadProfile(Settings.ConfigProfile)
+	end,
+})
+SettingsTab:AddButton({
+	Name = "🗑️ Delete Profile",
+	Callback = function()
+		Tools.Config.DeleteProfile(Settings.ConfigProfile)
+	end,
+})
+SettingsTab:AddButton({
+	Name = "📤 Export Config To Clipboard",
+	Description = "JSON (schema 2) copied to clipboard - paste it anywhere to back it up",
+	Callback = function()
+		Tools.Config.Export()
+	end,
+})
+SettingsTab:AddButton({
+	Name = "📥 Import Config From Clipboard",
+	Description = "Accepts schema 2 JSON and migrates old keys; re-execute to apply everything",
+	Callback = function()
+		Tools.Config.Import()
+	end,
+})
+
+SettingsTab:AddSection("⌨️ Keybinds")
+SettingsTab:AddParagraph(
+	"Rebindable",
+	"Type a Roblox key name (P, K, F, E, H, RightControl, LeftAlt...). Leave a box empty to use the default. Keybinds are saved in config v2."
+)
+do
+	for _, action in ipairs(Tools.Keys.Actions) do
+		SettingsTab:AddTextBox({
+			Name = "⌨️ " .. action.label,
+			Description = "Default: " .. action.dflt,
+			Placeholder = action.dflt,
+			Default = Settings.Keybinds[action.id] or action.dflt,
+			Callback = function(v)
+				Tools.Keys.Set(action.id, v)
+			end,
+		})
+	end
+end
+SettingsTab:AddButton({
+	Name = "🔄 Reset Keybinds",
+	Callback = function()
+		Tools.Keys.Reset()
+	end,
+})
+
+SettingsTab:AddSection("🔎 Command Palette")
+SettingsTab:AddToggle({
+	Name = "🔎 Command Palette Enabled",
+	Description = "Search any control by name and run it from one box",
+	Default = Settings.PaletteOpen,
+	Flag = "Walver_PaletteOpen",
+	Callback = function(v)
+		Settings.PaletteOpen = v
+	end,
+})
+Bind("PaletteOpen", "Walver_PaletteOpen")
+SettingsTab:AddTextBox({
+	Name = "🔎 Search Control",
+	Description = "Type part of a control name (e.g. 'island esp', 'hover', 'gacha') and press Run",
+	Placeholder = "island esp",
+	Default = Settings.PaletteQuery,
+	Flag = "Walver_PaletteQuery",
+	Callback = function(v)
+		Settings.PaletteQuery = v
+	end,
+})
+Bind("PaletteQuery", "Walver_PaletteQuery")
+SettingsTab:AddButton({
+	Name = "▶️ Run Palette Search",
+	Callback = function()
+		Tools.Palette.Run(Settings.PaletteQuery)
+	end,
+})
+SettingsTab:AddButton({
+	Name = "🔍 List Palette Matches",
+	Description = "Prints every control that matches the search",
+	Callback = function()
+		local matches = Tools.Palette.Find(Settings.PaletteQuery)
+		local lines = {}
+		for index, item in ipairs(matches) do
+			if index > 12 then
+				break
+			end
+			table.insert(lines, item.kind .. ": " .. item.name .. " (" .. item.tab .. ")")
+		end
+		Tools.Toast.Show("🔎 Palette", #lines > 0 and table.concat(lines, " | ") or ("Nothing matches '" .. tostring(Settings.PaletteQuery) .. "'"), 8)
+	end,
+})
+
+--// [30] Config sync (saved flags -> Settings)
 -- The UI library saves toggles as 0 (ON) / 1 (OFF). Convert each saved value back
 -- to the type its Settings field uses, so an OFF toggle (1) is never read as "on".
 local function NormalizeFlag(current, value)
@@ -6790,7 +8387,7 @@ task.spawn(function()
 	EquipSelected()
 end)
 
---// [31] Floating toggle button (tap = open/close the UI, drag to move) ----------
+--// [31] Floating toggle button (tap = open/close the UI, drag to move)
 task.spawn(function()
 	task.wait(0.3)
 	if not Alive() then
@@ -6938,7 +8535,7 @@ task.spawn(function()
 	UIFX.ApplyFloating()
 end)
 
---// [31b] Low-HP escape -----------------------------------------------------------
+--// [31b] Low-HP escape
 -- Below the threshold: stop all combat and hover high in the sky until healed.
 local function HealthGuardLoop()
 	while Alive() do
@@ -6973,7 +8570,7 @@ local function HealthGuardLoop()
 	end
 end
 
---// [32] Start ------------------------------------------------------------------
+--// [32] Start
 -- Supervisor: a loop that throws restarts after a growing pause, so one bad
 -- frame can't silently kill a feature, and a failing loop never spins.
 local function Supervise(name, fn)
@@ -6994,6 +8591,18 @@ local function Supervise(name, fn)
 	end
 end
 
+pcall(function()
+	if Settings.ConfigAutoLoad then
+		Tools.Config.Load()
+	end
+	Tools.Hit.Scan()
+	Tools.Keys.Start()
+	Tools.Log.Add("INFO", "v2.5 core ready: hover, silent hit, config v2, palette, log")
+end)
+task.spawn(Supervise, "Hover", Tools.Hover.Loop)
+task.spawn(Supervise, "Bring", Tools.Bring.Loop)
+task.spawn(Supervise, "Dodge", Tools.Dodge.Loop)
+task.spawn(Supervise, "Config", Tools.Config.Loop)
 task.spawn(Supervise, "Farm", FarmLoop)
 task.spawn(Supervise, "Kill Aura", KillAuraLoop)
 task.spawn(Supervise, "Player hunter", PlayerHunterLoop)
@@ -7119,6 +8728,12 @@ task.spawn(function()
 				"⏸ Automation: " .. (Settings.Paused and "⏸ PAUSED" or "▶️ running") .. "   👥 Empty-server hop: " .. onOff(Settings.AutoHopAlone),
 			}
 			protectPara.DESCRIPTION_LABEL.Text = table.concat(lines, "\n")
+		end)
+
+		pcall(function()
+			if Tools.UI and Tools.UI.LogPara then
+				Tools.UI.LogPara.DESCRIPTION_LABEL.Text = Tools.Log.Text(10)
+			end
 		end)
 
 		if tick() - lastDiagAt >= 3 then
