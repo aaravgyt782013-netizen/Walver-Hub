@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.11.3"
+local VERSION = "v3.11.4"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -333,7 +333,13 @@ local Settings = {
 	AuraPerEnemyCooldown = 0.35,
 	AuraHitsPerSecond = 20,
 	-- v3.1.1: universal hit chain + survival
-	AutoLearn = true,
+	-- Off by default: installing a __namecall hook taxes every remote call in the game, and the
+	-- melee/click chain works without it. Turn it on (⚔️ Combat → Learn hit packet) when you want
+	-- the exact packet.
+	AutoLearn = false,
+	-- Paste a Roblox image id here (rbxassetid://…) to use a real logo instead of the drawn "W".
+	-- Empty = try the hub's own logo file, then fall back to the drawn mark.
+	LogoAssetId = "",
 	FirstSeaMode = "auto",
 	MeleeEngageDistance = 6,
 	SurvivalOn = true,
@@ -5262,7 +5268,11 @@ do
 		["Darker"] = "Walver Legacy",
 	}
 	if Tools.UIEngine == "H7B" then
-		wanted = Settings.H7BTheme or LegacyToH7B[wanted] or "Walver Dark"
+		wanted = Settings.H7BTheme or LegacyToH7B[wanted] or "Redz Violet"
+		-- Redz-style look by default: the old dark-blue palette is opt-in now.
+		if wanted == "Walver Dark" then
+			wanted = "Redz Violet"
+		end
 	end
 	local themeOk, themeErr = pcall(function()
 		Library:SetTheme(wanted)
@@ -5542,6 +5552,13 @@ function Tools.Hit.Learn(seconds)
 		local original = hookmetamethod(game, "__namecall", function(self, ...)
 			-- Re-entrancy guard: a namecall fired from inside our own handler must not be learned
 			-- twice and must never recurse.
+			-- Fast path FIRST. This handler stays installed on every remote call in the game, so
+			-- it must cost one comparison when the listen window is closed. It used to allocate
+			-- { ... } and call getnamecallmethod()/select() on *every* namecall forever, which
+			-- turned into client-wide stutter ("the game freezes when I execute").
+			if tick() > Tools.Hit.LearnUntil then
+				return original(self, ...)
+			end
 			if Tools.Hit.HookBusy then
 				return original(self, ...)
 			end
@@ -5574,6 +5591,16 @@ function Tools.Hit.Learn(seconds)
 			return original(self, ...)
 		end)
 		Tools.Hit.HookHandle = original
+	end)
+	-- the window is bounded: after it, restore the original __namecall so the game pays nothing
+	task.spawn(function()
+		while Alive() and tick() <= (Tools.Hit.LearnUntil or 0) do
+			task.wait(0.5)
+		end
+		if Tools.Hit.HookHandle then
+			Tools.Hit.StopLearn()
+			Tools.Hit.LearnReason = Tools.Hit.Learned and "learned" or "listen window closed (nothing captured)"
+		end
 	end)
 	if not ok then
 		Tools.Hit.Learning = false
@@ -14058,6 +14085,19 @@ SettingsTab:AddParagraph(
 	"Framework",
 	"Walver H7B is the built-in framework: glass panels, animated toggles, lazy tabs, status strip, command palette and mobile layout. Legacy keeps the old window if you prefer it or if H7B ever fails to download."
 )
+SettingsTab:AddTextBox({
+	Name = "🖼️ Logo asset id",
+	Description = "Paste an uploaded Roblox image id (rbxassetid://123456789) to use a real logo in the floating button. Empty = the built-in drawn W. Applies on the next execute.",
+	Default = type(Settings.LogoAssetId) == "string" and Settings.LogoAssetId or "",
+	Placeholder = "rbxassetid://0",
+	Flag = "Walver_LogoAssetId",
+	Callback = function(v)
+		Settings.LogoAssetId = tostring(v or "")
+	end,
+})
+Bind("LogoAssetId", "Walver_LogoAssetId", function(v)
+	Settings.LogoAssetId = tostring(v or "")
+end)
 SettingsTab:AddDropdown({
 	Name = "🧩 UI Framework",
 	Description = "H7B (default) or the legacy window. Switching needs one re-execute to rebuild the UI",
@@ -14075,8 +14115,8 @@ SettingsTab:AddDropdown({
 Bind("UIEngine", "Walver_UIEngine")
 SettingsTab:AddDropdown({
 	Name = "🎨 H7B Theme",
-	Description = "Walver Dark, Light, Void, Ocean, Blood, Meow, NoLag or Legacy palette",
-	Options = { "Walver Dark", "Walver Light", "Walver Void", "Walver Ocean", "Walver Blood", "Walver Meow", "Walver NoLag", "Walver Legacy" },
+	Description = "Redz Violet (default), Walver Dark, Light, Void, Ocean, Blood, Meow, NoLag or Legacy palette",
+	Options = { "Redz Violet", "Walver Dark", "Walver Light", "Walver Void", "Walver Ocean", "Walver Blood", "Walver Meow", "Walver NoLag", "Walver Legacy" },
 	Default = Settings.H7BTheme,
 	Flag = "Walver_H7BTheme",
 	Callback = function(v)
@@ -14392,7 +14432,14 @@ task.spawn(function()
 	if not Alive() then
 		return
 	end
-	local logoAsset = LoadImageAsset(BASE_URL .. "Assets/Logo.png", "walver_logo.png")
+	local logoAsset = nil
+	if type(Settings.LogoAssetId) == "string" and Settings.LogoAssetId ~= "" then
+		-- a real uploaded asset: renders on every executor, no custom-asset support needed
+		logoAsset = Settings.LogoAssetId
+	end
+	if not logoAsset then
+		logoAsset = LoadImageAsset(BASE_URL .. "Assets/Logo.png", "walver_logo.png")
+	end
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "WalverHubToggle"
@@ -14570,6 +14617,177 @@ task.spawn(function()
 	UIFX.ApplyFloating()
 end)
 
+--// [30b] Console handle
+-- `getgenv().Walver` lets you (and the test harness) inspect and drive the hub from the executor
+-- console: Walver.UI.Repair(), Walver.Scan.MissCount, Walver.Diag.Errors, …
+pcall(function()
+	local target = (getgenv and getgenv()) or _G
+	if target then
+		Tools.Settings = Settings
+		Tools.Diag = Diag
+		Tools.Version = VERSION
+		target.Walver = Tools
+	end
+end)
+
+--// [31a] Emergency panel
+-- If the main window cannot be shown (container refused, client wiped it, render failed), the player
+-- must still get something usable instead of a dead logo. This panel is built with raw instances, in
+-- its own ScreenGui, through the same container ladder — it cannot be broken by the UI framework.
+Tools.UI = Tools.UI or {}
+function Tools.UI.Emergency(reason)
+	if Tools.UI.EmergencyGui and Tools.UI.EmergencyGui.Parent ~= nil then
+		if Tools.UI.EmergencyText then
+			pcall(function()
+				Tools.UI.EmergencyText.Text = "Walver Hub — UI not visible\n" .. tostring(reason or "")
+					.. "\n\nTap SHOW WINDOW. If nothing appears, Redraw, then Reload."
+			end)
+		end
+		return Tools.UI.EmergencyGui
+	end
+	local gui, frame, text
+	pcall(function()
+		gui = Instance.new("ScreenGui")
+		gui.Name = "WalverEmergency"
+		gui.ResetOnSpawn = false
+		gui.IgnoreGuiInset = true
+		gui.DisplayOrder = 2147483647
+		local parent = nil
+		local function try(inst)
+			if inst then
+				pcall(function()
+					gui.Parent = inst
+				end)
+				if gui.Parent ~= nil then
+					parent = inst
+				end
+			end
+			return parent ~= nil
+		end
+		do
+			local hidden = nil
+			pcall(function()
+				hidden = gethui and gethui() or nil
+			end)
+			if not (try(hidden) or try(game:GetService("CoreGui"))
+				or try(Player:FindFirstChildOfClass("PlayerGui"))) then
+				return
+			end
+		end
+		frame = Instance.new("Frame")
+		frame.Name = "Panel"
+		frame.Size = UDim2.new(0, 300, 0, 168)
+		frame.Position = UDim2.new(0, 16, 0, 120)
+		frame.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
+		frame.BorderSizePixel = 0
+		frame.Parent = gui
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = frame
+		text = Instance.new("TextLabel")
+		text.Name = "Info"
+		text.BackgroundTransparency = 1
+		text.Size = UDim2.new(1, -16, 0, 84)
+		text.Position = UDim2.new(0, 8, 0, 8)
+		text.Font = Enum.Font.GothamMedium
+		text.TextSize = 12
+		text.TextWrapped = true
+		text.TextXAlignment = Enum.TextXAlignment.Left
+		text.TextYAlignment = Enum.TextYAlignment.Top
+		text.TextColor3 = Color3.fromRGB(235, 240, 250)
+		text.Text = "Walver Hub — UI not visible\n" .. tostring(reason or "")
+		text.Parent = frame
+
+		local function makeButton(label, x, onClick)
+			local button = Instance.new("TextButton")
+			button.Size = UDim2.new(0, 92, 0, 30)
+			button.Position = UDim2.new(0, x, 1, -38)
+			button.BackgroundColor3 = Color3.fromRGB(46, 52, 74)
+			button.BorderSizePixel = 0
+			button.Font = Enum.Font.GothamBold
+			button.TextSize = 12
+			button.TextColor3 = Color3.fromRGB(240, 244, 255)
+			button.Text = label
+			button.AutoButtonColor = true
+			button.Parent = frame
+			local c = Instance.new("UICorner")
+			c.CornerRadius = UDim.new(0, 8)
+			c.Parent = button
+			pcall(function()
+				button.Activated:Connect(onClick)
+			end)
+			pcall(function()
+				button.MouseButton1Click:Connect(onClick)
+			end)
+			return button
+		end
+
+		makeButton("SHOW WINDOW", 8, function()
+			pcall(function()
+				local win = Tools.UI and Tools.UI.Window
+				if win and win.Minimized then
+					win:Minimize()
+				end
+				if win and win.Tabs and win.Tabs[1] then
+					win:Select(win.Tabs[1], true)
+				end
+				if Library and Library.EnsureMount then
+					pcall(Library.EnsureMount)
+				end
+			end)
+		end)
+		makeButton("REDRAW", 106, function()
+			pcall(function()
+				Tools.UI.Repair("emergency panel")
+			end)
+		end)
+		makeButton("RELOAD", 204, function()
+			pcall(function()
+				Notify("Walver Hub", "Re-execute the loadstring to rebuild the UI from scratch.", 8)
+			end)
+		end)
+	end)
+	if gui and gui.Parent ~= nil then
+		Tools.UI.EmergencyGui = gui
+		Tools.UI.EmergencyText = text
+		RecordError("emergency panel", tostring(reason or "UI not visible"))
+		return gui
+	end
+	return nil
+end
+
+-- The panel is a last resort only: when the real window is on screen it is removed again.
+function Tools.UI.EmergencyCheck()
+	local win = Tools.UI and Tools.UI.Window
+	local frame = win and (win.Main or win.Root)
+	local healthy = frame ~= nil and frame.Parent ~= nil and frame.Visible == true
+	if healthy then
+		if Tools.UI.EmergencyGui then
+			pcall(function()
+				Tools.UI.EmergencyGui:Destroy()
+			end)
+			Tools.UI.EmergencyGui = nil
+			Tools.UI.EmergencyText = nil
+		end
+		return false
+	end
+	if tick() - (Tools.UI.BootTick or 0) < 10 then
+		return false -- still booting: give the normal path a chance first
+	end
+	local reason
+	if not win then
+		reason = "window object missing (UI framework failed to build)"
+	elseif not frame then
+		reason = "window frame missing"
+	elseif frame.Parent == nil then
+		reason = "window has no parent (container refused it)"
+	else
+		reason = "window is hidden by the client"
+	end
+	Tools.UI.Emergency(reason)
+	return true
+end
+
 --// [31b] Low-HP escape
 -- Below the threshold: stop all combat and hover high in the sky until healed.
 local function HealthGuardLoop()
@@ -14661,6 +14879,7 @@ do
 		end)
 	end
 	Tools.UI.BootError = (not Tools.Boot.Run[1]) and tostring(Tools.Boot.Run[2]) or nil
+	Tools.UI.BootTick = tick()
 	-- Open on the first tab: Tab:Render only ran from Window:Select, so nothing was ever drawn
 	-- until the player clicked a tab by hand.
 	Tools.Boot.Select = { pcall(function()
@@ -14763,6 +14982,9 @@ task.spawn(function()
 						end)
 					end
 				end
+				-- 1b) last resort: if 10 s after boot the window still is not on screen, show the
+				-- emergency panel so the player is never left with a dead logo.
+				pcall(Tools.UI.EmergencyCheck)
 				-- 2) a page must be visible
 				if not win.Tabs or #win.Tabs == 0 then
 					return
