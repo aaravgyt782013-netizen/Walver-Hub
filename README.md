@@ -31,6 +31,26 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.9.0 — 🤝 Trading (tab 7 of the finalization brief)
+
+- **New tab: 🤝 Trading** (own `Supervise` slot `"Trading"`, 0.25 s tick): reads the trade window through
+  `Tools.Scan.GetTradeState()` — sender plus **both offer panels** — then decides accept / decline / wait
+  and fires the discovered trade remote.
+- **Defaults are OFF**: a trade moves real items, so 🤝 Auto Accept (whitelisted) and ⛔ Auto Decline
+  (strangers) both start off. ✅ Accept Now / ⛔ Decline Now are manual overrides.
+- **⚖️ Value Guard** (`off` / `equal` / `profit`) weighs both panels by fruit rarity (mythical 4 · legendary
+  3 · rare 2 · other 1) — `profit` refuses a losing deal even from a friend, `equal` refuses anything worse.
+- **Safety**: the same sender is never acted on twice inside 10 s, and a generic `trade` remote is never
+  used for accept/decline when its name says `send`/`offer`/`request`/`invite` — nor may an accept resolve
+  to a `decline`/`cancel`/`reject`/`deny` remote (or the reverse). Wrong-remote fires are how hubs spam
+  invites; this tab refuses instead.
+- **📨 Send Trade Request** fires the discovered send remote with 🎯 Target player (payload None / Name /
+  Invoke None) and labels itself unverifiable client-side.
+- 🟥 **EXPERIMENTAL** on offer values: the panels are found by node name (`offer`/`give`/`have` vs
+  `want`/`request`/`receive`), so a differently-named live UI falls back to whitelist-only. Live check:
+  open a trade in Third Sea and watch the `Offered:`/`requested:` counts.
+- 10 new controls (292 total, **20 tabs**). Suite `test33`: **36/36, `fails: 0`** (`Tests/v3.9.0-Trading.md`).
+
 ## What's new in v3.8.0 — 🎣 Fishing (tab 6 of the finalization brief)
 
 - **New tab: 🎣 Fishing** (own `Supervise` slot `"Fishing"`, 0.1 s tick): rod → cast → bite → minigame

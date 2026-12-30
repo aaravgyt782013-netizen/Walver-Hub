@@ -1,11 +1,11 @@
-# Walver Hub — every GUI feature (v3.8.0)
+# Walver Hub — every GUI feature (v3.9.0)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
 
-- **19 tabs**, **282 interactive controls** in the Third Sea (**281** in First/Second — the
-  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 79 section headers and 48 live info blocks.
-- What the running hub builds: 101 toggles · 73 buttons · 62 sliders · 25 dropdowns · 21 text boxes.
+- **20 tabs**, **292 interactive controls** in the Third Sea (**291** in First/Second — the
+  🍰 Farm Cake Mobs toggle only exists in the Third Sea), plus 83 section headers and 50 live info blocks.
+- What the running hub builds: 103 toggles · 77 buttons · 62 sliders · 27 dropdowns · 23 text boxes.
 - Six of those text boxes are the keybind rebinders, generated from the action table instead of
   being written out one by one — the totals above are the numbers the live window reports.
 - Every control is wired to a loop or an action; the mock harness runs all callbacks plus a sweep
@@ -33,7 +33,8 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 | ⛵ Boat | 1 | 4 | 1 | 1 | 0 | 3 |
 | 📈 Mastery | 2 | 3 | 2 | 0 | 1 | 3 |
 | 🎣 Fishing | 1 | 3 | 2 | 2 | 1 | 3 |
-| **Total** | **101** | **73** | **62** | **25** | **21** | **79** |
+| 🤝 Trading | 2 | 4 | 0 | 2 | 2 | 4 |
+| **Total** | **103** | **77** | **62** | **27** | **23** | **83** |
 
 ---
 
@@ -734,6 +735,37 @@ website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau
 - 🎚️ **⏱️ Cast Timeout** — Seconds without a bite before the cast is counted and repeated *(3–30, step 1; default 8)*
 - 🎚️ **🔁 Cast Repeat Delay** — Pause after a reel before the next cast *(0.5–6, step 0.5; default 1.5)*
 - ⌨️ **🔤 Rod name** — Leave blank to use whatever rod the detector finds *(default "")*
+
+### ⚠️ Test status
+
+> *live info block*
+
+
+---
+
+## 🤝 Trading
+
+
+### 🤝 Requests & security (Tools.Scan)
+
+> *live info block*
+
+- 🔘 **🔄 Rescan Trading** — Re-reads the trade window and the accept/decline/send remotes
+- 🔘 **✅ Accept Now** — Fires the accept remote for the request on screen (no whitelist check)
+- 🔘 **⛔ Decline Now** — Fires the decline remote for the request on screen
+
+### ⚙️ Auto trade decisions
+
+- ☑️ **🤝 Auto Accept (whitelisted)** — Accepts requests from whitelisted names only. Default OFF: trades move real items *(off by default)*
+- ☑️ **⛔ Auto Decline (strangers)** — Declines requests from names that are not whitelisted *(off by default)*
+- 📋 **⚖️ Value Guard** — off = whitelist only · equal = refuse a worse deal · profit = only take an upgrade *(default "off")*
+- 📋 **🧾 Trade Payload** — The accept/decline remote is discovered; its argument shape is not *(default "None")*
+
+### 📨 Send a request
+
+- ⌨️ **🎯 Target player** — Username for the outgoing trade request *(default "")*
+- 🔘 **📨 Send Trade Request** — Fires the discovered send-trade remote with the target name
+- ⌨️ **➕ Extra whitelist** — Comma separated names that may trade with you beyond 🤝 Whitelisted Names *(default "")*
 
 ### ⚠️ Test status
 
