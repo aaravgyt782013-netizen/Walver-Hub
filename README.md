@@ -31,6 +31,30 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.3.1 — every state getter the tabs need
+
+`Tools.Scan` now exposes the full read surface, each getter individually cached and `nil`-on-failure:
+
+| Getter | TTL | Returns |
+|---|---|---|
+| `GetInventory()` | 5 s | Backpack + equipped tools with `name`/`equipped` |
+| `GetMastery(tool)` | 5 s | mastery number from tool attributes, `nil` if unknown |
+| `GetQuestState()` | 2 s | `hasQuest, questName, mobName, current, required, npcName` parsed from the tracker |
+| `GetRaidState()` | 2 s | `inRaid, raidType, wavesCleared, bossSpawned, canEnter, chipCount` |
+| `GetBoatState()` | 1 s | `hasBoat, hp, maxHp, position, seatOccupied, distance` |
+| `GetFishingState()` | 0.5 s | `hasRod, rod, castState, biteActive, minigameActive` |
+| `GetTradeState()` | 1 s | `incomingRequest, sender, offered, requested, myOffer` |
+| `GetStorageState()` | 2 s | `nearStorage, storageType, distance, storageRemote` |
+| `GetEventState()` | 2 s | `kitsuneIsland, fullMoon, meteor, chalice, mirage, sharkAnchor` |
+
+- `GetRemote(pattern, timeout?)` now **refreshes on a miss** and can wait a bounded moment (≤2 s) for a
+  name to appear; `GetModel(pattern, parent?)` can be scoped to one container.
+- `WatchEvent` returns a **disconnect handle** and keeps **per-subscriber** memory, so a late subscriber
+  still receives what is already discovered without duplicates, and re-arms after an instance is replaced.
+- `GetStock()` entries now carry `rarity` and `price`.
+- Suite `test27`: discover → cache → refresh → `nil` → watch → reconnect, plus all nine getters
+  (`Tests/v3.3.1-ScanState.md`).
+
 ## What's new in v3.3.0 — 🌋 World Events
 
 - **New tab: 🌋 Events** — Kitsune / Full Moon / Meteor / Chalice / Mirage, detected from

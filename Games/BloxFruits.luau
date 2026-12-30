@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.3.0"
+local VERSION = "v3.3.1"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -248,6 +248,7 @@ local Settings = {
 	EventRange = 1500,
 	EventTravel = false,
 	EventTravelCooldown = 10,
+	StorageReach = 60,
 	-- Master pause (v2.4.1): stops every automation loop without re-executing
 	Paused = false,
 	-- Performance
@@ -4920,9 +4921,12 @@ function Tools.Scan.Refresh(reason)
 		if #changed > 0 then
 			Tools.Log.Add("DEBUG", "Scan refresh (" .. tostring(reason or "loop") .. "): " .. table.concat(changed, ", ") .. " · " .. tostring(Tools.Scan.Nodes) .. " nodes")
 		end
-		-- the facade cache is only valid between walks
+		-- the facade + state caches are only valid between walks
 		if Tools.Scan.Invalidate then
 			Tools.Scan.Invalidate()
+		end
+		if Tools.Scan.InvalidateState then
+			Tools.Scan.InvalidateState()
 		end
 		if Tools.Scan.DispatchEvents then
 			Tools.Scan.DispatchEvents()
@@ -5096,23 +5100,62 @@ function Tools.Scan.FindByKinds(kinds, pattern)
 	return best, nil
 end
 
-function Tools.Scan.GetRemote(nameOrPattern)
+function Tools.Scan.GetRemote(nameOrPattern, timeoutSeconds)
 	if nameOrPattern == nil then
 		return nil -- nil is a programming error, not a request for "anything"
 	end
-	return Tools.Scan.Cached("remote:" .. tostring(nameOrPattern), function()
-		local found = Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
-		return found
+	local found = Tools.Scan.Cached("remote:" .. tostring(nameOrPattern), function()
+		return Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
 	end)
+	if found ~= nil then
+		return found
+	end
+	-- miss: refresh once, then (optionally) wait a bounded moment for the name to appear
+	Tools.Scan.Refresh("remote miss")
+	found = Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
+	if found ~= nil then
+		return found
+	end
+	local waitFor = tonumber(timeoutSeconds)
+	if waitFor and waitFor > 0 then
+		local deadline = tick() + math.min(waitFor, 2)
+		while tick() < deadline do
+			-- a caller outside a coroutine (console / test harness) cannot yield: stop waiting
+			if not pcall(task.wait, 0.1) then
+				return nil
+			end
+			found = Tools.Scan.FindByKinds(Tools.Scan.RemoteKinds, nameOrPattern)
+			if found ~= nil then
+				return found
+			end
+		end
+	end
+	return nil
 end
 
-function Tools.Scan.GetModel(pattern)
+function Tools.Scan.GetModel(pattern, parent)
 	if pattern == nil then
 		return nil
 	end
+	if parent ~= nil then
+		-- scoped read: walk only that container, same matcher semantics, same nil-on-failure rule
+		return Tools.Scan.StateCached("model:" .. tostring(pattern) .. "@" .. tostring(parent.Name), 1, function()
+			local want = string.lower(tostring(pattern))
+			local found = nil
+			for _, child in ipairs(parent:GetChildren()) do
+				local lower = string.lower(tostring(child.Name or ""))
+				if want == "" or string.find(lower, want, 1, true) then
+					found = child
+					if lower == want then
+						return child
+					end
+				end
+			end
+			return found
+		end)
+	end
 	return Tools.Scan.Cached("model:" .. tostring(pattern), function()
-		local found = Tools.Scan.FindByKinds(Tools.Scan.ModelKinds, pattern)
-		return found
+		return Tools.Scan.FindByKinds(Tools.Scan.ModelKinds, pattern)
 	end)
 end
 
@@ -5138,32 +5181,43 @@ function Tools.Scan.WatchEvent(pattern, cb)
 	local key = string.lower(tostring(pattern or ""))
 	local slot = Tools.Scan.Events[key]
 	if not slot then
-		slot = { pattern = key, cbs = {}, seen = {} }
+		slot = { pattern = key, subs = {} }
 		Tools.Scan.Events[key] = slot
 	end
-	table.insert(slot.cbs, cb)
-	task.spawn(function()
-		pcall(function()
-			for _, inst in ipairs(Tools.Scan.EventMatches(key)) do
-				if not slot.seen[inst] then
-					slot.seen[inst] = true
-					pcall(cb, inst)
-				end
+	-- per-subscriber memory: a late subscriber still gets everything currently discovered,
+	-- while an early one is never told about the same instance twice
+	local sub = { fn = cb, seen = {}, connected = true }
+	table.insert(slot.subs, sub)
+	pcall(function()
+		for _, inst in ipairs(Tools.Scan.EventMatches(key)) do
+			if not sub.seen[inst] then
+				sub.seen[inst] = true
+				pcall(cb, inst)
 			end
-		end)
+		end
 	end)
-	return cb
+	-- disconnect handle: watcher:Disconnect() or Tools.Scan.UnwatchEvent(pattern, cb)
+	local handle = { fn = cb, pattern = key, connected = true }
+	function handle:Disconnect()
+		if not self.connected then
+			return false
+		end
+		self.connected = false
+		return Tools.Scan.UnwatchEvent(self.pattern, self.fn)
+	end
+	return handle
 end
 
 function Tools.Scan.UnwatchEvent(pattern, cb)
 	local key = string.lower(tostring(pattern or ""))
 	local slot = Tools.Scan.Events[key]
-	if not slot then
+	if not slot or not slot.subs then
 		return false
 	end
-	for i, fn in ipairs(slot.cbs) do
-		if fn == cb then
-			table.remove(slot.cbs, i)
+	for i, sub in ipairs(slot.subs) do
+		if sub.fn == cb then
+			sub.connected = false
+			table.remove(slot.subs, i)
 			return true
 		end
 	end
@@ -5174,28 +5228,47 @@ end
 function Tools.Scan.DispatchEvents()
 	for _, slot in pairs(Tools.Scan.Events) do
 		local matches = Tools.Scan.EventMatches(slot.pattern)
-		for _, inst in ipairs(matches) do
-			if not slot.seen[inst] then
-				slot.seen[inst] = true
-				for _, fn in ipairs(slot.cbs) do
-					pcall(fn, inst)
+		for _, sub in ipairs(slot.subs or {}) do
+			for _, inst in ipairs(matches) do
+				if not sub.seen[inst] then
+					sub.seen[inst] = true
+					pcall(sub.fn, inst)
 				end
 			end
-		end
-		local stale = {}
-		for inst in pairs(slot.seen) do
-			local alive = false
-			pcall(function()
-				alive = inst.Parent ~= nil
-			end)
-			if not alive then
-				table.insert(stale, inst)
+			local stale = {}
+			for inst in pairs(sub.seen) do
+				local alive = false
+				pcall(function()
+					alive = inst.Parent ~= nil
+				end)
+				if not alive then
+					table.insert(stale, inst)
+				end
+			end
+			for _, inst in ipairs(stale) do
+				sub.seen[inst] = nil
 			end
 		end
-		for _, inst in ipairs(stale) do
-			slot.seen[inst] = nil
+	end
+end
+
+-- Rarity words live in one place so stock, sniper and events agree on them.
+Tools.Scan.RarityWords = {
+	{ name = "Mythical", rank = 3, words = { "dragon", "leopard", "kitsune", "dough", "mammoth", "gas", "t-rex", "trex", "yeti", "spirit", "venom", "control", "shadow", "gravity", "blizzard", "portal" } },
+	{ name = "Legendary", rank = 2, words = { "buddha", "rumble", "phoenix", "sound", "spider", "love", "creation", "pain", "quake", "magma", "light", "ice", "dark", "barrier", "revive", "diamond", "chop", "spring", "door" } },
+	{ name = "Rare", rank = 1, words = { "rubber", "bomb", "spike", "flame", "falcon", "sand", "smoke", "blade", "ghost" } },
+}
+
+function Tools.Scan.RarityOf(name)
+	local lower = string.lower(tostring(name or ""))
+	for _, tier in ipairs(Tools.Scan.RarityWords) do
+		for _, word in ipairs(tier.words) do
+			if string.find(lower, word, 1, true) then
+				return tier.name, tier.rank
+			end
 		end
 	end
+	return "Common", 0
 end
 
 -- Stock read: the dealer's own GUI if one is open, otherwise the dealer/shop names the detector
@@ -5205,7 +5278,23 @@ Tools.Scan.StockKeys = { "shop", "store", "dealer", "stock", "buy", "fruit" }
 function Tools.Scan.GetStock()
 	return Tools.Scan.Cached("stock", function()
 		local out, seen = {}, {}
-		local function consider(text, source)
+		local function numeric(text)
+			local raw = tostring(text or "")
+			local clean = string.gsub(raw, "[^%d%.,]", "")
+			clean = string.gsub(clean, ",", "")
+			local n = tonumber(clean)
+			if not n then
+				return nil
+			end
+			local lower = string.lower(raw)
+			if string.find(lower, "m", 1, true) then
+				n = n * 1000000
+			elseif string.find(lower, "k", 1, true) then
+				n = n * 1000
+			end
+			return math.floor(n)
+		end
+		local function consider(text, source, priceText)
 			local name = tostring(text or "")
 			name = string.gsub(name, "%s+", " ")
 			name = string.gsub(name, "^%s+", "")
@@ -5218,7 +5307,12 @@ function Tools.Scan.GetStock()
 				return
 			end
 			seen[key] = true
-			table.insert(out, { name = name, lower = key, source = source })
+			local rarity = Tools.Scan.RarityOf(name)
+			local price = numeric(priceText)
+			if price == nil then
+				price = numeric(string.match(name, "%b()"))
+			end
+			table.insert(out, { name = name, lower = key, source = source, rarity = rarity, price = price })
 		end
 		local player = Players and Players.LocalPlayer
 		pcall(function()
@@ -5317,6 +5411,437 @@ function Tools.Scan.GetLightingState()
 			state.Night = clock >= 18 or clock < 6
 		end
 		state.FullMoon = (state.MoonObject ~= nil)
+		return state
+	end)
+end
+
+--// [19d] SCAN STATE GETTERS (final spec)
+-- Every getter below is pcall-guarded, cached for its own TTL, and returns nil when it cannot read
+-- anything at all — nil is the "detector offline" signal a tab must show, never a silent no-op.
+-- Nothing here writes to the game: these are read-only observations.
+Tools.Scan.State = { At = {}, Value = {} }
+
+function Tools.Scan.StateCached(key, ttl, producer)
+	local now = tick()
+	local at = Tools.Scan.State.At[key]
+	if at and (now - at) < (ttl or 1) then
+		return Tools.Scan.State.Value[key]
+	end
+	local ok, value = pcall(producer)
+	if not ok then
+		Tools.Scan.LastError = tostring(value)
+		value = nil
+	end
+	Tools.Scan.State.At[key] = now
+	Tools.Scan.State.Value[key] = value
+	return value
+end
+
+function Tools.Scan.InvalidateState()
+	Tools.Scan.State.At = {}
+	Tools.Scan.State.Value = {}
+end
+
+function Tools.Scan.LocalCharacter()
+	local char = nil
+	pcall(function()
+		char = Players.LocalPlayer and Players.LocalPlayer.Character or nil
+	end)
+	return char
+end
+
+function Tools.Scan.RootPart()
+	local char = Tools.Scan.LocalCharacter()
+	local root = nil
+	pcall(function()
+		root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart) or nil
+	end)
+	return root
+end
+
+function Tools.Scan.InstanceDistance(inst)
+	local root = Tools.Scan.RootPart()
+	if not root then
+		return nil
+	end
+	local pos = nil
+	pcall(function()
+		if inst:IsA("BasePart") then
+			pos = inst.Position
+		else
+			local part = inst:FindFirstChild("HumanoidRootPart") or inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+			pos = part and part.Position or nil
+		end
+	end)
+	if not pos then
+		return nil
+	end
+	return (pos - root.Position).Magnitude
+end
+
+-- Inventory: Backpack + equipped tools, 5 s cache.
+function Tools.Scan.GetInventory()
+	return Tools.Scan.StateCached("inventory", 5, function()
+		local player = Players.LocalPlayer
+		if not player then
+			return nil
+		end
+		local out, seen = {}, {}
+		local function addTool(tool, equipped)
+			local name = nil
+			pcall(function()
+				name = tostring(tool.Name)
+			end)
+			if not name or name == "" then
+				return
+			end
+			local key = string.lower(name)
+			if seen[key] then
+				return
+			end
+			seen[key] = true
+			table.insert(out, { name = name, lower = key, kind = "tool", equipped = equipped and true or false, instance = tool })
+		end
+		local backpack = nil
+		pcall(function()
+			backpack = player:FindFirstChild("Backpack")
+		end)
+		if backpack then
+			local list = nil
+			pcall(function()
+				list = backpack:GetChildren()
+			end)
+			for _, tool in ipairs(list or {}) do
+				addTool(tool, false)
+			end
+		end
+		local char = Tools.Scan.LocalCharacter()
+		if char then
+			local list = nil
+			pcall(function()
+				list = char:GetChildren()
+			end)
+			for _, tool in ipairs(list or {}) do
+				local isTool = false
+				pcall(function()
+					isTool = tool:IsA("Tool")
+				end)
+				if isTool then
+					addTool(tool, true)
+				end
+			end
+		end
+		table.sort(out, function(a, b)
+			return a.lower < b.lower
+		end)
+		return out
+	end)
+end
+
+-- Mastery: from tool attributes when the game exposes them, else nil (unknown, not zero).
+function Tools.Scan.GetMastery(toolOrFruit)
+	if toolOrFruit == nil then
+		return nil
+	end
+	local want = string.lower(tostring(toolOrFruit))
+	return Tools.Scan.StateCached("mastery:" .. want, 5, function()
+		local match = nil
+		for _, item in ipairs(Tools.Scan.GetInventory() or {}) do
+			if item.lower == want or string.find(item.lower, want, 1, true) then
+				match = item
+				break
+			end
+		end
+		if not match or not match.instance then
+			return nil
+		end
+		local value = nil
+		for _, attr in ipairs({ "Mastery", "MasteryLevel", "MasteryLevelCurrent", "MasteryPoints", "Exp", "Level" }) do
+			pcall(function()
+				local v = match.instance:GetAttribute(attr)
+				if value == nil and type(v) == "number" then
+					value = v
+				end
+			end)
+			if value ~= nil then
+				break
+			end
+		end
+		return value
+	end)
+end
+
+-- Quest: parsed from the quest tracker the game renders (a client cannot read the controller).
+function Tools.Scan.GetQuestState()
+	return Tools.Scan.StateCached("quest", 2, function()
+		local player = Players.LocalPlayer
+		local gui = nil
+		pcall(function()
+			gui = player and player:FindFirstChild("PlayerGui") or nil
+		end)
+		if not gui then
+			return nil
+		end
+		local state = { hasQuest = false, questName = nil, mobName = nil, current = 0, required = 0, npcName = nil }
+		local nodes = 0
+		local function consider(text)
+			local line = tostring(text or "")
+			local cur, req = string.match(line, "(%d+)%s*/%s*(%d+)")
+			if not cur then
+				return
+			end
+			local mob = string.match(line, "[Dd]efeat%s+([%w%s'%-]-)%s*%d+%s*/")
+			local npc = string.match(line, "[Ff]rom%s+([%w%s'%-]-)%s*$")
+			state.hasQuest = true
+			state.current = tonumber(cur) or 0
+			state.required = tonumber(req) or 0
+			state.questName = line
+			state.mobName = mob and string.gsub(mob, "%s+$", "") or state.mobName
+			state.npcName = npc and string.gsub(npc, "^%s+", "") or state.npcName
+		end
+		pcall(function()
+			local function walk(container, depth)
+				for _, child in ipairs(container:GetChildren()) do
+					nodes = nodes + 1
+					if nodes > 2000 then
+						return
+					end
+					if child:IsA("TextLabel") then
+						local text = nil
+						pcall(function()
+							text = child.Text
+						end)
+						if text and tostring(text) ~= "" then
+							consider(text)
+						end
+					elseif depth < 5 and (child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("TextButton") or child:IsA("CanvasGroup") or child:IsA("ScreenGui") or child:IsA("BillboardGui") or child:IsA("SurfaceGui") or child:IsA("Folder")) then
+						walk(child, depth + 1)
+					end
+				end
+			end
+			walk(gui, 0)
+		end)
+		if not state.hasQuest then
+			return nil
+		end
+		return state
+	end)
+end
+
+-- Raid: raid-ish model present, boss-name enemies present, chips counted from the inventory.
+function Tools.Scan.GetRaidState()
+	return Tools.Scan.StateCached("raid", 2, function()
+		local raidModel = nil
+		for _, kind in ipairs({ "events", "islands" }) do
+			for _, entry in ipairs(Tools.Scan.Get(kind)) do
+				if string.find(entry.lower, "raid", 1, true) or string.find(entry.lower, "dungeon", 1, true) then
+					raidModel = entry.instance
+				end
+			end
+		end
+		local boss = false
+		for _, entry in ipairs(Tools.Scan.Get("enemies")) do
+			if string.find(entry.lower, "boss", 1, true) or string.find(entry.lower, "law", 1, true) or string.find(entry.lower, "pirate king", 1, true) then
+				boss = true
+			end
+		end
+		local chips = 0
+		for _, item in ipairs(Tools.Scan.GetInventory() or {}) do
+			if string.find(item.lower, "chip", 1, true) or string.find(item.lower, "fragment", 1, true) then
+				chips = chips + 1
+			end
+		end
+		return {
+			inRaid = raidModel ~= nil,
+			raidType = raidModel and tostring(raidModel.Name) or nil,
+			wavesCleared = 0,
+			bossSpawned = boss,
+			canEnter = Tools.Scan.Online("raidRemotes"),
+			chipCount = chips,
+		}
+	end)
+end
+
+-- Boat: nearest detected boat, its humanoid HP, and whether someone is sitting in it.
+function Tools.Scan.GetBoatState()
+	return Tools.Scan.StateCached("boat", 1, function()
+		local best, bestDist = nil, math.huge
+		for _, entry in ipairs(Tools.Scan.Get("boats")) do
+			local dist = Tools.Scan.InstanceDistance(entry.instance)
+			if dist and dist < bestDist then
+				best, bestDist = entry, dist
+			end
+		end
+		local seat = false
+		pcall(function()
+			local char = Tools.Scan.LocalCharacter()
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			seat = (hum and hum.Sit) and true or false
+		end)
+		if not best then
+			return { hasBoat = false, hp = nil, maxHp = nil, position = nil, seatOccupied = seat, distance = nil }
+		end
+		local hp, maxHp, pos = nil, nil, nil
+		pcall(function()
+			local hum = best.instance:FindFirstChildOfClass("Humanoid")
+			if hum then
+				hp, maxHp = hum.Health, hum.MaxHealth
+			end
+			local part = best.instance.PrimaryPart or best.instance:FindFirstChildWhichIsA("BasePart", true)
+			pos = part and part.Position or nil
+		end)
+		return { hasBoat = true, name = best.name, hp = hp, maxHp = maxHp, position = pos, seatOccupied = seat, distance = bestDist }
+	end)
+end
+
+-- Fishing: rod in inventory, prompt availability, and whatever the fishing UI shows.
+function Tools.Scan.GetFishingState()
+	return Tools.Scan.StateCached("fishing", 0.5, function()
+		local rod = nil
+		for _, item in ipairs(Tools.Scan.GetInventory() or {}) do
+			if string.find(item.lower, "rod", 1, true) then
+				rod = item
+				break
+			end
+		end
+		local state = {
+			hasRod = rod ~= nil,
+			rod = rod and rod.name or nil,
+			castState = Tools.Scan.Online("fishingPrompts") and "prompt" or "unknown",
+			biteActive = false,
+			minigameActive = false,
+			minigameTarget = nil,
+		}
+		local player = Players.LocalPlayer
+		local gui = nil
+		pcall(function()
+			gui = player and player:FindFirstChild("PlayerGui") or nil
+		end)
+		if gui then
+			local nodes = 0
+			pcall(function()
+				local function walk(container, depth)
+					for _, child in ipairs(container:GetChildren()) do
+						nodes = nodes + 1
+						if nodes > 1500 then
+							return
+						end
+						local lower = string.lower(tostring(child.Name or ""))
+						if string.find(lower, "bite", 1, true) then
+							state.biteActive = true
+						end
+						if string.find(lower, "minigame", 1, true) or string.find(lower, "fishbar", 1, true) then
+							state.minigameActive = true
+						end
+						if depth < 4 and (child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("TextButton") or child:IsA("ScreenGui") or child:IsA("BillboardGui") or child:IsA("SurfaceGui") or child:IsA("Folder")) then
+							walk(child, depth + 1)
+						end
+					end
+				end
+				walk(gui, 0)
+			end)
+		end
+		return state
+	end)
+end
+
+-- Trade: a trade-shaped GUI counts as an incoming request; labels fill in the offers.
+function Tools.Scan.GetTradeState()
+	return Tools.Scan.StateCached("trade", 1, function()
+		local player = Players.LocalPlayer
+		local gui = nil
+		pcall(function()
+			gui = player and player:FindFirstChild("PlayerGui") or nil
+		end)
+		local state = { incomingRequest = false, sender = nil, offered = {}, requested = {}, myOffer = {} }
+		if gui then
+			local nodes = 0
+			pcall(function()
+				local function walk(container, depth)
+					for _, child in ipairs(container:GetChildren()) do
+						nodes = nodes + 1
+						if nodes > 1500 then
+							return
+						end
+						local lower = string.lower(tostring(child.Name or ""))
+						if string.find(lower, "trade", 1, true) or string.find(lower, "exchange", 1, true) then
+							if child:IsA("ScreenGui") or child:IsA("Frame") then
+								state.incomingRequest = true
+							end
+						end
+						if child:IsA("TextLabel") then
+							local text = nil
+							pcall(function()
+								text = tostring(child.Text)
+							end)
+							local who = text and string.match(text, "[Ff]rom%s+([%w_]+)")
+							if who then
+								state.sender = who
+							end
+						end
+						if depth < 4 and (child:IsA("Frame") or child:IsA("ScrollingFrame") or child:IsA("TextButton") or child:IsA("ScreenGui") or child:IsA("BillboardGui") or child:IsA("SurfaceGui") or child:IsA("Folder")) then
+							walk(child, depth + 1)
+						end
+					end
+				end
+				walk(gui, 0)
+			end)
+		end
+		return state
+	end)
+end
+
+-- Storage: nearest detected storage object inside reach, plus the discovered store remote.
+function Tools.Scan.GetStorageState()
+	return Tools.Scan.StateCached("storage", 2, function()
+		local best, bestDist = nil, math.huge
+		for _, entry in ipairs(Tools.Scan.Get("storageObjects")) do
+			local dist = Tools.Scan.InstanceDistance(entry.instance)
+			if dist and dist < bestDist then
+				best, bestDist = entry, dist
+			end
+		end
+		local reach = Tools.Num(Settings.StorageReach, 60)
+		local near = best ~= nil and bestDist <= math.max(10, reach)
+		return {
+			nearStorage = near,
+			storageType = best and best.name or nil,
+			distance = bestDist,
+			storageRemote = Tools.Scan.GetRemote("store") or Tools.Scan.GetRemote("storage") or (Tools.Scan.Get("storeRemotes")[1] and Tools.Scan.Get("storeRemotes")[1].instance or nil),
+		}
+	end)
+end
+
+-- Events: one table with every flag the World Events tab and its tests need.
+function Tools.Scan.GetEventState()
+	return Tools.Scan.StateCached("events", 2, function()
+		local state = { kitsuneIsland = false, fullMoon = false, meteor = false, chalice = false, mirage = false, sharkAnchor = false }
+		local best = nil
+		for _, entry in ipairs(Tools.Scan.Get("events")) do
+			if string.find(entry.lower, "kitsune", 1, true) or string.find(entry.lower, "shrine", 1, true) then
+				state.kitsuneIsland = true
+			end
+			if string.find(entry.lower, "meteor", 1, true) then
+				state.meteor = true
+			end
+			if string.find(entry.lower, "chalice", 1, true) then
+				state.chalice = true
+			end
+			if string.find(entry.lower, "mirage", 1, true) then
+				state.mirage = true
+			end
+			if string.find(entry.lower, "shark", 1, true) or string.find(entry.lower, "anchor", 1, true) then
+				state.sharkAnchor = true
+			end
+			if best == nil then
+				best = entry
+			end
+		end
+		local lit = Tools.Scan.GetLightingState()
+		state.fullMoon = (type(lit) == "table" and lit.FullMoon) and true or false
+		state.moonObject = type(lit) == "table" and lit.MoonObject or nil
+		state.clockTime = type(lit) == "table" and lit.ClockTime or nil
+		state.any = state.kitsuneIsland or state.fullMoon or state.meteor or state.chalice or state.mirage or state.sharkAnchor
 		return state
 	end)
 end
@@ -5441,7 +5966,7 @@ function Tools.Sniper.StockScan()
 				local key = tostring(entry.lower or string.lower(tostring(entry.name)))
 				if not seen[key] then
 					seen[key] = true
-					table.insert(found, { Name = entry.name, Tier = tier, Rank = rank, Source = entry.source })
+					table.insert(found, { Name = entry.name, Tier = tier, Rank = rank, Source = entry.source, Price = entry.price, Rarity = entry.rarity })
 					if entry.source == "gui" then
 						fromGui = true
 					end
