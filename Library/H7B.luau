@@ -39,6 +39,22 @@ function H7B.CountToggles()
 	return on
 end
 H7B.ModuleCount = H7B.CountToggles
+-- Render failures are recorded, never swallowed: a tab used to go blank with no clue when one spec
+-- threw (Window:Select wrapped the whole page in pcall).
+H7B.Errors = H7B.Errors or {}
+function H7B.RecordError(scope, err)
+	local entry = string.format("%s: %s", tostring(scope), tostring(err))
+	table.insert(H7B.Errors, 1, entry)
+	while #H7B.Errors > 12 do
+		table.remove(H7B.Errors)
+	end
+	warn("[Walver H7B] " .. entry)
+	return entry
+end
+
+function H7B.ErrorRows()
+	return H7B.Errors
+end
 H7B.Name = "Walver H7B"
 
 --// services (all optional) ---------------------------------------------------
@@ -682,6 +698,40 @@ local function on(instance, event, fn)
 	return nil
 end
 
+-- Multi-input activation. Live mobile reports showed taps that never reached a GuiButton
+-- (Activated swallowed by the ScrollingFrame drag, or not fired at all on some executors), which
+-- made the whole UI look dead. Every interactive row now fires on Activated *and* on a pointer /
+-- touch release, with a 250 ms debounce so one tap can never toggle twice.
+local lastTap = setmetatable({}, { __mode = "k" })
+local function bindTap(instance, fn)
+	if not instance or type(fn) ~= "function" then
+		return nil
+	end
+	local function fire()
+		local now = tick()
+		local previous = lastTap[instance]
+		if previous and (now - previous) < 0.25 then
+			return
+		end
+		lastTap[instance] = now
+		local ok, err = pcall(fn)
+		if not ok then
+			H7B.RecordError("tap " .. tostring(instance.Name or "control"), err)
+		end
+	end
+	on(instance, "Activated", fire)
+	on(instance, "MouseButton1Click", fire)
+	on(instance, "TouchTap", fire)
+	on(instance, "InputEnded", function(input)
+		local kind = input and input.UserInputType
+		if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+			fire()
+		end
+	end)
+	return fire
+end
+H7B.BindTap = bindTap
+
 local function onChanged(instance, property, fn)
 	if not instance or type(fn) ~= "function" then
 		return nil
@@ -824,7 +874,7 @@ function Render.Section(spec, parent, tab)
 		Parent = row,
 	})
 	local collapsed = false
-	on(row, "Activated", function()
+	bindTap(row, function()
 		collapsed = not collapsed
 		if chevron then
 			chevron.Text = collapsed and "▸" or "▾"
@@ -962,7 +1012,7 @@ function Render.Toggle(spec, parent, element)
 		paint(value == true)
 	end)
 
-	on(row, "Activated", function()
+	bindTap(row, function()
 		value = not value
 		element.Value = value
 		element.Spec.default = value
@@ -1024,7 +1074,7 @@ function Render.Button(spec, parent)
 	on(btn, "MouseLeave", function()
 		H7B.Animator.Tween(btn, { BackgroundColor3 = H7B.Theme.raised }, 120)
 	end)
-	on(btn, "Activated", function()
+	bindTap(btn, function()
 		H7B.Animator.Tween(btn, { BackgroundColor3 = H7B.Theme.accent }, 60)
 		task.delay(0.09, function()
 			pcall(function()
@@ -1252,7 +1302,7 @@ function Render.Dropdown(spec, parent, element)
 		setValue(newValue, false)
 	end
 
-	on(row, "Activated", function()
+	bindTap(row, function()
 		if OpenDropdown then
 			pcall(function()
 				OpenDropdown:Destroy()
@@ -1338,7 +1388,7 @@ function Render.Dropdown(spec, parent, element)
 							optionText.Position = UDim2.new(0, px(6), 0, 0)
 							optionText.TextTruncate = Enum.TextTruncate.AtEnd
 						end
-						on(optionButton, "Activated", function()
+						bindTap(optionButton, function()
 							setValue(option, true)
 							pcall(function()
 								panel:Destroy()
@@ -1477,7 +1527,7 @@ function Render.Keybind(spec, parent, element)
 		text.TextXAlignment = Enum.TextXAlignment.Center
 	end
 	local capturing = false
-	on(chip, "Activated", function()
+	bindTap(chip, function()
 		capturing = true
 		if text then
 			text.Text = "press…"
@@ -1571,7 +1621,7 @@ local function newTab(window, config, index)
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, px(30)),
 		LayoutOrder = index,
-		Parent = window.Rail,
+		Parent = window.Rail or window.Main or window.Root,
 	})
 	if tab.Button then
 		corner(tab.Button, 8)
@@ -1582,11 +1632,13 @@ local function newTab(window, config, index)
 			tabText.Position = UDim2.new(0, px(8), 0, 0)
 			tabText.TextTruncate = Enum.TextTruncate.AtEnd
 		end
-		on(tab.Button, "Activated", function()
+		bindTap(tab.Button, function()
 			window:Select(tab)
 		end)
 	end
-	tab.Page = make("ScrollingFrame", {
+	-- A page must exist even if a scrolling-specific property is rejected by the client: without a
+	-- page Tab:Render returns early and the tab silently stays blank forever.
+	local pageProps = {
 		Name = "Page_" .. tostring(index),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -1596,7 +1648,19 @@ local function newTab(window, config, index)
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		Visible = false,
 		Parent = window.ContentHolder,
-	})
+	}
+	tab.Page = make("ScrollingFrame", pageProps)
+	if not tab.Page then
+		pageProps.AutomaticCanvasSize = nil
+		pageProps.CanvasSize = nil
+		pageProps.ScrollBarThickness = nil
+		tab.Page = make("Frame", pageProps)
+		H7B.RecordError("page " .. tostring(index), "ScrollingFrame rejected — fell back to a Frame")
+	end
+	if not tab.Page then
+		tab.Page = make("Frame", { Name = "Page_" .. tostring(index), BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Visible = false, Parent = window.ContentHolder })
+		H7B.RecordError("page " .. tostring(index), "both ScrollingFrame and Frame failed")
+	end
 	if tab.Page then
 		listLayout(tab.Page, Enum.FillDirection.Vertical, 4)
 		padding(tab.Page, 10, 10, 16)
@@ -1707,23 +1771,6 @@ function Tab:AddDiscordInvite()
 	return newElement("Button", { kind = "Button", order = nextOrder(self) }, self)
 end
 
--- Render failures are recorded, never swallowed: a tab used to go blank with no clue when one spec
--- threw (Window:Select wrapped the whole page in pcall).
-H7B.Errors = H7B.Errors or {}
-function H7B.RecordError(scope, err)
-	local entry = string.format("%s: %s", tostring(scope), tostring(err))
-	table.insert(H7B.Errors, 1, entry)
-	while #H7B.Errors > 12 do
-		table.remove(H7B.Errors)
-	end
-	warn("[Walver H7B] " .. entry)
-	return entry
-end
-
-function H7B.ErrorRows()
-	return H7B.Errors
-end
-
 function Tab:Render()
 	if self.Built or not self.Page then
 		return
@@ -1793,26 +1840,42 @@ function Tab:Render()
 end
 
 --// window --------------------------------------------------------------------
+-- Every page's Visible flag, set without any tween or colour logic in the way.
+local function tabsFlushVisibility(win, selected)
+	if not win or not win.Tabs then
+		return
+	end
+	for _, other in ipairs(win.Tabs) do
+		if other.Page then
+			pcall(function()
+				other.Page.Visible = (other == selected)
+			end)
+		end
+	end
+end
+
 local Window = {}
 Window.__index = Window
 
-function Window:Select(tab)
-	if self.Selected == tab then
+function Window:Select(tab, force)
+	if not tab then
+		tab = self.Tabs and self.Tabs[1]
+	end
+	if not tab then
+		return
+	end
+	if self.Selected == tab and not force then
+		-- already open: still make sure the page is really on screen
+		pcall(function()
+			tabsFlushVisibility(self, tab)
+		end)
 		return
 	end
 	self.Selected = tab
-	for _, other in ipairs(self.Tabs) do
-		if other.Page then
-			other.Page.Visible = other == tab
-		end
-		local buttonText = other.Button and other.Button:FindFirstChild("Caption")
-		if buttonText then
-			H7B.Animator.Tween(buttonText, { TextColor3 = other == tab and H7B.Theme.accent or H7B.Theme.muted }, 120)
-		end
-		if other.Button then
-			other.Button.BackgroundTransparency = other == tab and 0.82 or 1
-		end
-	end
+	-- 1) make the page visible first (a throwing tween used to abort this loop and leave every
+	--    page hidden -> an empty pane that ignored clicks)
+	pcall(tabsFlushVisibility, self, tab)
+	-- 2) render the page
 	if not tab.Built then
 		local ok, err = pcall(function()
 			tab:Render()
@@ -1820,6 +1883,20 @@ function Window:Select(tab)
 		if not ok then
 			H7B.RecordError("select " .. tostring(tab.Name), err)
 		end
+		pcall(tabsFlushVisibility, self, tab)
+	end
+	-- 3) cosmetics last, each one isolated: a dead tween must never cost a page
+	for _, other in ipairs(self.Tabs) do
+		local selected = other == tab
+		pcall(function()
+			local buttonText = other.Button and other.Button:FindFirstChild("Caption")
+			if buttonText then
+				buttonText.TextColor3 = selected and H7B.Theme.accent or H7B.Theme.muted
+			end
+			if other.Button then
+				other.Button.BackgroundTransparency = selected and 0.82 or 1
+			end
+		end)
 	end
 end
 
@@ -1852,12 +1929,18 @@ end
 
 function Window:Minimize()
 	self.Minimized = not self.Minimized
-	if self.Main then
-		self.Main.Visible = not self.Minimized
+	local target = self.Main or self.Root
+	if target then
+		pcall(function()
+			target.Visible = not self.Minimized
+		end)
 	end
 	if self.Minimizer and self.Minimizer.Button then
-		self.Minimizer.Button.Visible = self.Minimized
+		pcall(function()
+			self.Minimizer.Button.Visible = self.Minimized
+		end)
 	end
+	return self.Minimized
 end
 
 function Window:Destroy()
@@ -2032,7 +2115,7 @@ function Window:Modal(config)
 	})
 	if close then
 		corner(close, 8)
-		on(close, "Activated", function()
+		bindTap(close, function()
 			pcall(function()
 				backdrop:Destroy()
 			end)
@@ -2102,7 +2185,7 @@ function Window:ColorPicker(initial, onChange)
 			})
 			if track then
 				corner(track, 3)
-				on(track, "Activated", function()
+				bindTap(track, function()
 					picker[channel.key] = (picker[channel.key] + 32) % 256
 					valueLabel.Text = tostring(picker[channel.key])
 					emit()
@@ -2271,7 +2354,7 @@ function Window:Palette()
 					rowText.Position = UDim2.new(0, px(6), 0, 0)
 					rowText.TextTruncate = Enum.TextTruncate.AtEnd
 				end
-				on(row, "Activated", function()
+				bindTap(row, function()
 					runMatch(control)
 				end)
 			end
@@ -2348,6 +2431,10 @@ function H7B:MakeWindow(config)
 		return nil
 	end
 	win.Root = root
+	-- `Minimize()` / `Relayout()` act on `self.Main`; it was never assigned, so hiding the window
+	-- (logo tap, close button, keybind) silently did nothing. Root *is* the window frame.
+	win.Main = root
+	win.Frame = root
 	corner(root, 16)
 	local rootStroke = stroke(root, H7B.Theme.stroke, 1, 0.25)
 
@@ -2433,7 +2520,7 @@ function H7B:MakeWindow(config)
 			x.Size = UDim2.new(1, 0, 1, 0)
 			x.TextXAlignment = Enum.TextXAlignment.Center
 		end
-		on(closeButton, "Activated", function()
+		bindTap(closeButton, function()
 			pcall(function()
 				win:Destroy()
 			end)
@@ -2447,7 +2534,7 @@ function H7B:MakeWindow(config)
 			x.Size = UDim2.new(1, 0, 1, 0)
 			x.TextXAlignment = Enum.TextXAlignment.Center
 		end
-		on(minimizeButton, "Activated", function()
+		bindTap(minimizeButton, function()
 			win:Minimize()
 		end)
 	end
@@ -2459,7 +2546,7 @@ function H7B:MakeWindow(config)
 			x.Size = UDim2.new(1, 0, 1, 0)
 			x.TextXAlignment = Enum.TextXAlignment.Center
 		end
-		on(paletteButton, "Activated", function()
+		bindTap(paletteButton, function()
 			win:Palette()
 		end)
 	end
@@ -2493,7 +2580,9 @@ function H7B:MakeWindow(config)
 	end
 
 	-- tab rail
-	local rail = make("ScrollingFrame", {
+	-- The rail must exist on every client: if the scrolling properties are rejected, every tab
+	-- button would be created with a nil parent and the whole rail would vanish (no tabs at all).
+	local railProps = {
 		Name = "TabRail",
 		BackgroundColor3 = H7B.Theme.panel,
 		BackgroundTransparency = 0.5,
@@ -2504,7 +2593,28 @@ function H7B:MakeWindow(config)
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		Parent = root,
-	})
+	}
+	local rail = make("ScrollingFrame", railProps)
+	if not rail then
+		railProps.AutomaticCanvasSize = nil
+		railProps.CanvasSize = nil
+		railProps.ScrollBarThickness = nil
+		rail = make("ScrollingFrame", railProps)
+	end
+	if not rail then
+		rail = make("Frame", {
+			Name = "TabRail",
+			BackgroundColor3 = H7B.Theme.panel,
+			BackgroundTransparency = 0.5,
+			BorderSizePixel = 0,
+			Size = UDim2.new(0, px(150), 1, -px(80)),
+			Position = UDim2.new(0, px(10), 0, px(54)),
+			Parent = root,
+		})
+	end
+	if not rail then
+		H7B.RecordError("rail", "no ScrollingFrame and no Frame — tabs will be attached to the window")
+	end
 	win.Rail = rail
 	if rail then
 		corner(rail, 12)

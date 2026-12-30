@@ -31,6 +31,41 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.11.2 — 🩹 UI robustness (found with a real harness, not guesses)
+
+The v3.11.1 notes were written from reading source. This release was written from **evidence**: the
+repository now ships a headless harness (`Tests/harness/`) that boots the real hub inside a
+Roblox-environment stub and *clicks it* — every tab, every control, the logo toggle, and a
+hostile-client mode that rejects properties the way old executors do.
+
+Bugs the harness actually caught and this release fixes:
+
+- **Hiding the window did nothing.** `Window.Main` was never assigned in H7B, so `Minimize()` (logo
+  tap, close button, keybind) silently no-op'd — "I can't toggle the menu off and on". Fixed by
+  wiring `Main` to the window frame; `Minimize()` now also falls back to `Root` and returns state.
+- **Taps that never fire `Activated`.** Mobile/executor stacks can deliver only `InputEnded` /
+  `TouchTap`. Every interactive row now goes through `H7B.BindTap` (Activated + MouseButton1Click +
+  TouchTap + pointer release, 250 ms debounce), so one tap can neither be lost nor double-toggle.
+- **The whole rail could vanish.** If a client rejects `AutomaticCanvasSize` / `ScrollBarThickness`,
+  creating the ScrollingFrame fails, every tab button is created with a nil parent, and the UI is
+  empty. Rail and every page now degrade: ScrollingFrame → ScrollingFrame without scroll props →
+  plain Frame.
+- **An invisible logo locked the UI away.** The logo was an `ImageButton` with a downloaded custom
+  asset and a transparent background: if the asset failed to render, the button was invisible and
+  the only way back into the UI was gone. The button is now always a visible TextButton `W`, with the
+  image as an optional overlay, and it answers to four input paths.
+- **A throwing tween could leave every page hidden.** `Window:Select` used to run visibility, colour
+  tweens and rendering in one pass; one failure stopped the rest. It now sets page visibility and
+  renders first, then does cosmetics, each isolated.
+- **Recovery without re-executing:** ⭐ Info → **🔧 Repair UI** redraws the open tab, the 1 Hz
+  watchdog re-selects a hidden page by itself, and **RightShift** toggles the window from the
+  keyboard.
+
+Harness result for this build: **4 suites pass** — 16 UI checks, 11 hostile-client checks, **310
+controls tapped across 22 tabs with 0 failures**, and a 60 s soak with **106 toggles on and no
+errors**. That is a mock harness, not a live client: see `Tests/README.md` for exactly what it can and
+cannot prove.
+
 ## What's new in v3.11.1 — 🩹 the blank-window fix
 
 Live report: window opened on First Sea but the content pane stayed empty, and nothing responded.

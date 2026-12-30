@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.11.1"
+local VERSION = "v3.11.2"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -5131,8 +5131,12 @@ function UIFX.ToggleWindow()
 		win:Minimize()
 	end)
 	pcall(function()
+		-- The floating logo is the normal way back; the H7B minimizer chip is only used as a
+		-- fallback when the logo GUI is missing entirely, so a dead logo can never lock the UI away.
+		local logo = Gen.WalverToggleBtn
+		local logoAlive = logo ~= nil and logo.Parent ~= nil
 		if win.Minimizer and win.Minimizer.Button then
-			win.Minimizer.Button.Visible = false
+			win.Minimizer.Button.Visible = win.Minimized and not logoAlive
 		end
 	end)
 	pcall(function()
@@ -5213,6 +5217,31 @@ if not Window then
 end
 Tools.UI = Tools.UI or {}
 Tools.UI.Window = Window
+
+-- Re-render the open tab from its specs. Specs keep their element state (Value / Label), so a
+-- repair restores a page's contents without losing toggle values or resetting the hub.
+function Tools.UI.Repair(why)
+	local win = Tools.UI.Window
+	if not win or not win.Tabs or #win.Tabs == 0 then
+		return false, "no window"
+	end
+	local tab = win.Selected or win.Tabs[1]
+	local ok, err = pcall(function()
+		if tab.Page and tab.Page.ClearAllChildren then
+			tab.Page:ClearAllChildren()
+		end
+		tab.Built = false
+		win.Selected = nil
+		win:Select(tab, true)
+	end)
+	if not ok then
+		RecordError("repair", err)
+		return false, tostring(err)
+	end
+	Tools.Log.Add("WARN", "UI repaired on demand (" .. tostring(why or "user") .. ") — tab "
+		.. tostring(tab.Name))
+	return true, tab.Name
+end
 
 -- Theme: restore the saved choice (Settings > 🎨 Theme). Default: Nebula Violet.
 do
@@ -6881,6 +6910,7 @@ Tools.Keys = Tools.Keys or { Actions = {
 	{ id = "ESP", label = "Master ESP (all categories)", dflt = "E" },
 	{ id = "Palette", label = "Command palette", dflt = "RightControl" },
 	{ id = "Hover", label = "Hover engine", dflt = "H" },
+	{ id = "Menu", label = "Show / hide the hub window", dflt = "RightShift" },
 } }
 
 function Tools.Keys.Bound(action)
@@ -6926,6 +6956,9 @@ function Tools.Keys.Run(action)
 		Tools.Toast.Show("🛰️ Hover", Settings.AutoHover and "ON" or "OFF", 3)
 	elseif action == "Palette" then
 		Tools.Palette.Toggle()
+	elseif action == "Menu" then
+		-- keyboard escape hatch: the floating logo is the primary toggle, this is the backup
+		pcall(UIFX.ToggleWindow)
 	end
 end
 
@@ -10412,6 +10445,15 @@ local function BuildDiagReport()
 	end
 	return table.concat(lines, "\n")
 end
+
+InfoTab:AddButton({
+	Name = "🔧 Repair UI (blank page fix)",
+	Description = "Redraws the tab you are on without losing your settings. Use it if a page ever looks empty or stops responding — no re-execute needed.",
+	Callback = function()
+		local ok, info = Tools.UI.Repair("button")
+		Notify("Walver Hub", ok and ("UI repaired — " .. tostring(info) .. " redrawn") or ("Repair failed: " .. tostring(info)), 6)
+	end,
+})
 
 InfoTab:AddSection("📊 Session Stats")
 local sessionPara = InfoTab:AddParagraph("This session", "Starting...")
@@ -14367,18 +14409,30 @@ task.spawn(function()
 		end)
 	end
 
-	local btn
+	-- The button itself is ALWAYS a visible TextButton: a custom asset that fails to load
+	-- (getcustomasset path invalid, image rejected, slow disk) used to paint an ImageButton with a
+	-- transparent background and a missing texture — an invisible logo, i.e. no way back into the UI.
+	local btn = Instance.new("TextButton")
+	btn.Text = "W"
+	btn.Font = Enum.Font.GothamBlack
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
+	btn.BorderSizePixel = 0
 	if logoAsset then
-		btn = Instance.new("ImageButton")
-		btn.Image = logoAsset
-		btn.BackgroundTransparency = 1
-	else
-		btn = Instance.new("TextButton")
-		btn.Text = "W"
-		btn.Font = Enum.Font.GothamBlack
-		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-		btn.BackgroundColor3 = Color3.fromRGB(124, 92, 255)
-		btn.BorderSizePixel = 0
+		-- The downloaded logo is an overlay: if it renders, it covers the W; if it does not, the
+		-- letters stay visible and the button is still clickable.
+		pcall(function()
+			local image = Instance.new("ImageLabel")
+			image.Name = "Logo"
+			image.Image = logoAsset
+			image.BackgroundTransparency = 1
+			image.Size = UDim2.new(1, 0, 1, 0)
+			image.ZIndex = 2
+			image.Parent = btn
+			local imageCorner = Instance.new("UICorner")
+			imageCorner.CornerRadius = UDim.new(0, 12)
+			imageCorner.Parent = image
+		end)
 	end
 	btn.Name = "Toggle"
 	btn.Size = UDim2.fromOffset(52, 52)
@@ -14478,7 +14532,7 @@ task.spawn(function()
 						btn.Rotation = 0
 					end)
 				end
-				UIFX.ToggleWindow()
+				pcall(UIFX.ToggleWindow)
 			end
 			dragging = false
 		end
@@ -14488,12 +14542,25 @@ task.spawn(function()
 	-- second and third way to toggle, and the debounce stops a double toggle.
 	pcall(function()
 		btn.MouseButton1Click:Connect(function()
-			UIFX.ToggleWindow()
+			pcall(UIFX.ToggleWindow)
 		end)
 	end)
 	pcall(function()
 		btn.Activated:Connect(function()
-			UIFX.ToggleWindow()
+			pcall(UIFX.ToggleWindow)
+		end)
+	end)
+	-- fourth path: some touch stacks only deliver TouchTap on a GuiButton
+	pcall(function()
+		btn.TouchTap:Connect(function()
+			pcall(UIFX.ToggleWindow)
+		end)
+	end)
+	pcall(function()
+		btn.InputEnded:Connect(function(input)
+			if input and input.UserInputType == Enum.UserInputType.Touch then
+				pcall(UIFX.ToggleWindow)
+			end
 		end)
 	end)
 
@@ -14659,12 +14726,31 @@ task.spawn(Supervise, "Smart guard", Tools.Guard.Loop)
 
 -- Live Info tab updater (status / profile / server) — Void-hub style.
 local lastDiagAt = 0
+local lastUiCheck = 0
 task.spawn(function()
 	while Alive() do
 		-- Idle watchdog
 		if tick() - HubStatusTime > 3 then
 			HubStatus = "🌙 Idle — turn on Auto Farm / Kill Aura / Collect in the tabs"
 		end
+		-- UI watchdog: a window can never sit on an empty or hidden page. If no tab is selected, or
+		-- the selected page is invisible, the first tab is put back on screen.
+		if tick() - (lastUiCheck or 0) >= 2 then
+			lastUiCheck = tick()
+			pcall(function()
+				local win = Tools.UI and Tools.UI.Window
+				if not win or not win.Tabs or #win.Tabs == 0 then
+					return
+				end
+				local selected = win.Selected
+				if not selected then
+					win:Select(win.Tabs[1], true)
+				elseif not win.Minimized and selected.Page and selected.Page.Visible ~= true then
+					win:Select(selected, true)
+				end
+			end)
+		end
+
 		-- Detector miss never disables a feature any more: it shows this chip and the hit chain
 		-- keeps working (tool -> click -> melee -> skills).
 		local chipText = Tools.StatusChips()
