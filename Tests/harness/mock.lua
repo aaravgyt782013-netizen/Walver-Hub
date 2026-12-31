@@ -617,6 +617,7 @@ local game_ = newInstance("Instance")
 game_.ClassName = "DataModel"
 game_._p.Name = "Game"
 game_._p.PlaceId = 2753915549
+game_._p.GameId = 994732206
 game_._p.JobId = "harness-job"
 game_._p.CreatorId = 1
 M.services = {}
