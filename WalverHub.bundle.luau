@@ -1,4 +1,4 @@
---// Walver Hub — SINGLE-FILE BUNDLE v3.15.4
+--// Walver Hub — SINGLE-FILE BUNDLE v3.15.5
 --// Everything the hub needs is inside this file: the H7B UI framework, the hit engine, the
 --// survival guard, the icons and the quest/guide data. No loader, no module downloads, so a
 --// missing or stale `Library/...` fetch can never leave you with a window and no tabs.
@@ -9394,7 +9394,7 @@ local HUB_SOURCE = [=[
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.15.4"
+local VERSION = "v3.15.5"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
