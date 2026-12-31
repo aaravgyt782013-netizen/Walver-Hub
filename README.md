@@ -38,6 +38,33 @@ local Settings = {
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
 ```
 
+## What's new in v3.15.6 — 🩺 "nothing happens" is no longer possible
+
+You reported: *nothing happens when I execute that.* That is the worst kind of bug because the script
+cannot tell you anything — so this release removes every silent exit from the loader.
+
+**What was actually going on.** The loader compiled *whatever the network handed it*. An error page,
+a proxy comment (`-- [Walver Hub] Upstream timed out…`) or an empty body is still **valid Lua**, so
+`loadstring("-- upstream timeout")()` produced an **empty chunk**: it ran, did nothing, printed
+nothing. No window, no error, nothing to report. The same happened if `Library/H7B.luau` never arrived
+— the hub warned to a console you cannot see and returned.
+
+**What now happens instead:**
+
+1. **A boot card is drawn before the first fetch** (raw instances, no library) and it names the live
+   step: `website` → `GitHub` → `compiling` → `starting the hub`. If the script ever stalls or dies,
+   that card is the screenshot.
+2. **Non-script bodies are rejected** — HTML pages, proxy comments, `Unknown file`, empty responses.
+   Never compiled into an empty chunk again.
+3. **Every failure is painted red on that card** with the reason and the first 240 characters of the
+   response, and the same text goes to `warn()`.
+4. **The website endpoint now fails *healing*:** if Vercel cannot reach GitHub in 10 s, `/api/lua`
+   returns real Lua that fetches GitHub **from your client** and runs it; only if that also fails do
+   you get a visible `error(...)`.
+5. **The hub itself draws a card** if the UI framework is missing (it used to `return nil` silently),
+   telling you to re-run or use the single-file build.
+6. **A re-execute inside 5 s says "wait 5 seconds"** instead of silently doing nothing.
+
 ## What's new in v3.15.5 — one short loadstring, always from the website
 
 No new loadstring, no extra file to keep up to date: the site again shows **one** line, the same one as

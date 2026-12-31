@@ -22,7 +22,27 @@ const ALLOWED = {
 // v3.15.2: every upstream read is time-boxed. A hanging fetch used to keep the request open until
 // the platform killed it, and the executor's HttpGet waited the whole time before the hub could
 // even start. Two attempts (fresh, then the CDN copy) and then we fail fast with a comment body.
-const TIMEOUT_MS = 6000;
+const TIMEOUT_MS = 10000;
+
+// v3.15.6: a failure used to be a Lua COMMENT, and `loadstring("-- upstream timeout")()` is a valid
+// empty chunk — the script ran, did nothing and printed nothing ("nothing happens when I execute
+// that"). A failure now returns real Lua that retries GitHub from the client and, if that also
+// fails, raises a visible error instead of silently doing nothing.
+function fallbackBody(path, reason) {
+	const url = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/" + path;
+	return [
+		"-- [Walver Hub] website proxy could not reach GitHub: " + reason,
+		"local url = \"" + url + "?t=\" .. tostring(math.floor(tick() * 1000))",
+		"local ok, src = pcall(function() return game:HttpGet(url) end)",
+		"if ok and type(src) == \"string\" and #src > 200 then",
+		"\tlocal chunk, err = loadstring(src)",
+		"\tif type(chunk) == \"function\" then return chunk(...) end",
+		"\terror(\"[Walver Hub] the GitHub copy did not compile: \" .. tostring(err))",
+		"end",
+		"error(\"[Walver Hub] could not download " + path + " — the site proxy failed (" + reason
+			+ ") and GitHub is unreachable. Run it again in a few seconds.\")",
+	].join("\n");
+}
 
 async function fetchOnce(url, ms) {
 	const controller = new AbortController();
@@ -59,7 +79,8 @@ module.exports = async (req, res) => {
 		if (!path) {
 			res.statusCode = 404;
 			res.setHeader("Content-Type", "text/plain; charset=utf-8");
-			res.end("-- [Walver Hub] Unknown file: " + file);
+			res.setHeader("Cache-Control", "no-store");
+			res.end("error(\"[Walver Hub] unknown file: " + file.replace(/[\\"]/g, "") + "\")");
 			return;
 		}
 
@@ -68,10 +89,11 @@ module.exports = async (req, res) => {
 		const body = await fetchSource(path);
 
 		if (body === null) {
-			res.statusCode = 502;
+			// 200 + working Lua: the client retries GitHub itself, and errors loudly if it cannot.
+			res.statusCode = 200;
 			res.setHeader("Content-Type", "text/plain; charset=utf-8");
-			res.setHeader("Cache-Control", "no-store");
-			res.end("-- [Walver Hub] Upstream timed out for " + path + " — execute again.");
+			res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+			res.end(fallbackBody(path, "upstream timed out"));
 			return;
 		}
 		res.statusCode = 200;
@@ -82,8 +104,10 @@ module.exports = async (req, res) => {
 		res.setHeader("Pragma", "no-cache");
 		res.end(body);
 	} catch (error) {
-		res.statusCode = 502;
+		const reason = error && error.message ? error.message : String(error);
+		res.statusCode = 200;
 		res.setHeader("Content-Type", "text/plain; charset=utf-8");
-		res.end("-- [Walver Hub] Proxy error: " + (error && error.message ? error.message : String(error)));
+		res.setHeader("Cache-Control", "no-store");
+		res.end(fallbackBody(String((req.query && req.query.file) || "main.luau"), reason.replace(/[\r\n"]/g, " ")));
 	}
 };

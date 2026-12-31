@@ -20,7 +20,7 @@
 local fetcher, LoaderSettings = ...
 LoaderSettings = LoaderSettings or {}
 
-local VERSION = "v3.15.5"
+local VERSION = "v3.15.6"
 local BASE_URL = "https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/"
 local REPO_PREFIX = "{Repository}"
 
@@ -6523,6 +6523,61 @@ do
 	end
 end
 if not Library or not Library.MakeWindow then
+	-- v3.15.6: never leave this silent. Raw instances only — the UI framework is exactly what is
+	-- missing, so nothing here may depend on it.
+	local reason = "The UI framework (Library/H7B.luau) did not load: its download failed or was blocked."
+	pcall(function()
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "WalverFrameworkError"
+		gui.ResetOnSpawn = false
+		gui.DisplayOrder = 2147483647
+		local parents = {}
+		pcall(function()
+			if gethui then
+				table.insert(parents, gethui())
+			end
+		end)
+		pcall(function()
+			table.insert(parents, game:GetService("CoreGui"))
+		end)
+		pcall(function()
+			table.insert(parents, Player:FindFirstChildOfClass("PlayerGui"))
+		end)
+		for _, parent in ipairs(parents) do
+			if parent then
+				pcall(function()
+					gui.Parent = parent
+				end)
+				if gui.Parent then
+					break
+				end
+			end
+		end
+		if gui.Parent then
+			local frame = Instance.new("Frame")
+			frame.Size = UDim2.new(0, 360, 0, 104)
+			frame.Position = UDim2.new(0, 16, 1, -136)
+			frame.BackgroundColor3 = Color3.fromRGB(14, 12, 24)
+			frame.BorderSizePixel = 0
+			frame.Parent = gui
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 12)
+			corner.Parent = frame
+			local label = Instance.new("TextLabel")
+			label.BackgroundTransparency = 1
+			label.Size = UDim2.new(1, -20, 1, -16)
+			label.Position = UDim2.new(0, 10, 0, 8)
+			label.Font = Enum.Font.Gotham
+			label.TextSize = 12
+			label.TextWrapped = true
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.TextYAlignment = Enum.TextYAlignment.Top
+			label.TextColor3 = Color3.fromRGB(255, 138, 138)
+			label.Text = "⚠️ Walver Hub could not start.\n" .. reason
+				.. "\nRe-execute in a few seconds. If it keeps happening, use the single-file build (WalverHub.bundle.luau)."
+			label.Parent = frame
+		end
+	end)
 	warn("[Walver Hub] UI framework failed to load (H7B and legacy). Check your internet / executor HttpGet.")
 	return nil
 end
