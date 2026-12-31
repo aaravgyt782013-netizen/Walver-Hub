@@ -66,7 +66,7 @@
 			<h1>WALVER<span class="dot"> HUB</span></h1>
 			<p class="tag">Free, keyless <b>Blox Fruits</b> script — Auto Farm, Boss farm, Leviathan hunt, Christmas event route, Kill Aura, ESP, Fruit &amp; Chest collector, Teleports, Shop and more. Works on <b>Delta</b>, Fluxus, Codex — PC &amp; mobile.</p>
 			<div class="pillrow">
-				<span class="pill">🆕 <b>v3.15.3</b> — 🩺 all 22 tabs on the rail before their bodies run · unfinished tabs explain themselves · canvas sized when the client ignores it · zero HTTP during boot · 🌊 Sea Lairs · full parity</span>
+				<span class="pill">🆕 <b>v3.15.4</b> — 🧩 single-file build: UI framework, hit engine and quest data inlined, so nothing can fail to load · 🩺 all 22 tabs on the rail before their bodies run · zero HTTP during boot · 🌊 Sea Lairs · full parity</span>
 				<span class="pill">✅ <b>No key</b></span>
 				<span class="pill">🔄 <b>Auto-updating</b> loadstring</span>
 				<span class="pill">📱 PC + Mobile</span>
@@ -77,6 +77,12 @@
 				<div class="label">Your loadstring — always the latest version</div>
 				<code id="load">loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))()</code>
 				<button class="copybtn" id="copy">📋 Copy Loadstring</button>
+			</div>
+
+			<div class="loadbox">
+				<div class="label">Single-file build — one download, every module inlined (use this if a tab ever fails to load)</div>
+				<code id="load-bundle">loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=WalverHub.bundle.luau"))()</code>
+				<button class="copybtn" id="copy-bundle">📋 Copy Bundle Loadstring</button>
 			</div>
 
 			<div class="cta">
@@ -157,6 +163,31 @@
 	</div>
 
 	<script>
+		var bundleBtn = document.getElementById("copy-bundle");
+		if (bundleBtn) {
+			var bundleCode = document.getElementById("load-bundle").innerText;
+			bundleBtn.addEventListener("click", function () {
+				function doneBundle() {
+					bundleBtn.classList.add("done");
+					bundleBtn.textContent = "✅ Copied!";
+					setTimeout(function () {
+						bundleBtn.classList.remove("done");
+						bundleBtn.textContent = "📋 Copy Bundle Loadstring";
+					}, 1800);
+				}
+				function fallbackBundle() {
+					var ta = document.createElement("textarea");
+					ta.value = bundleCode;
+					document.body.appendChild(ta);
+					ta.select();
+					try { document.execCommand("copy"); doneBundle(); } catch (e) {}
+					document.body.removeChild(ta);
+				}
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(bundleCode).then(doneBundle).catch(function () { fallbackBundle(); });
+				} else { fallbackBundle(); }
+			});
+		}
 		var btn = document.getElementById("copy");
 		var code = document.getElementById("load").innerText;
 		btn.addEventListener("click", function () {
