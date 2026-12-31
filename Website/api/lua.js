@@ -6,6 +6,8 @@ const BRANCH = "refs/heads/main";
 
 const ALLOWED = {
 	"main.luau": "main.luau",
+	// v3.15.4: the single-file build — every module inlined, so nothing else can fail to load
+	"WalverHub.bundle.luau": "WalverHub.bundle.luau",
 	"Games/BloxFruits.luau": "Games/BloxFruits.luau",
 	"Library/main.luau": "Library/main.luau",
 	"Library/H7B.luau": "Library/H7B.luau",

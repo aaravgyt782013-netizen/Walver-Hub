@@ -21,6 +21,20 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/aaravgyt782013-netize
 
 Both always run the latest version: the website proxies GitHub `main` live, and the loader falls back to GitHub automatically if the site is down.
 
+**Single-file build (everything inlined — use this if a tab ever fails to load):**
+
+```lua
+loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=WalverHub.bundle.luau"))()
+```
+
+or the whole script as one file you can read/paste:
+`https://raw.githubusercontent.com/aaravgyt782013-netizen/Walver-Hub/refs/heads/main/WalverHub.bundle.luau`
+
+The bundle inlines the H7B UI framework, the hit engine, the survival guard, the icons and the quest
+data, so there is nothing left to download before the window can build — one successful fetch is a
+complete hub. It is generated from the same sources (`python3 Tools/bundle.py`, verified by
+`Tests/harness/test_bundle.lua`), so it is the same hub, just self-contained.
+
 ### Optional settings
 
 ```lua
@@ -29,6 +43,22 @@ local Settings = {
 }
 
 loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=main.luau"))(Settings)
+```
+
+## What's new in v3.15.4 — 🧩 a single-file build (nothing left to fail loading)
+
+Every "window opens, no toggles" report so far has been a **load** problem, not a feature problem: the
+hub is a loader plus modules, and each module is another download that can fail or come back stale.
+One of those modules *is* the UI framework — if `Library/H7B.luau` does not arrive, there is no window
+at all.
+
+`WalverHub.bundle.luau` (~752 KB) inlines **the hub + H7B + Hit + Survival + icons + quest/guide data**
+into one file with an internal `fetcher`, so the hub's existing loader logic is satisfied from memory:
+**zero module downloads, zero stale caches**. The harness boots the bundle headless and compares it
+with the modular build — same 22 tabs, same 366 controls, same zero errors (`bundle` suite, 19 checks).
+
+```lua
+loadstring(game:HttpGet("https://walver-hub.vercel.app/api/lua?file=WalverHub.bundle.luau"))()
 ```
 
 ## What's new in v3.15.3 — every tab on the rail before its body runs

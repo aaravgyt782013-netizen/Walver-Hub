@@ -1,4 +1,4 @@
-# Walver Hub — every GUI feature (v3.15.3)
+# Walver Hub — every GUI feature (v3.15.4)
 
 Complete window inventory, generated from `Games/BloxFruits.luau` — the exact file the
 website loadstring serves (`https://walver-hub.vercel.app/api/lua?file=main.luau`).
